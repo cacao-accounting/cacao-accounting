@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block contenido %}
-{% set status_labels = {"borrador": _("Borrador"), "solicitado": _("Solicitado"), "aprobado": _("Aprobado"), "reembolsado": _("Reembolsado"), "cancelado": _("Cancelado")} %}
+{% set status_labels = {"borrador": _("Borrador"), "solicitado": _("Solicitado"), "aprobado": _("Aprobado"), "reembolsado": _("Reembolsado"), "abierto": _("Abierto"), "cerrado": _("Cerrado"), "cancelado": _("Cancelado")} %}
+{% set type_labels = {"opening": _("Apertura"), "replenishment": _("Reembolso"), "closing": _("Cierre")} %}
 <div class="ca-card">
-  <div class="ca-card-header d-flex justify-content-between"><h5 class="ca-card-title">{{ _('Reposiciones de Caja Chica') }}</h5><a class="btn btn-primary btn-sm" href="{{ url_for('bancos.caja_chica_reposicion_nueva') }}">{{ _('Nueva') }}</a></div>
+  <div class="ca-card-header d-flex justify-content-between align-items-center"><h5 class="ca-card-title">{{ _('Movimientos de Caja Chica') }}</h5><div class="d-flex gap-2"><a class="btn btn-outline-primary btn-sm" href="{{ url_for('bancos.caja_chica_reposicion_nueva', transaction_type='opening') }}">{{ _('Apertura') }}</a><a class="btn btn-primary btn-sm" href="{{ url_for('bancos.caja_chica_reposicion_nueva', transaction_type='replenishment') }}">{{ _('Reembolso') }}</a><a class="btn btn-outline-primary btn-sm" href="{{ url_for('bancos.caja_chica_reposicion_nueva', transaction_type='closing') }}">{{ _('Cierre') }}</a></div></div>
   <table class="ca-table">
-    <caption style="display: none;">{{ _('Listado de reposiciones de caja chica.') }}</caption>
-    <thead><tr><th>{{ _('Documento') }}</th><th>{{ _('Caja') }}</th><th>{{ _('Importe') }}</th><th>{{ _('Moneda') }}</th><th>{{ _('Estado') }}</th><th>{{ _('Acciones') }}</th></tr></thead><tbody>
+    <caption style="display: none;">{{ _('Listado de movimientos de caja chica.') }}</caption>
+    <thead><tr><th>{{ _('Documento') }}</th><th>{{ _('Tipo') }}</th><th>{{ _('Caja') }}</th><th>{{ _('Importe') }}</th><th>{{ _('Moneda') }}</th><th>{{ _('Estado') }}</th><th>{{ _('Acciones') }}</th></tr></thead><tbody>
   {% for item in registros %}
   <tr>
     <td>{{ item.document_no or item.id }}</td>
+    <td>{{ type_labels.get(item.transaction_type or 'replenishment', _('Reembolso')) }}</td>
     <td>
       {% set fondo = fondos.get(item.petty_cash_id) %}{{ fondo[0] if fondo else item.petty_cash_id }}{% if fondo %}
       <span class="text-muted small">({{ fondo[1] }})</span>{% endif %}
@@ -43,13 +45,13 @@
           <option value="{{ account_id }}">{{ account_label }}</option>
           {% endfor %}
         </select>
-        <button class="btn btn-outline-success btn-sm">{{ _('Reponer') }}</button>
+        <button class="btn btn-outline-success btn-sm">{{ {'opening': _('Abrir fondo'), 'replenishment': _('Reponer'), 'closing': _('Cerrar fondo')}.get(item.transaction_type or 'replenishment') }}</button>
       </form>
       {% endif %}
     </td>
   </tr>
   {% else %}
-  <tr><td colspan="6" class="text-center text-muted">{{ _('No hay reposiciones registradas.') }}</td></tr>
+  <tr><td colspan="7" class="text-center text-muted">{{ _('No hay movimientos registrados.') }}</td></tr>
   {% endfor %}
   </tbody></table>
 </div>

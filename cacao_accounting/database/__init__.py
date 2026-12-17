@@ -3558,7 +3558,7 @@ class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-def
 
 
 class PettyCashReplenishment(database.Model, DocBase):  # type: ignore[name-defined]
-    """Solicitud para reponer gastos de caja chica desde una cuenta bancaria."""
+    """Movimiento de caja chica financiado o liquidado desde una cuenta bancaria."""
 
     __tablename__ = "petty_cash_replenishment"
     __table_args__ = (
@@ -3570,6 +3570,9 @@ class PettyCashReplenishment(database.Model, DocBase):  # type: ignore[name-defi
         database.ForeignKey(PETTY_CASH_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
+    )
+    transaction_type = database.Column(
+        database.String(20), nullable=False, default="replenishment", server_default="replenishment"
     )
     request_date = database.Column(database.Date(), nullable=False, index=True)
     amount = database.Column(ExactNumeric(20, 8), nullable=False, default=0)

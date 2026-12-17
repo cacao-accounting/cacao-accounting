@@ -1585,7 +1585,7 @@ def test_replenishment_waits_for_sqlite_writer_and_rechecks_claimed_expense(repl
                 request.result(timeout=0.1)
 
             database.session.commit()
-            with pytest.raises(ValueError, match="no estan disponibles"):
+            with pytest.raises(ValueError, match="no están disponibles"):
                 request.result(timeout=5)
 
         assert expense.replenishment_id == previous_request_id

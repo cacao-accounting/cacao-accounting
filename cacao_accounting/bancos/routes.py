@@ -2045,7 +2045,7 @@ def caja_chica_reposicion_lista():
         registros=registros,
         fondos=fondos,
         bank_accounts=bank_accounts,
-        titulo=_("Reposiciones de Caja Chica") + " - " + APPNAME,
+        titulo=_("Movimientos de Caja Chica") + " - " + APPNAME,
     )
 
 
@@ -2066,7 +2066,7 @@ def _petty_cash_fund_labels(fund_ids: set[str]) -> dict[str, tuple[str, str, boo
 
 def _replenishment_fund_context(fondos: list[Any], selected_fund: str | None) -> dict[str, str]:
     """Resuelve etiquetas de compañía/fondo/moneda para la reposición."""
-    contexto = {"company": "", "company_label": "", "fund_label": "", "currency": ""}
+    contexto = {"company": "", "company_label": "", "fund_label": "", "currency": "", "float_amount": "0"}
     if not selected_fund:
         return contexto
     fondo = next((registro for registro in fondos if registro.id == selected_fund), None)
@@ -2080,6 +2080,7 @@ def _replenishment_fund_context(fondos: list[Any], selected_fund: str | None) ->
             "company_label": f"{selected_company} - {entidad.name}" if entidad else selected_company,
             "fund_label": f"{fondo.company} - {fondo.name}",
             "currency": fondo.currency or "",
+            "float_amount": str(fondo.float_amount or 0),
         }
     )
     return contexto
@@ -2095,6 +2096,7 @@ def _post_replenishment() -> Any:
             petty_cash_id=request.form.get("petty_cash_id") or "",
             expense_ids=request.form.getlist("expense_ids"),
             request_date=date.fromisoformat(request.form.get("request_date") or date.today().isoformat()),
+            transaction_type=request.form.get("transaction_type") or "replenishment",
             notes=request.form.get("notes") or None,
             actor_id=str(current_user.id),
             naming_series_id=request.form.get("naming_series") or None,
@@ -2102,7 +2104,12 @@ def _post_replenishment() -> Any:
     except ValueError as exc:
         flash(_(str(exc)), "danger")
         return None
-    flash(_("Solicitud de reposición creada."), "success")
+    success_message = {
+        "opening": _("Solicitud de apertura creada."),
+        "replenishment": _("Solicitud de reposición creada."),
+        "closing": _("Solicitud de cierre creada."),
+    }.get(request.form.get("transaction_type"), _("Solicitud de reposición creada."))
+    flash(success_message, "success")
     return redirect(url_for(BANCOS_CAJA_CHICA_REPOSICION_LISTA_ENDPOINT))
 
 
@@ -2111,15 +2118,22 @@ def _post_replenishment() -> Any:
 @login_required
 @verifica_permiso("cash", "crear")
 def caja_chica_reposicion_nueva():
-    """Crea una solicitud de reposicion con gastos aun no repuestos."""
+    """Create a petty-cash opening, replenishment, or closing request."""
     fondos = _obtener_fondos_compania()
     selected_fund = request.form.get("petty_cash_id") or request.args.get("petty_cash_id")
+    transaction_type = request.form.get("transaction_type") or request.args.get("transaction_type") or "replenishment"
+    if transaction_type not in {"opening", "replenishment", "closing"}:
+        abort(400)
     # El POST valida la compañía, pero el GET consulta los gastos antes de
     # cualquier autorización. Un fondo fuera del alcance no debe revelar sus
     # gastos ni siquiera con un petty_cash_id conocido.
     if selected_fund and selected_fund not in {fondo.id for fondo in fondos}:
         abort(403)
-    gastos = petty_cash_expenses_available_for_replenishment(selected_fund) if selected_fund else []
+    gastos = (
+        petty_cash_expenses_available_for_replenishment(selected_fund)
+        if selected_fund and transaction_type == "replenishment"
+        else []
+    )
     contexto = _replenishment_fund_context(fondos, selected_fund)
     if request.method == "POST":
         respuesta = _post_replenishment()
@@ -2134,7 +2148,16 @@ def caja_chica_reposicion_nueva():
         company_label=contexto["company_label"],
         selected_fund_label=contexto["fund_label"],
         selected_currency=contexto["currency"],
-        titulo=_("Nueva Reposición de Caja Chica") + " - " + APPNAME,
+        selected_float_amount=contexto["float_amount"],
+        transaction_type=transaction_type,
+        default_request_date=date.today().isoformat(),
+        titulo={
+            "opening": _("Apertura de Caja Chica"),
+            "replenishment": _("Reposición de Caja Chica"),
+            "closing": _("Cierre de Caja Chica"),
+        }[transaction_type]
+        + " - "
+        + APPNAME,
     )
 
 
@@ -2154,7 +2177,7 @@ def caja_chica_reposicion_estado(r_id):
     except ValueError as exc:
         flash(_(str(exc)), "danger")
     else:
-        flash(_("Estado de la reposición actualizado."), "success")
+        flash(_("Estado del movimiento de caja chica actualizado."), "success")
     return redirect(url_for(BANCOS_CAJA_CHICA_REPOSICION_LISTA_ENDPOINT))
 
 
@@ -2163,7 +2186,7 @@ def caja_chica_reposicion_estado(r_id):
 @login_required
 @verifica_permiso("cash", "editar")
 def caja_chica_reponer(r_id):
-    """Genera la Nota de Debito bancaria de una reposicion aprobada."""
+    """Post the bank movement for an approved petty-cash transaction."""
     reposicion = database.session.get(PettyCashReplenishment, r_id)
     if not reposicion:
         abort(404)
@@ -2177,7 +2200,12 @@ def caja_chica_reponer(r_id):
     except ValueError as exc:
         flash(_(str(exc)), "danger")
     else:
-        flash(_("Caja chica repuesta mediante Nota de Debito bancaria."), "success")
+        success_message = {
+            "opening": _("Apertura registrada mediante movimiento bancario."),
+            "replenishment": _("Caja chica repuesta mediante Nota de Débito bancaria."),
+            "closing": _("Cierre registrado mediante movimiento bancario."),
+        }.get(reposicion.transaction_type, _("Caja chica repuesta mediante Nota de Débito bancaria."))
+        flash(success_message, "success")
     return redirect(url_for(BANCOS_CAJA_CHICA_REPOSICION_LISTA_ENDPOINT))
 
 

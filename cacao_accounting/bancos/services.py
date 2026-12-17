@@ -1964,14 +1964,14 @@ def _authorize_petty_cash_replenishment(
     company = replenishment.company or ""
     actor = database.session.get(User, actor_id) if actor_id else None
     if not actor or not authorized(actor, company, "cash", action="approve"):
-        raise ValueError(_("Se requiere autorización de Caja Chica para aprobar la reposición."))
+        raise ValueError(_("Se requiere autorización de Caja Chica para aprobar el movimiento."))
 
     if not ApprovalEngine.requires_different_approver(company):
         return
     if not replenishment.requested_by:
         raise ValueError(_("La solicitud no identifica quién la preparó para aplicar la separación de funciones."))
     if str(replenishment.requested_by) == str(actor.id):
-        raise ValueError(_("La reposición requiere aprobación de una persona distinta de quien la solicitó."))
+        raise ValueError(_("El movimiento requiere aprobación de una persona distinta de quien lo solicitó."))
 
 
 def _begin_sqlite_write_transaction() -> None:
@@ -2176,33 +2176,53 @@ def petty_cash_expenses_available_for_replenishment(petty_cash_id: str, as_of_da
     )
 
 
-def create_petty_cash_replenishment(
-    *,
-    company: str,
-    petty_cash_id: str,
-    expense_ids: list[str],
-    request_date,
-    notes: str | None = None,
-    actor_id: str | None = None,
-    naming_series_id: str | None = None,
-) -> PettyCashReplenishment:
-    """Crea una solicitud y reserva sus gastos pendientes de reposicion."""
-    _validate_petty_cash_fund(petty_cash_id, company)
-    # #1992: validar la serie elegida antes de otras comprobaciones, para
-    # rechazar una serie ajena/inactiva con su propio error.
-    if naming_series_id:
-        _validate_naming_series_default(
-            company=company,
-            naming_series_id=naming_series_id,
-            entity_type="petty_cash_replenishment",
-            error_prefix="La serie de la reposición",
-            entity_type_error="La serie seleccionada debe ser para reposiciones de caja chica.",
+def _validate_petty_cash_cycle(fund: PettyCashAccount, transaction_type: str) -> None:
+    """Prevent duplicate pending boundary movements and invalid open/close order."""
+    pending = database.session.execute(
+        database.select(PettyCashReplenishment.id)
+        .where(
+            PettyCashReplenishment.petty_cash_id == fund.id,
+            PettyCashReplenishment.transaction_type.in_(("opening", "closing")),
+            PettyCashReplenishment.status.in_(("borrador", "solicitado", "aprobado")),
         )
-    ids = list(dict.fromkeys(str(item) for item in expense_ids if item))
+        .with_for_update()
+    ).scalar_one_or_none()
+    if pending is not None:
+        raise ValueError(_("La caja chica ya tiene una apertura o cierre pendiente."))
+    if transaction_type in {"opening", "closing"}:
+        pending_replenishment = database.session.execute(
+            database.select(PettyCashReplenishment.id)
+            .where(
+                PettyCashReplenishment.petty_cash_id == fund.id,
+                PettyCashReplenishment.transaction_type == "replenishment",
+                PettyCashReplenishment.status.in_(("borrador", "solicitado", "aprobado")),
+            )
+            .with_for_update()
+        ).scalar_one_or_none()
+        if pending_replenishment is not None:
+            raise ValueError(_("Complete o cancele los reembolsos pendientes antes de abrir o cerrar la caja."))
+    latest = database.session.execute(
+        database.select(PettyCashReplenishment)
+        .where(
+            PettyCashReplenishment.petty_cash_id == fund.id,
+            PettyCashReplenishment.transaction_type.in_(("opening", "closing")),
+            PettyCashReplenishment.status.in_(("abierto", "cerrado")),
+        )
+        .order_by(PettyCashReplenishment.request_date.desc(), PettyCashReplenishment.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if transaction_type == "opening" and latest is not None and latest.transaction_type != "closing":
+        raise ValueError(_("La caja chica ya tiene una apertura vigente."))
+    if transaction_type == "closing" and latest is not None and latest.transaction_type != "opening":
+        raise ValueError(_("La caja chica no tiene una apertura vigente para cerrar."))
+
+
+def _validate_petty_cash_replenishment_expenses(
+    ids: list[str], company: str, petty_cash_id: str, request_date: date
+) -> list[PettyCashExpense]:
+    """Lock and validate expense evidence reserved by a replenishment request."""
     if not ids:
         raise ValueError(_("Seleccione al menos un gasto para reponer."))
-    request_date = parse_posting_date(request_date)
-    _begin_sqlite_write_transaction()
     expenses = list(
         database.session.execute(
             database.select(PettyCashExpense)
@@ -2223,8 +2243,6 @@ def create_petty_cash_replenishment(
                 PettyCashReplenishmentExpense.petty_cash_expense_id.in_(ids),
                 PettyCashReplenishment.status != "cancelado",
             )
-            # La lectura bloqueante vuelve a ver el vínculo confirmado por la otra
-            # solicitud que acaba de liberar el lock del gasto.
             .with_for_update()
         ).scalars()
     )
@@ -2244,16 +2262,90 @@ def create_petty_cash_replenishment(
         or expense.id in legacy_associated_ids
         for expense in expenses
     ):
-        database.session.rollback()
-        raise ValueError(_("Uno o mas gastos no estan disponibles para reposición."))
+        raise ValueError(_("Uno o más gastos no están disponibles para reposición."))
     if any(expense.posting_date and expense.posting_date > request_date for expense in expenses):
-        database.session.rollback()
         raise ValueError(_("La fecha de la reposición no puede ser anterior a la fecha del gasto."))
-    amount = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
-    fund = _validate_petty_cash_fund(petty_cash_id, company)
+    return expenses
+
+
+def _petty_cash_boundary_amount(fund: PettyCashAccount, transaction_type: str, request_date: date) -> Decimal:
+    """Resolve the opening float or reconciled cash amount for a fund boundary movement."""
+    if transaction_type == "opening":
+        amount = Decimal(str(fund.float_amount or 0))
+        if amount <= 0:
+            raise ValueError(_("El importe autorizado de la caja chica debe ser mayor a cero para abrirla."))
+        return amount
+    reconciliation = database.session.execute(
+        database.select(PettyCashReconciliation)
+        .where(
+            PettyCashReconciliation.petty_cash_id == fund.id,
+            PettyCashReconciliation.company == fund.company,
+            PettyCashReconciliation.reconciliation_date == request_date,
+            PettyCashReconciliation.status == "conciliado",
+            PettyCashReconciliation.docstatus == 1,
+        )
+        .order_by(PettyCashReconciliation.id.desc())
+        .limit(1)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if reconciliation is None:
+        raise ValueError(_("El cierre requiere una conciliación aprobada en la fecha del cierre."))
+    current = _petty_cash_reconciliation_derived_values(fund, request_date)
+    amount = Decimal(str(reconciliation.counted_cash or 0))
+    if current["open_vouchers"] != 0:
+        raise ValueError(_("Liquide o cancele los vales abiertos antes de cerrar la caja chica."))
+    if amount <= 0 or amount != current["expected_cash"]:
+        raise ValueError(_("La conciliación vigente debe cuadrar con el efectivo contado antes del cierre."))
+    return amount
+
+
+def create_petty_cash_replenishment(
+    *,
+    company: str,
+    petty_cash_id: str,
+    expense_ids: list[str],
+    request_date,
+    transaction_type: str = "replenishment",
+    notes: str | None = None,
+    actor_id: str | None = None,
+    naming_series_id: str | None = None,
+) -> PettyCashReplenishment:
+    """Create a bank-funded petty-cash opening, replenishment, or closing request."""
+    if transaction_type not in {"opening", "replenishment", "closing"}:
+        raise ValueError(_("El tipo de transacción de caja chica no es válido."))
+    request_date = parse_posting_date(request_date)
+    _begin_sqlite_write_transaction()
+    fund = database.session.execute(
+        database.select(PettyCashAccount).where(PettyCashAccount.id == petty_cash_id).with_for_update()
+    ).scalar_one_or_none()
+    if fund is None or fund.company != company:
+        raise ValueError(_("La caja chica seleccionada no pertenece a la compañía indicada."))
+    if not fund.is_active and transaction_type != "opening":
+        raise ValueError(_("La caja chica seleccionada no está activa."))
+    _validate_petty_cash_cycle(fund, transaction_type)
+    # #1992: validar la serie elegida antes de otras comprobaciones, para
+    # rechazar una serie ajena/inactiva con su propio error.
+    if naming_series_id:
+        _validate_naming_series_default(
+            company=company,
+            naming_series_id=naming_series_id,
+            entity_type="petty_cash_replenishment",
+            error_prefix="La serie de la reposición",
+            entity_type_error="La serie seleccionada debe ser para reposiciones de caja chica.",
+        )
+    ids = list(dict.fromkeys(str(item) for item in expense_ids if item))
+    if transaction_type == "replenishment":
+        expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date)
+        amount = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
+    else:
+        if ids:
+            raise ValueError(_("La apertura y el cierre no pueden incluir gastos de reposición."))
+        expenses = []
+        amount = _petty_cash_boundary_amount(fund, transaction_type, request_date)
     replenishment = PettyCashReplenishment(
         company=company,
         petty_cash_id=petty_cash_id,
+        transaction_type=transaction_type,
         request_date=request_date,
         posting_date=request_date,
         amount=amount,
@@ -2275,11 +2367,12 @@ def create_petty_cash_replenishment(
             )
             for expense in expenses
         ]
-        from cacao_accounting.internal_control_service import petty_cash_replenishment_association
+        if associations:
+            from cacao_accounting.internal_control_service import petty_cash_replenishment_association
 
-        with petty_cash_replenishment_association(*associations):
-            database.session.add_all(associations)
-            database.session.flush()
+            with petty_cash_replenishment_association(*associations):
+                database.session.add_all(associations)
+                database.session.flush()
         try:
             assign_document_identifier(
                 document=replenishment,
@@ -2299,16 +2392,18 @@ def create_petty_cash_replenishment(
 def set_petty_cash_replenishment_status(
     replenishment: PettyCashReplenishment, new_status: str, *, actor_id: str | None = None
 ) -> PettyCashReplenishment:
-    """Avanza o anula una solicitud de reposición sin alterar sus gastos posteados."""
+    """Advance or cancel a petty-cash movement without changing posted expenses."""
     _begin_sqlite_write_transaction()
     replenishment = cast(PettyCashReplenishment, _lock_row_for_transition(PettyCashReplenishment, replenishment.id))
     current = replenishment.status or "borrador"
     transitions = {"borrador": {"solicitado", "cancelado"}, "solicitado": {"aprobado"}}
     if new_status not in transitions.get(current, set()):
-        raise ValueError(
+        message = (
             _("Transición de reposición no válida: %(current)s -> %(new_status)s")
-            % {"current": current, "new_status": new_status}
+            if (replenishment.transaction_type or "replenishment") == "replenishment"
+            else _("Transición de caja chica no válida: %(current)s -> %(new_status)s")
         )
+        raise ValueError(message % {"current": current, "new_status": new_status})
     if new_status == "aprobado":
         _authorize_petty_cash_replenishment(replenishment, actor_id)
     if new_status == "cancelado":
@@ -2378,28 +2473,31 @@ def _petty_cash_replenishment_bank_amount(
     return bank_amount, bank_rate
 
 
-def replenish_petty_cash(
+def _validate_petty_cash_bank_target(
     replenishment: PettyCashReplenishment,
-    *,
+    transaction_type: str,
     bank_account_id: str,
-    actor_id: str | None = None,
-) -> PettyCashReplenishment:
-    """Crea la Nota de Debito bancaria que repone el fondo seleccionado."""
-    _begin_sqlite_write_transaction()
-    replenishment = cast(PettyCashReplenishment, _lock_row_for_transition(PettyCashReplenishment, replenishment.id))
-    if replenishment.status != "aprobado":
-        raise ValueError(_("Solo se puede reponer una solicitud aprobada."))
-    if replenishment.bank_debit_note_id:
-        raise ValueError(_("La solicitud ya fue reembolsada."))
-    fund = _validate_petty_cash_fund(replenishment.petty_cash_id, replenishment.company)
+) -> tuple[PettyCashAccount, BankAccount, Decimal, Decimal, str | None]:
+    """Validate the fund and bank, then resolve the amount in bank currency."""
+    fund = _validate_petty_cash_fund(
+        replenishment.petty_cash_id,
+        replenishment.company,
+        allow_inactive=transaction_type == "opening",
+    )
+    if transaction_type == "closing":
+        if not fund.is_active:
+            raise ValueError(_("La caja chica ya está cerrada."))
+        closing_amount = _petty_cash_boundary_amount(fund, transaction_type, replenishment.request_date)
+        if Decimal(str(replenishment.amount or 0)) != closing_amount:
+            raise ValueError(_("El efectivo conciliado cambió; vuelva a crear la solicitud de cierre."))
     bank = database.session.get(BankAccount, bank_account_id)
     if not bank or bank.company != replenishment.company or not bank.is_active:
         raise ValueError(_("La cuenta bancaria seleccionada no es valida para la compañía."))
     fund_currency = fund.currency or _company_currency(replenishment.company or "")
     if not bank.currency:
         raise ValueError(_(LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_))
-    bank_account = database.session.get(Accounts, bank.gl_account_id) if bank.gl_account_id else None
-    if not bank_account:
+    bank_gl_account = database.session.get(Accounts, bank.gl_account_id) if bank.gl_account_id else None
+    if not bank_gl_account:
         raise ValueError(_("La cuenta bancaria no tiene cuenta contable asociada."))
     base_currency = _payment_base_currency(replenishment.company)
     bank_amount, exchange_rate = _petty_cash_replenishment_bank_amount(
@@ -2409,31 +2507,52 @@ def replenish_petty_cash(
         base_currency,
         replenishment.request_date,
     )
+    return fund, bank, bank_amount, exchange_rate, base_currency
+
+
+def _create_petty_cash_bank_payment(
+    replenishment: PettyCashReplenishment,
+    fund: PettyCashAccount,
+    bank: BankAccount,
+    bank_amount: Decimal,
+    exchange_rate: Decimal,
+    base_currency: str | None,
+    transaction_type: str,
+) -> PaymentEntry:
+    """Create and post the bank debit/credit note for a petty-cash movement."""
+    is_closing = transaction_type == "closing"
+    payment_type = "credit_note" if is_closing else "debit_note"
     payment = PaymentEntry(
-        payment_type="debit_note",
+        payment_type=payment_type,
         company=replenishment.company,
         bank_account_id=bank.id,
         currency=bank.currency,
         transaction_currency=bank.currency,
         base_currency=base_currency,
         exchange_rate=quantize_exchange_rate(exchange_rate) if exchange_rate else exchange_rate,
-        paid_amount=bank_amount,
+        paid_amount=Decimal("0") if is_closing else bank_amount,
+        received_amount=bank_amount if is_closing else Decimal("0"),
         unallocated_amount=bank_amount,
-        paid_to_account_id=fund.account_id,
+        paid_from_account_id=fund.account_id if is_closing else None,
+        paid_to_account_id=None if is_closing else fund.account_id,
         posting_date=replenishment.request_date,
         reference_no=replenishment.document_no,
         mode_of_payment="transferencia",
-        remarks="Reposicion de Caja Chica",
+        remarks={
+            "opening": _("Apertura de Caja Chica"),
+            "replenishment": _("Reposición de Caja Chica"),
+            "closing": _("Cierre de Caja Chica"),
+        }[transaction_type],
         docstatus=0,
     )
     from cacao_accounting.document_flow.payment import update_payment_amounts
 
-    update_payment_amounts(payment, "debit_note", bank_amount)
+    update_payment_amounts(payment, payment_type, bank_amount)
     database.session.add(payment)
     database.session.flush()
     assign_document_identifier(
         document=payment,
-        entity_type="bank_debit_note",
+        entity_type="bank_credit_note" if is_closing else "bank_debit_note",
         posting_date_raw=replenishment.request_date,
         naming_series_id=None,
     )
@@ -2444,10 +2563,50 @@ def replenish_petty_cash(
     except Exception as exc:
         database.session.rollback()
         raise ValueError(str(exc)) from exc
+    return payment
+
+
+def replenish_petty_cash(
+    replenishment: PettyCashReplenishment,
+    *,
+    bank_account_id: str,
+    actor_id: str | None = None,
+) -> PettyCashReplenishment:
+    """Post the bank movement for an approved petty-cash boundary or replenishment."""
+    _begin_sqlite_write_transaction()
+    replenishment = cast(PettyCashReplenishment, _lock_row_for_transition(PettyCashReplenishment, replenishment.id))
+    transaction_type = str(replenishment.transaction_type or "replenishment")
+    if replenishment.status != "aprobado":
+        message = (
+            _("Solo se puede reponer una solicitud aprobada.")
+            if transaction_type == "replenishment"
+            else _("Solo se puede registrar un movimiento de una solicitud aprobada.")
+        )
+        raise ValueError(message)
+    if replenishment.bank_debit_note_id:
+        message = (
+            _("La solicitud ya fue reembolsada.")
+            if transaction_type == "replenishment"
+            else _("La solicitud ya tiene un movimiento bancario registrado.")
+        )
+        raise ValueError(message)
+    if transaction_type not in {"opening", "replenishment", "closing"}:
+        raise ValueError(_("El tipo de transacción de caja chica no es válido."))
+    fund, bank, bank_amount, exchange_rate, base_currency = _validate_petty_cash_bank_target(
+        replenishment, transaction_type, bank_account_id
+    )
+    payment = _create_petty_cash_bank_payment(
+        replenishment, fund, bank, bank_amount, exchange_rate, base_currency, transaction_type
+    )
     replenishment.bank_account_id = bank.id
     replenishment.bank_debit_note_id = str(payment.id)
-    replenishment.status = "reembolsado"
+    replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
     replenishment.replenished_by = actor_id
+    is_closing = transaction_type == "closing"
+    if transaction_type == "opening":
+        fund.is_active = True
+    elif is_closing:
+        fund.is_active = False
     database.session.commit()
     return replenishment
 

@@ -151,7 +151,7 @@ def test_replenishment_appends_link_and_reconciles_derived_pending_balance(petty
         with pytest.raises(ValueError, match="gasto reservado en una reposición"):
             cancel_petty_cash_expense(persisted_expense)
         database.session.rollback()
-        with pytest.raises(ValueError, match="no estan disponibles"):
+        with pytest.raises(ValueError, match="no están disponibles"):
             _create_replenishment(ids["company"], fund.id, expense_id, request_day=21)
         database.session.rollback()
         assert (
@@ -420,7 +420,7 @@ def test_concurrent_replenishments_reserve_one_posted_expense_once(petty_cash_li
             try:
                 outcomes.append(future.result(timeout=15))
             except ValueError as error:
-                assert "no estan disponibles" in str(error)
+                assert "no están disponibles" in str(error)
 
     assert len(outcomes) == 1
     with application.app_context():

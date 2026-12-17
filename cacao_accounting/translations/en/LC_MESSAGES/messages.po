@@ -29686,3 +29686,120 @@ msgstr "Field %(field)s is required and has a limit of %(maximum)s characters."
 
 msgid "La cantidad de la línea debe ser numérica."
 msgstr "The line quantity must be numeric."
+
+msgid "El tipo de transacción de caja chica no es válido."
+msgstr "The petty cash transaction type is invalid."
+
+msgid "Uno o más gastos no están disponibles para reposición."
+msgstr "One or more expenses are unavailable for replenishment."
+
+msgid "La caja chica seleccionada no pertenece a la compañía indicada."
+msgstr "The selected petty cash fund does not belong to the specified company."
+
+msgid "La caja chica seleccionada no está activa."
+msgstr "The selected petty cash fund is inactive."
+
+msgid "La caja chica ya tiene una apertura o cierre pendiente."
+msgstr "The petty cash fund already has a pending opening or closing."
+
+msgid "La caja chica ya tiene una apertura vigente."
+msgstr "The petty cash fund already has an active opening."
+
+msgid "La caja chica no tiene una apertura vigente para cerrar."
+msgstr "The petty cash fund has no active opening to close."
+
+msgid "La apertura y el cierre no pueden incluir gastos de reposición."
+msgstr "Opening and closing transactions cannot include replenishment expenses."
+
+msgid "Uno o más gastos no están disponibles para reposición."
+msgstr "One or more expenses are unavailable for replenishment."
+
+msgid "El importe autorizado de la caja chica debe ser mayor a cero para abrirla."
+msgstr "The authorized petty cash amount must be greater than zero to open it."
+
+msgid "El cierre requiere una conciliación aprobada en la fecha del cierre."
+msgstr "Closing requires an approved reconciliation dated on the closing date."
+
+msgid "Liquide o cancele los vales abiertos antes de cerrar la caja chica."
+msgstr "Settle or cancel open vouchers before closing the petty cash fund."
+
+msgid "La conciliación vigente debe cuadrar con el efectivo contado antes del cierre."
+msgstr "The current reconciliation must match the counted cash before closing."
+
+msgid "Apertura de Caja Chica"
+msgstr "Petty Cash Opening"
+
+msgid "Reposición de Caja Chica"
+msgstr "Petty Cash Replenishment"
+
+msgid "Cierre de Caja Chica"
+msgstr "Petty Cash Closing"
+
+msgid "Apertura"
+msgstr "Opening"
+
+msgid "Importe de apertura"
+msgstr "Opening amount"
+
+msgid "Se usará el fondo autorizado de la caja chica."
+msgstr "The authorized petty cash amount will be used."
+
+msgid "El cierre depositará el efectivo contado en una conciliación aprobada de la misma fecha, sin vales abiertos ni diferencias."
+msgstr "Closing deposits the cash counted in an approved reconciliation from the same date, with no open vouchers or differences."
+
+msgid "Movimientos de Caja Chica"
+msgstr "Petty Cash Movements"
+
+msgid "Listado de movimientos de caja chica."
+msgstr "List of petty cash movements."
+
+msgid "No hay movimientos registrados."
+msgstr "No movements have been recorded."
+
+msgid "Abrir fondo"
+msgstr "Open fund"
+
+msgid "Cerrar fondo"
+msgstr "Close fund"
+
+msgid "Solicitud de apertura creada."
+msgstr "Opening request created."
+
+msgid "Solicitud de cierre creada."
+msgstr "Closing request created."
+
+msgid "Solo se puede registrar un movimiento de una solicitud aprobada."
+msgstr "Only an approved request can post a movement."
+
+msgid "La solicitud ya tiene un movimiento bancario registrado."
+msgstr "The request already has a registered bank movement."
+
+msgid "El efectivo conciliado cambió; vuelva a crear la solicitud de cierre."
+msgstr "The reconciled cash changed; create the closing request again."
+
+msgid "La caja chica ya está cerrada."
+msgstr "The petty cash fund is already closed."
+
+msgid "Apertura registrada mediante movimiento bancario."
+msgstr "Opening recorded through a bank movement."
+
+msgid "Cierre registrado mediante movimiento bancario."
+msgstr "Closing recorded through a bank movement."
+
+msgid "Complete o cancele los reembolsos pendientes antes de abrir o cerrar la caja."
+msgstr "Complete or cancel pending reimbursements before opening or closing the fund."
+
+msgid "Se requiere autorización de Caja Chica para aprobar el movimiento."
+msgstr "Petty-cash approval authority is required to approve the movement."
+
+msgid "El movimiento requiere aprobación de una persona distinta de quien lo solicitó."
+msgstr "The movement must be approved by someone other than its requester."
+
+msgid "Transición de caja chica no válida: %(current)s -> %(new_status)s"
+msgstr "Invalid petty-cash transition: %(current)s -> %(new_status)s"
+
+msgid "Estado del movimiento de caja chica actualizado."
+msgstr "Petty-cash movement status updated."
+
+msgid "Caja chica repuesta mediante Nota de Débito bancaria."
+msgstr "Petty cash replenished through a bank debit note."
