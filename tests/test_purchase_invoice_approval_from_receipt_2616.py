@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     Item,
     Party,
     PurchaseInvoice,
+    PurchaseInvoiceItem,
     PurchaseMatchingConfig,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -168,6 +169,7 @@ def _approved_receipt_flow(environment, *, suffix: str) -> dict[str, str]:
             "order_line_id": order_line.id,
             "receipt_id": receipt.id,
             "receipt_line_id": receipt_line.id,
+            "warehouse_code": warehouse.code,
             "user_id": admin.id,
             "auth_version": admin.auth_version,
         }
@@ -233,6 +235,10 @@ def test_aprueba_factura_de_recepcion_sin_reescribir_conciliacion(request, envir
             .scalar_one()
             .id
         )
+        invoice_line = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False)
+        ).scalar_one()
+        assert invoice_line.warehouse == ids["warehouse_code"]
 
     inserted: list[str] = []
     mutated_amount: list[set[str]] = []

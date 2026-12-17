@@ -1312,6 +1312,28 @@ def _active_invoice_items(invoice_id: str) -> list[PurchaseInvoiceItem]:
     )
 
 
+def _purchase_invoice_line_warehouse(
+    index: int,
+    item_code: str,
+    values: Mapping[str, Any] | None,
+) -> str | None:
+    """Inherit the warehouse for a purchase invoice line sourced from a receipt."""
+    form = _purchase_form(values)
+    if form.get(f"source_type_{index}") != "purchase_receipt":
+        return form.get(f"warehouse_{index}") or None
+    receipt_id = form.get(f"source_id_{index}")
+    receipt_item_id = form.get(f"source_item_id_{index}")
+    receipt_item = database.session.get(PurchaseReceiptItem, receipt_item_id) if receipt_item_id else None
+    if (
+        receipt_item is None
+        or receipt_item.purchase_receipt_id != receipt_id
+        or receipt_item.item_code != item_code
+        or receipt_item.is_superseded
+    ):
+        return None
+    return receipt_item.warehouse
+
+
 def _purchase_receipt_source_rate(
     index: int,
     receipt: PurchaseReceipt | None,
@@ -1496,6 +1518,7 @@ def _save_purchase_invoice_items(
                 uom=uom,
                 rate=rate,
                 amount=amount,
+                warehouse=_purchase_invoice_line_warehouse(i, item_code, form),
                 batch_id=form.get(f"batch_id_{i}") or None,
                 serial_no=form.get(f"serial_no_{i}") or None,
             )
