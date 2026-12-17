@@ -47,7 +47,7 @@ from cacao_accounting.database import (
     User,
     database,
 )
-from cacao_accounting.document_flow.payment import compute_outstanding_amount
+from cacao_accounting.document_flow.payment import compute_outstanding_amount, refresh_outstanding_amount_cache
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
@@ -645,6 +645,49 @@ def test_nota_credito_ar_parcial_cancelacion_y_saldos_http(request, environment_
     aging_after, subledger_after = _report_rows(app, seed["customer_id"], date.today())
     assert aging_after == {invoice_id: Decimal("100.0000")}
     assert subledger_after == {invoice_id: Decimal("100.0000")}
+
+
+def test_nota_credito_con_impuesto_usa_total_bruto_en_partida_abierta(entorno_contable_sqlite_persistente):
+    """The reversal header amount includes tax while line links can contain net amounts."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    seed = _prepare(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    invoice_id = _create_invoice(client, seed, f"AR-CN-TAX-INV-{uuid4().hex[:8]}", Decimal("828"))
+    note_id = _create_credit_note(client, seed, invoice_id, f"AR-CN-TAX-NOTE-{uuid4().hex[:8]}", Decimal("207"))
+
+    with app.app_context():
+        line_relations = (
+            database.session.execute(
+                select(DocumentRelation)
+                .filter_by(source_type="sales_invoice", source_id=invoice_id, target_id=note_id, status="active")
+                .where(DocumentRelation.source_item_id.is_not(None), DocumentRelation.source_item_id != "")
+            )
+            .scalars()
+            .all()
+        )
+        header_relation = database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="sales_invoice",
+                source_id=invoice_id,
+                target_type="sales_credit_note",
+                target_id=note_id,
+                relation_type="invoice_reversal",
+                status="active",
+            )
+        ).scalar_one()
+        # The line allocation carries the net base (180); the reversal header
+        # carries the GL/AP amount including tax (207).
+        assert line_relations
+        for line_relation in line_relations:
+            line_relation.amount = Decimal("180")
+        database.session.flush()
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert invoice is not None and header_relation.amount == Decimal("207")
+        assert refresh_outstanding_amount_cache(invoice) == Decimal("621")
+        assert invoice.outstanding_amount == Decimal("621")
+        assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id) == Decimal("828.0000")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", note_id) == Decimal("-207.0000")
 
 
 @pytest.mark.parametrize(

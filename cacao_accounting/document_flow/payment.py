@@ -564,14 +564,14 @@ def _note_relation_amount_subquery(
             DocumentRelation.target_id.label("target_id"),
             case(
                 (
-                    func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
-                    func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
-                ),
-                (
                     func.sum(case((DocumentRelation.relation_type == "invoice_reversal", 1), else_=0)) > 0,
                     func.max(
                         case((DocumentRelation.relation_type == "invoice_reversal", DocumentRelation.amount), else_=None)
                     ),
+                ),
+                (
+                    func.sum(case((DocumentRelation.source_item_id != "", 1), else_=0)) > 0,
+                    func.sum(case((DocumentRelation.source_item_id != "", DocumentRelation.amount), else_=0)),
                 ),
                 else_=func.sum(DocumentRelation.amount),
             ).label("amount"),
