@@ -65,7 +65,7 @@ from cacao_accounting.decorators import exige_acceso_compania
 
 from cacao_accounting.i18n import _
 from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal, quantize_scale
+from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS, coerce_decimal, format_decimal_plain, quantize_scale
 
 EL_NUMERO_DE_SERIE_YA_ESTA_REGISTRADO_PARA_OTRO_ = "El número de serie ya está registrado para otro artículo."
 
@@ -90,8 +90,8 @@ class InsufficientStockError(InventoryServiceError):
         ) % {
             "item_code": item_code,
             "warehouse": warehouse,
-            "available": available,
-            "required": required,
+            "available": format_decimal_plain(available),
+            "required": format_decimal_plain(required),
         }
         super().__init__(message)
 
