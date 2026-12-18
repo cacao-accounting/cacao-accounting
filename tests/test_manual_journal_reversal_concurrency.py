@@ -141,12 +141,12 @@ def _create_reversal_company(suffix: str) -> dict[str, str]:
             Accounts(
                 entity=company_code,
                 code=credit_account,
-                name="Bank",
+                name="Counterpart",
                 group=False,
                 active=True,
                 enabled=True,
-                classification="asset",
-                account_type="bank",
+                classification="revenue",
+                account_type="income",
             ),
         ]
     )
