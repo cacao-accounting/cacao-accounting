@@ -32,6 +32,7 @@ from cacao_accounting.database import (
     CompanyParty,
     CostCenter,
     ComprobanteContable,
+    DocumentRelation,
     DocumentTransition,
     Entity,
     FiscalYear,
@@ -413,6 +414,7 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
                 PurchaseInvoice.reversal_of == "",
                 PurchaseInvoice.is_return.is_(True),
                 PurchaseInvoice.document_type == "purchase_credit_note",
+                PurchaseInvoice.document_type == "purchase_debit_note",
             )
         )
         if filters.party_id:
@@ -424,6 +426,88 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
     if not filters.include_returns:
         query = query.where(document_model.is_return.is_(False))
     return document_type, document_model, query
+
+
+def _ledger_document_open_amount(document: Any, effective_as_of: date) -> Decimal | None:
+    """Return a document's unnetted ledger balance when it has an opening row."""
+    document_type = str(getattr(document, "document_type", "") or "")
+    document_id = str(getattr(document, "id", ""))
+    ledger_balance = database.session.execute(
+        select(func.sum(ARAPLedgerEntry.document_amount)).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.posting_date <= effective_as_of,
+        )
+    ).scalar_one_or_none()
+    if ledger_balance is None:
+        return None
+
+    opening_exists = database.session.execute(
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.event_type == "opening",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if opening_exists is None:
+        return None
+
+    from cacao_accounting.document_flow.payment import _document_payment_references
+
+    represented_payment_ids = set(
+        database.session.execute(
+            select(ARAPLedgerEntry.reference_id).where(
+                ARAPLedgerEntry.document_type == document_type,
+                ARAPLedgerEntry.document_id == document_id,
+                ARAPLedgerEntry.event_type == "allocation",
+                ARAPLedgerEntry.posting_date <= effective_as_of,
+            )
+        ).scalars()
+    )
+    pending_amount = sum(
+        (
+            _decimal_value(reference.allocated_amount)
+            for reference in _document_payment_references(document, as_of_date=effective_as_of)
+            if str(reference.payment_id) not in represented_payment_ids
+        ),
+        Decimal("0"),
+    )
+    balance = _document_sign(document) * _decimal_value(ledger_balance) - pending_amount
+    return max(balance, Decimal("0"))
+
+
+def _has_overapplied_purchase_credit(document: Any, effective_as_of: date) -> bool:
+    """Detect a historical purchase-credit relation larger than its source's open AP."""
+    document_type = str(getattr(document, "document_type", "") or "")
+    if document_type == "purchase_invoice":
+        source_id = str(document.id)
+    elif document_type == "purchase_credit_note":
+        source_id = str(getattr(document, "reversal_of", None) or "")
+    else:
+        return False
+    if not source_id:
+        return False
+
+    from cacao_accounting.document_flow.payment import _cutoff_exclusive_start, _relation_active_at_cutoff
+
+    source = database.session.get(PurchaseInvoice, source_id)
+    if source is None or source.document_type != "purchase_invoice":
+        return False
+    relation_amount = database.session.execute(
+        select(func.sum(DocumentRelation.amount)).where(
+            DocumentRelation.source_type == "purchase_invoice",
+            DocumentRelation.source_id == source_id,
+            DocumentRelation.target_type == "purchase_credit_note",
+            DocumentRelation.relation_type == "invoice_reversal",
+            _relation_active_at_cutoff(effective_as_of),
+            DocumentRelation.created < _cutoff_exclusive_start(effective_as_of),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == source.company),
+        )
+    ).scalar_one()
+    source_open_amount = _ledger_document_open_amount(source, effective_as_of)
+    return source_open_amount is not None and _decimal_value(relation_amount) > source_open_amount
 
 
 def _subledger_party_labels(query: Any) -> dict[str, tuple[str, str]]:
@@ -456,9 +540,13 @@ def _subledger_document_amounts(
     """Resolve paid and outstanding amounts from ledger or legacy allocations."""
     del company
     original_amount = _decimal_value(document.grand_total)
+    preserve_ledger_balance = _has_overapplied_purchase_credit(document, effective_as_of)
+    ledger_document_type = (
+        str(getattr(document, "document_type", None) or document_type) if preserve_ledger_balance else document_type
+    )
     ledger_balance = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
-            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_type == ledger_document_type,
             ARAPLedgerEntry.document_id == str(document.id),
             ARAPLedgerEntry.posting_date <= effective_as_of,
         )
@@ -466,7 +554,7 @@ def _subledger_document_amounts(
     opening_exists = database.session.execute(
         select(ARAPLedgerEntry.id)
         .where(
-            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_type == ledger_document_type,
             ARAPLedgerEntry.document_id == str(document.id),
             ARAPLedgerEntry.event_type == "opening",
         )
@@ -478,7 +566,7 @@ def _subledger_document_amounts(
         represented_payment_ids = set(
             database.session.execute(
                 select(ARAPLedgerEntry.reference_id).where(
-                    ARAPLedgerEntry.document_type == document_type,
+                    ARAPLedgerEntry.document_type == ledger_document_type,
                     ARAPLedgerEntry.document_id == str(document.id),
                     ARAPLedgerEntry.event_type == "allocation",
                     ARAPLedgerEntry.posting_date <= effective_as_of,
@@ -491,13 +579,15 @@ def _subledger_document_amounts(
             if str(reference.payment_id) not in represented_payment_ids
         ]
         pending_amount = sum((_decimal_value(reference.allocated_amount) for reference in pending_references), Decimal("0"))
-        # Keep the report aligned with the document balance helper, which also
-        # accounts for effective legacy allocations not represented in AR/AP.
-        outstanding = compute_outstanding_amount(document, as_of_date=effective_as_of)
         # #1116: una devolución abre con document_amount negativo. Se orienta el
         # saldo del ledger a la magnitud del documento para no contar el pago dos
         # veces; el signo de presentación se aplica una sola vez en _subledger_row.
         oriented_balance = _document_sign(document) * _decimal_value(ledger_balance)
+        outstanding = (
+            max(oriented_balance - pending_amount, Decimal("0"))
+            if preserve_ledger_balance
+            else compute_outstanding_amount(document, as_of_date=effective_as_of)
+        )
         paid = max(original_amount - oriented_balance + pending_amount, Decimal("0"))
         return paid, outstanding
     return (

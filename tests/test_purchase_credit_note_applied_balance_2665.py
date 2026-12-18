@@ -212,3 +212,64 @@ def test_nota_dentro_del_saldo_abierto_se_aplica_completa(entorno_contable_aisla
         assert compute_outstanding_amount(note, signed=True) == Decimal("0")
         assert compute_outstanding_amount(invoice, as_of_date=AS_OF) == Decimal("100")
         assert _party_ledger_balance(supplier_id) == Decimal("100")
+
+
+def test_subledger_y_aging_conservan_nota_debito_y_saldos_ledger(entorno_contable_aislado):
+    """El reporte concilia documentos aunque una relacion historica exceda el saldo."""
+    with entorno_contable_aislado.app.app_context():
+        supplier_id = _supplier_id()
+        invoice = _purchase_document(supplier_id, Decimal("1000"), "purchase_invoice", "PI-2665-0004")
+        _ledger_row(invoice, Decimal("1000"), "opening")
+        _ledger_row(invoice, Decimal("-600"), "allocation", reference_id=PAYMENT_ID)
+
+        credit_note = _purchase_document(
+            supplier_id,
+            Decimal("900"),
+            "purchase_credit_note",
+            "CN-2665-0004",
+            reversal_of=str(invoice.id),
+        )
+        _ledger_row(credit_note, Decimal("-900"), "opening")
+        database.session.add(
+            DocumentRelation(
+                company="cacao",
+                source_type="purchase_invoice",
+                source_id=str(invoice.id),
+                target_type="purchase_credit_note",
+                target_id=str(credit_note.id),
+                relation_type="invoice_reversal",
+                qty=Decimal("1"),
+                amount=Decimal("900"),
+                revision=1,
+                status="active",
+            )
+        )
+
+        other_invoice = _purchase_document(supplier_id, Decimal("1150"), "purchase_invoice", "PI-2665-0005")
+        _ledger_row(other_invoice, Decimal("1150"), "opening")
+        debit_note = _purchase_document(
+            supplier_id,
+            Decimal("100"),
+            "purchase_debit_note",
+            "DN-2665-0001",
+            reversal_of=str(other_invoice.id),
+        )
+        _ledger_row(debit_note, Decimal("100"), "opening")
+        database.session.flush()
+
+        filters = dict(company="cacao", party_type="supplier", party_id=supplier_id, as_of_date=AS_OF)
+        subledger = get_ar_ap_subledger(SubledgerFilters(**filters))
+        aging = get_aging_report(AgingFilters(**filters))
+        subledger_by_id = {row.source_id: row for row in subledger.rows}
+        aging_by_id = {row.source_id: row for row in aging.rows}
+
+        expected = {
+            str(invoice.id): Decimal("400"),
+            str(credit_note.id): Decimal("-900"),
+            str(other_invoice.id): Decimal("1150"),
+            str(debit_note.id): Decimal("100"),
+        }
+        assert {key: subledger_by_id[key].values["outstanding_amount"] for key in expected} == expected
+        assert {key: aging_by_id[key].values["outstanding_amount"] for key in expected} == expected
+        assert subledger.totals["outstanding_amount"] == Decimal("750")
+        assert aging.totals["total"] == Decimal("750")
