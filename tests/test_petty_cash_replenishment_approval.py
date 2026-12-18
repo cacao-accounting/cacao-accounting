@@ -441,6 +441,36 @@ def test_replenishment_approval_requires_authority_and_different_actor(replenish
         assert approved.approved_by == ids["approver_user"]
 
 
+def test_replenishment_approval_records_actor_with_financial_controls_enabled(replenishment_app):
+    """Approval writes the approver without tripping the posted-document guard."""
+    application, ids = replenishment_app
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with application.app_context():
+        approved = set_petty_cash_replenishment_status(
+            database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"]),
+            "aprobado",
+            actor_id=ids["approver_user"],
+        )
+        assert approved.status == "aprobado"
+        assert approved.approved_by == ids["approver_user"]
+
+
+def test_replenishment_approval_keeps_posted_financial_fields_immutable(replenishment_app):
+    """Authorizing the approval attribution does not allow rewriting posted amounts."""
+    application, ids = replenishment_app
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with application.app_context():
+        replenishment = database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"])
+        assert replenishment is not None
+        replenishment.amount = Decimal("101")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()
+        persisted = database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"])
+        assert persisted is not None
+        assert persisted.amount == Decimal("100")
+
+
 def test_delivered_voucher_form_posts_expense_and_reconciles_gl(replenishment_app):
     """Liquidating a delivered voucher through the form creates one balanced expense."""
     application, ids = replenishment_app
