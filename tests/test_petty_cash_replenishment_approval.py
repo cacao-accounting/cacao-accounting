@@ -248,6 +248,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
     expense_code = f"EX{company[1:]}"
     cost_center_code = f"C{company[1:]}"
     posting_date = date(2026, 10, 20)
+    beneficiary = "María Pérez"
 
     with application.app_context():
         fund = database.session.execute(database.select(PettyCashAccount).filter_by(company=company)).scalar_one()
@@ -341,7 +342,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
             company=company,
             petty_cash_id=fund.id,
             posted_date=posting_date,
-            delivered_to="María Pérez",
+            delivered_to=beneficiary,
             concept="Compra de útiles de oficina",
             amount=Decimal("75.00"),
             cost_center_code=cost_center_code,
@@ -356,6 +357,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
             "voucher_id": voucher.id,
             "fund_id": fund.id,
             "cash_module_id": cash_module_id,
+            "beneficiary": beneficiary,
         }
     return result
 
@@ -373,7 +375,7 @@ def _post_prepared_petty_cash_expense(application, scenario: dict[str, object], 
             details=PettyCashExpenseDetails(
                 posted_date=scenario["posting_date"],
                 voucher_id=str(scenario["voucher_id"]),
-                beneficiary="María Pérez",
+                beneficiary=str(scenario["beneficiary"]),
                 actor_id=actor_id,
             ),
         )
@@ -827,6 +829,7 @@ def test_concurrent_voucher_liquidation_posts_one_expense(replenishment_app):
                     cost_center_code=str(scenario["cost_center_code"]),
                     details=PettyCashExpenseDetails(
                         voucher_id=str(scenario["voucher_id"]),
+                        beneficiary=str(scenario["beneficiary"]),
                         actor_id=ids["editor_user"],
                         posted_date=date.fromisoformat(str(scenario["posting_date"])),
                     ),
