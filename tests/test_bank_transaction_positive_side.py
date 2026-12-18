@@ -18,6 +18,7 @@ from cacao_accounting.database import (
     BankAccount,
     BankMatchingRule,
     BankTransaction,
+    Currency,
     PaymentEntry,
     database,
 )
@@ -69,7 +70,54 @@ def test_pantalla_de_conciliacion_muestra_el_retiro_positivo(app, authenticated_
     )
     assert amount_input is not None
     assert Decimal(amount_input.group(1)) == Decimal("125")
-    assert "<td>125" in body
+    assert "<td>NIO 125.00</td>" in body
+    assert 'value="125.00"' in body
+    assert 'value="0.00"' in body
+
+
+def test_conciliacion_formatea_importes_segun_precision_de_moneda(app, authenticated_client):
+    """Jinja formatting follows each bank currency's configured decimal places."""
+    with app.app_context():
+        database.session.add(Currency(code="TST", name="Moneda de prueba", decimals=3, active=True, default=False))
+        database.session.flush()
+        bank = Bank(name="Banco tres decimales")
+        database.session.add(bank)
+        database.session.flush()
+        account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_name="Cuenta tres decimales",
+            account_no=f"TST-{uuid4().hex[:8]}",
+            currency="TST",
+        )
+        database.session.add(account)
+        database.session.flush()
+        transaction = BankTransaction(
+            identity_key=f"identity-{uuid4().hex}",
+            bank_account_id=account.id,
+            posting_date=date(2026, 5, 15),
+            deposit=Decimal("125.125"),
+            withdrawal=Decimal("0"),
+            description="Depósito de prueba",
+            is_reconciled=False,
+        )
+        database.session.add(transaction)
+        database.session.commit()
+        transaction_id = transaction.id
+
+    response = authenticated_client("admin").get("/cash_management/bank-reconciliation?company=cacao")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "<td>TST 125.125</td>" in body
+    assert re.search(
+        rf'<input\b(?=[^>]*\bname="amount_{re.escape(transaction_id)}")(?=[^>]*\bvalue="125\.125")(?=[^>]*\bstep="0\.001")[^>]*>',
+        body,
+    )
+    assert re.search(
+        rf'<input\b(?=[^>]*\bname="difference_{re.escape(transaction_id)}")(?=[^>]*\bvalue="0\.000")(?=[^>]*\bstep="0\.001")[^>]*>',
+        body,
+    )
 
 
 def test_selector_de_candidatos_muestra_numero_documento_y_moneda(app, authenticated_client):

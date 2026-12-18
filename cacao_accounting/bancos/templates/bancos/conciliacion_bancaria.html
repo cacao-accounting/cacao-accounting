@@ -56,7 +56,8 @@
           <td>{{ transaction.posting_date }}</td>
           <td>{{ transaction.reference_number or "" }}</td>
           <td>{{ transaction.description or "" }}</td>
-          <td>{{ amount }}</td>
+          {% set currency = transaction_currencies.get(transaction.bank_account_id) %}
+          <td>{{ format_money_with_currency(amount, currency) }}</td>
           <td>
             <input type="hidden" name="bank_transaction_id" value="{{ transaction.id }}">
             <select name="target_{{ transaction.id }}" class="form-select form-select-sm">
@@ -71,8 +72,27 @@
               {% endfor %}
             </select>
           </td>
-          <td><input name="amount_{{ transaction.id }}" class="form-control form-control-sm" value="{{ amount }}"></td>
-          <td><input name="difference_{{ transaction.id }}" class="form-control form-control-sm" value="0" min="0" step="0.01"></td>
+          {% set decimals = currency_decimals_map().get(currency, 2) %}
+          {% set currency_step = ("0." ~ ("0" * (decimals - 1)) ~ "1") if decimals else "1" %}
+          <td>
+            <input
+              type="number"
+              name="amount_{{ transaction.id }}"
+              class="form-control form-control-sm"
+              value="{{ format_amount_for_currency(amount, currency)|replace(',', '') }}"
+              step="{{ currency_step }}"
+            >
+          </td>
+          <td>
+            <input
+              type="number"
+              name="difference_{{ transaction.id }}"
+              class="form-control form-control-sm"
+              value="{{ format_amount_for_currency(0, currency)|replace(',', '') }}"
+              min="0"
+              step="{{ currency_step }}"
+            >
+          </td>
         </tr>
         {% else %}
         <tr><td colspan="7">{{ _("No hay transacciones pendientes de conciliación.") }}</td></tr>

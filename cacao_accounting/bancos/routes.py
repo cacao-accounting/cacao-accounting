@@ -549,10 +549,12 @@ def bancos_conciliacion_bancaria():
         )
         transactions = database.session.execute(query.order_by(BankTransaction.posting_date)).scalars().all()
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
+    transaction_currencies = _bank_transaction_currency_map(transactions)
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
+        transaction_currencies=transaction_currencies,
         suggestions=suggestions,
         company=company,
         companies=companies,
@@ -567,6 +569,17 @@ def _reconciliation_companies() -> list[tuple[str, str]]:
     if scope is not None:
         query = query.where(Entity.code.in_(scope))
     return [(fila[0], fila[1] or fila[0]) for fila in database.session.execute(query).all()]
+
+
+def _bank_transaction_currency_map(transactions: list[BankTransaction]) -> dict[str, str | None]:
+    """Return the configured currency for each transaction's bank account."""
+    account_ids = {transaction.bank_account_id for transaction in transactions if transaction.bank_account_id}
+    if not account_ids:
+        return {}
+    rows = database.session.execute(
+        database.select(BankAccount.id, BankAccount.currency).where(BankAccount.id.in_(account_ids))
+    ).all()
+    return {account_id: currency for account_id, currency in rows}
 
 
 @bancos.route("/bank-reconciliation/<bank_account_id>")
@@ -588,10 +601,12 @@ def bancos_conciliacion_bancaria_cuenta(bank_account_id: str):
         .all()
     )
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
+    transaction_currencies = _bank_transaction_currency_map(transactions)
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
+        transaction_currencies=transaction_currencies,
         suggestions=suggestions,
         company=bank_account.company,
         companies=_reconciliation_companies(),
