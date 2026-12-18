@@ -59,12 +59,13 @@ def _seed_source_invoice(app) -> dict[str, str]:
         inventory_account = database.session.execute(
             database.select(Accounts).filter_by(entity="cacao", code="1109")
         ).scalar_one()
+        inventory_account.account_type = "inventory"
         bridge_account = Accounts(
             entity="cacao",
             code=f"LCB{suffix}",
             name="Puente de landed cost",
             classification="liability",
-            account_type=None,
+            account_type="bridge",
             active=True,
             enabled=True,
             group=False,
