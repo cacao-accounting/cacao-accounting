@@ -834,7 +834,16 @@ def bancos_nota_debito_nueva():
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
     if request.method == "POST":
-        return bancos_pago_nuevo()
+        response = _create_payment_from_request()
+        if response is not None:
+            return response
+        return render_template(
+            "bancos/nota_nueva.html",
+            titulo=_("Nueva Nota de Débito Bancario") + " - " + APPNAME,
+            payment_type="debit_note",
+            companies=obtener_lista_entidades_por_id_razonsocial(),
+            draft_payload=_transfer_draft_payload(),
+        )
 
     return render_template(
         "bancos/nota_nueva.html",
@@ -852,7 +861,16 @@ def bancos_nota_credito_nueva():
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
     if request.method == "POST":
-        return bancos_pago_nuevo()
+        response = _create_payment_from_request()
+        if response is not None:
+            return response
+        return render_template(
+            "bancos/nota_nueva.html",
+            titulo=_("Nueva Nota de Crédito Bancario") + " - " + APPNAME,
+            payment_type="credit_note",
+            companies=obtener_lista_entidades_por_id_razonsocial(),
+            draft_payload=_transfer_draft_payload(),
+        )
 
     return render_template(
         "bancos/nota_nueva.html",
