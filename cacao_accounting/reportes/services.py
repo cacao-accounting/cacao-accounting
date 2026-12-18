@@ -2700,14 +2700,14 @@ def _transfer_payment_amount(payment: PaymentEntry, bank_account_id: str) -> Dec
     return _decimal_value(payment.paid_amount)
 
 
-def _compute_gl_balance(
+def _compute_gl_balances(
     company: str,
     bank_account_id: str,
     as_of_date: date | None,
     bank_currency: str,
-    company_currency: str | None,
-) -> Decimal:
-    """Suma el saldo GL de la cuenta en su moneda bancaria."""
+    functional_currency: str,
+) -> tuple[Decimal, Decimal]:
+    """Return the bank-currency and functional-currency balances from GL."""
     from cacao_accounting.cancellation_scope import effective_gl_scope
 
     gl_balance_query = select(GLEntry).where(
@@ -2720,27 +2720,30 @@ def _compute_gl_balance(
         gl_balance_query = gl_balance_query.where(GLEntry.ledger_id == ledger_id)
     if as_of_date is not None:
         gl_balance_query = gl_balance_query.where(GLEntry.posting_date <= as_of_date)
-    balance = Decimal("0")
+    bank_balance = Decimal("0")
+    functional_balance = Decimal("0")
     entries = database.session.execute(gl_balance_query).scalars()
     for entry in entries:
         account_currency = entry.account_currency
         debit_in_account_currency = entry.debit_in_account_currency
         credit_in_account_currency = entry.credit_in_account_currency
+        company_amount = _decimal_value(entry.debit) - _decimal_value(entry.credit)
+        source_currency = entry.company_currency or functional_currency
+        functional_balance += _convert_to_ledger_currency(
+            company_amount,
+            source_currency,
+            functional_currency,
+            entry.posting_date,
+        )
         if account_currency == bank_currency and (
             debit_in_account_currency is not None or credit_in_account_currency is not None
         ):
-            balance += _decimal_value(debit_in_account_currency) - _decimal_value(credit_in_account_currency)
+            bank_balance += _decimal_value(debit_in_account_currency) - _decimal_value(credit_in_account_currency)
             continue
-
-        company_amount = _decimal_value(entry.debit) - _decimal_value(entry.credit)
-        source_currency = entry.company_currency or company_currency
-        if source_currency == bank_currency:
-            balance += company_amount
-        else:
-            if not source_currency:
-                raise ValueError(_("La entrada GL no tiene moneda funcional para convertir el saldo bancario."))
-            balance += _convert_to_ledger_currency(company_amount, source_currency, bank_currency, entry.posting_date)
-    return balance
+        if not source_currency:
+            raise ValueError(_("La entrada GL no tiene moneda funcional para convertir el saldo bancario."))
+        bank_balance += _convert_to_ledger_currency(company_amount, source_currency, bank_currency, entry.posting_date)
+    return bank_balance, functional_balance
 
 
 def _bank_balance_totals(
@@ -2760,6 +2763,11 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
     """Devuelve resumen de saldos bancarios por cuenta."""
     company_record = database.session.execute(select(Entity).filter_by(code=filters.company)).scalar_one_or_none()
     company_currency = company_record.currency if company_record else None
+    primary_book = database.session.get(Book, primary_ledger_id(filters.company))
+    functional_currency = (primary_book.currency if primary_book else None) or company_currency
+    functional_currency = str(functional_currency or "").strip().upper()
+    if not functional_currency:
+        raise ValueError(_("El libro principal no tiene moneda funcional configurada."))
     bank_accounts_query = select(BankAccount).where(BankAccount.company == filters.company)
     if filters.bank_account_id:
         bank_accounts_query = bank_accounts_query.where(BankAccount.id == filters.bank_account_id)
@@ -2770,7 +2778,13 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
         bank_currency = bank_account.currency or company_currency
         if not bank_currency:
             raise ValueError(_("La cuenta bancaria no tiene una moneda configurada."))
-        balance = _compute_gl_balance(filters.company, bank_account.id, filters.as_of_date, bank_currency, company_currency)
+        balance, functional_balance = _compute_gl_balances(
+            filters.company,
+            bank_account.id,
+            filters.as_of_date,
+            bank_currency,
+            functional_currency,
+        )
         receipts, payments = _compute_account_receipts_and_payments(bank_account.id, filters.company, filters.as_of_date)
 
         rows.append(
@@ -2779,14 +2793,20 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
                     "bank_account": bank_account.account_name,
                     "account_no": bank_account.account_no,
                     "currency": bank_currency,
+                    "functional_currency": functional_currency,
                     "receipts_amount": receipts,
                     "payments_amount": payments,
                     "ending_balance": balance,
+                    "functional_ending_balance": functional_balance,
                 }
             )
         )
 
     total_receipts, total_payments, total_ending = _bank_balance_totals(rows)
+    total_functional_ending = sum(
+        (_decimal_value(row.values["functional_ending_balance"]) for row in rows),
+        Decimal("0"),
+    )
 
     return PaginatedReport(
         rows=rows,
@@ -2794,9 +2814,20 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
             "receipts_amount": total_receipts,
             "payments_amount": total_payments,
             "ending_balance": total_ending,
+            "functional_ending_balance": total_functional_ending,
         },
-        columns=["bank_account", "account_no", "currency", "receipts_amount", "payments_amount", "ending_balance"],
+        columns=[
+            "bank_account",
+            "account_no",
+            "currency",
+            "receipts_amount",
+            "payments_amount",
+            "ending_balance",
+            "functional_currency",
+            "functional_ending_balance",
+        ],
         total_rows=len(rows),
+        ledger_currency=functional_currency,
     )
 
 

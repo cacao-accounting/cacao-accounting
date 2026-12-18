@@ -29814,6 +29814,15 @@ msgstr "Petty cash replenished through a bank debit note."
 msgid "La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos."
 msgstr "Bank account %(account_code)s must be posted through the Banking module."
 
+msgid "El libro principal no tiene moneda funcional configurada."
+msgstr "The primary ledger has no functional currency configured."
+
+msgid "Moneda funcional"
+msgstr "Functional currency"
+
+msgid "Saldo en moneda funcional"
+msgstr "Functional currency balance"
+
 msgid "0-30 días"
 msgstr "0-30 days"
 

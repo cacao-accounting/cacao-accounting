@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import and_, delete, or_, select
 
-from cacao_accounting.database import Accounts, Bank, BankAccount, Book, ExchangeRate, GLEntry, database
+from cacao_accounting.database import Accounts, Bank, BankAccount, Book, ExchangeRate, GLEntry, User, database
 from cacao_accounting.reportes.services import BankingFilters, get_bank_balance_summary
 
 
@@ -80,7 +80,73 @@ def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado):
     row = next(row for row in report.rows if row.values["account_no"] == "USD-001")
     assert row.values["currency"] == "USD"
     assert row.values["ending_balance"] == Decimal("100")
+    assert row.values["functional_currency"] == "NIO"
+    assert row.values["functional_ending_balance"] == Decimal("3636")
     assert report.totals["ending_balance"] == Decimal("100")
+    assert report.totals["functional_ending_balance"] == Decimal("3636")
+
+
+def test_resumen_http_muestra_saldo_en_moneda_bancaria_y_funcional(entorno_contable_aislado, monkeypatch):
+    """The rendered bank summary shows both amounts with their own currencies."""
+    from cacao_accounting.reportes import routes
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
+        account.currency = "USD"
+        primary_book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
+        bank = database.session.execute(select(Bank).where(Bank.is_active.is_(True))).scalars().first()
+        if bank is None:
+            bank = Bank(name="Banco para reporte funcional", is_active=True)
+            database.session.add(bank)
+            database.session.flush()
+        bank_account = BankAccount(
+            bank_id=bank.id,
+            company="cacao",
+            account_name=f"Cuenta funcional {uuid4().hex[:8]}",
+            account_no=f"FUNC-{uuid4().hex[:8]}",
+            currency="USD",
+            gl_account_id=account.id,
+        )
+        database.session.add(bank_account)
+        database.session.flush()
+        database.session.add(
+            GLEntry(
+                company="cacao",
+                ledger_id=primary_book.id,
+                account_id=account.id,
+                posting_date=date(2026, 5, 2),
+                debit=Decimal("3600"),
+                credit=Decimal("0"),
+                debit_in_account_currency=Decimal("100"),
+                credit_in_account_currency=Decimal("0"),
+                account_currency="USD",
+                company_currency="NIO",
+                bank_account_id=bank_account.id,
+                voucher_type="PaymentEntry",
+                voucher_id=f"payment-{uuid4().hex[:8]}",
+            )
+        )
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        auth_version = admin.auth_version
+        bank_account_id = str(bank_account.id)
+        database.session.commit()
+
+    monkeypatch.setattr(routes, "_resolve_as_of_date", lambda _company: date(2026, 5, 2))
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = admin_id
+        session["_auth_version"] = auth_version
+
+    response = client.get(f"/reports/bank-balance-summary?company=cacao&bank_account_id={bank_account_id}&apply_filters=1")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "USD 100.00" in body
+    assert "NIO 3,600.00" in body
+    assert "Moneda funcional" in body
+    assert "Saldo en moneda funcional" in body
 
 
 @pytest.mark.parametrize("rate", [Decimal("36"), Decimal("0"), None])

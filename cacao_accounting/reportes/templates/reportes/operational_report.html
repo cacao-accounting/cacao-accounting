@@ -109,7 +109,8 @@
             {% set target_url = drill_down_urls[row_index].get(column) %}
             {% set cell_value = row.get(column, "—") %}
             {% if column in money_columns and cell_value is number %}
-            {% set cell_value = report_money(cell_value, row.get('currency') or display_currency) %}
+            {% set amount_currency = row.get('functional_currency') if column == 'functional_ending_balance' else row.get('currency') or display_currency %}
+            {% set cell_value = report_money(cell_value, amount_currency or display_currency) %}
             {% endif %}
             <td class="{% if column in right_align_columns %}text-end{% endif %}">
               {% if target_url %}<a href="{{ target_url }}" class="link-primary">{{ cell_value }}</a>{% else %}{{ cell_value }}{% endif %}
