@@ -435,9 +435,16 @@ def _subledger_party_labels(query: Any) -> dict[str, str]:
     if not party_ids:
         return {}
     return {
-        party.id: party.code or party.name or party.id
+        party.id: _party_display_label(party)
         for party in database.session.execute(select(Party).where(Party.id.in_(party_ids))).scalars()
     }
+
+
+def _party_display_label(party: Party) -> str:
+    """Return a readable party code and name for human-facing reports."""
+    if party.code and party.name:
+        return f"{party.code} - {party.name}"
+    return party.code or party.name or str(party.id)
 
 
 def _subledger_document_amounts(
@@ -525,7 +532,7 @@ def _subledger_row(
                 "document_no": getattr(document, "document_no", None) or document.id,
                 "posting_date": document.posting_date,
                 "party_id": party_display,
-                "party_reference_id": party_reference_id,
+                "party_reference_id": party_display,
                 "original_amount": original,
                 "paid_amount": paid,
                 "outstanding_amount": outstanding,
@@ -617,7 +624,7 @@ def _payment_subledger_row(
             "document_no": payment.document_no or payment.id,
             "posting_date": payment.posting_date,
             "party_id": party_display,
-            "party_reference_id": party_id or None,
+            "party_reference_id": party_display or None,
             "original_amount": original,
             "paid_amount": paid,
             "outstanding_amount": outstanding,
@@ -1266,15 +1273,22 @@ def _fetch_maturity_documents(filters: MaturityFilters) -> list[tuple[Any, str, 
 
 def _load_party_payment_terms(company: str) -> dict[str, int]:
     """Load payment terms for all active parties."""
-    return {
-        party_id: terms.due_days
-        for party_id, terms in database.session.execute(
-            select(CompanyParty.party_id, PaymentTerms)
-            .join(PaymentTerms, PaymentTerms.id == CompanyParty.payment_terms_id, isouter=True)
-            .where(CompanyParty.company == company, CompanyParty.is_active.is_(True))
-        ).all()
-        if terms is not None
-    }
+    rows = database.session.execute(
+        select(CompanyParty.party_id, PaymentTerms.due_days, Party.code, Party.name)
+        .join(Party, Party.id == CompanyParty.party_id)
+        .join(PaymentTerms, PaymentTerms.id == CompanyParty.payment_terms_id, isouter=True)
+        .where(CompanyParty.company == company, CompanyParty.is_active.is_(True))
+    ).all()
+    terms_by_party: dict[str, int] = {}
+    for party_id, due_days, party_code, party_name in rows:
+        if due_days is None:
+            continue
+        due_days = int(due_days)
+        terms_by_party[str(party_id)] = due_days
+        label = f"{party_code} - {party_name}" if party_code and party_name else party_code or party_name
+        if label:
+            terms_by_party[str(label)] = due_days
+    return terms_by_party
 
 
 def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:

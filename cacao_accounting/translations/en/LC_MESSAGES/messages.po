@@ -9147,8 +9147,8 @@ msgid "El vale origen no esta disponible para liquidarse."
 msgstr "The source voucher is not available to be settled."
 
 #: cacao_accounting/bancos/services.py:1051
-msgid "El importe del gasto debe coincidir con el importe del vale."
-msgstr "The expense amount must match the voucher amount."
+msgid "El importe del gasto no puede exceder el importe del vale."
+msgstr "The expense amount cannot exceed the voucher amount."
 
 #: cacao_accounting/bancos/services.py:1071
 msgid "Solo se puede liquidar un vale en estado entregado."
@@ -29810,3 +29810,18 @@ msgstr "Petty cash replenished through a bank debit note."
 #, python-format
 msgid "La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos."
 msgstr "Bank account %(account_code)s must be posted through the Banking module."
+
+msgid "Tercero"
+msgstr "Party"
+
+msgid "0-30 días"
+msgstr "0-30 days"
+
+msgid "31-60 días"
+msgstr "31-60 days"
+
+msgid "61-90 días"
+msgstr "61-90 days"
+
+msgid "Más de 90 días"
+msgstr "Over 90 days"

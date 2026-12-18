@@ -599,6 +599,9 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
     scenario = entorno_contable_aislado
     with scenario.app.app_context():
         party_id = _party_id(party_type)
+        party = database.session.get(Party, party_id)
+        assert party is not None
+        party_label = f"{party.code} - {party.name}"
         _document(party_type, "100", date(2026, 4, 16))
         credit = _document(party_type, "20", date(2026, 6, 20), options=_DocumentOptions(credit=True))
         credit_id = str(credit.id)
@@ -617,6 +620,11 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
 
     assert response.status_code == 200
     _assert_credit_report_row(response, credit_id)
+    body = response.get_data(as_text=True)
+    assert party_label in body
+    assert "NIO 100.00" in body
+    assert "NIO 80.00" in body
+    assert "100.00000000" not in body
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])

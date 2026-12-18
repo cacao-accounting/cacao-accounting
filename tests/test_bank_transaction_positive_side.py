@@ -18,6 +18,7 @@ from cacao_accounting.database import (
     BankAccount,
     BankMatchingRule,
     BankTransaction,
+    PaymentEntry,
     database,
 )
 
@@ -28,7 +29,13 @@ def _withdrawal_transaction() -> BankTransaction:
     bank = Bank(name=f"Banco {suffix}", is_active=True)
     database.session.add(bank)
     database.session.flush()
-    account = BankAccount(bank_id=bank.id, company="cacao", account_name=f"Cuenta {suffix}", account_no=f"ACC-{suffix}")
+    account = BankAccount(
+        bank_id=bank.id,
+        company="cacao",
+        account_name=f"Cuenta {suffix}",
+        account_no=f"ACC-{suffix}",
+        currency="NIO",
+    )
     database.session.add(account)
     database.session.flush()
     transaction = BankTransaction(
@@ -63,6 +70,33 @@ def test_pantalla_de_conciliacion_muestra_el_retiro_positivo(app, authenticated_
     assert amount_input is not None
     assert Decimal(amount_input.group(1)) == Decimal("125")
     assert "<td>125" in body
+
+
+def test_selector_de_candidatos_muestra_numero_documento_y_moneda(app, authenticated_client):
+    """Candidate options use the readable document number and bank currency."""
+    with app.app_context():
+        transaction = _withdrawal_transaction()
+        document_no = f"QA01-BCRN-{uuid4().hex[:8]}"
+        database.session.add(
+            PaymentEntry(
+                company="cacao",
+                posting_date=transaction.posting_date,
+                docstatus=1,
+                payment_type="pay",
+                bank_account_id=transaction.bank_account_id,
+                paid_amount=Decimal("125"),
+                currency="NIO",
+                document_no=document_no,
+            )
+        )
+        database.session.commit()
+
+    response = authenticated_client("admin").get("/cash_management/bank-reconciliation?company=cacao")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert document_no in body
+    assert "NIO 125.00" in body
 
 
 def test_autoconciliacion_usa_el_retiro_positivo(app, monkeypatch):

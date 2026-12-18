@@ -2,6 +2,10 @@
 {% from "smart_select_field.html" import smart_select_field %}
 {% from "reportes/report_macros.html" import period_range_field %}
 {% block contenido %}
+{% macro report_money(value, currency) -%}
+{% set amount_text = format_amount_for_currency(value|abs, currency or "") %}
+{{ (currency ~ " " if currency else "") ~ ("(" ~ amount_text ~ ")" if value < 0 else amount_text) }}
+{%- endmacro %}
 <nav aria-label="{{ _('Ruta de navegación') }}">
   <ol class="breadcrumb lh-sm">
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark">{{ _("Inicio") }}</a></li>
@@ -102,7 +106,14 @@
           <tr>
             {% set row_index = loop.index0 %}
             {% for column in columns %}
-            <td class="{% if column in right_align_columns %}text-end{% endif %}">{% set target_url = drill_down_urls[row_index].get(column) %}{% if target_url %}<a href="{{ target_url }}" class="link-primary">{{ row.get(column, "—") }}</a>{% else %}{{ row.get(column, "—") }}{% endif %}</td>
+            {% set target_url = drill_down_urls[row_index].get(column) %}
+            {% set cell_value = row.get(column, "—") %}
+            {% if column in money_columns and cell_value is number %}
+            {% set cell_value = report_money(cell_value, row.get('currency') or display_currency) %}
+            {% endif %}
+            <td class="{% if column in right_align_columns %}text-end{% endif %}">
+              {% if target_url %}<a href="{{ target_url }}" class="link-primary">{{ cell_value }}</a>{% else %}{{ cell_value }}{% endif %}
+            </td>
             {% endfor %}
           </tr>
           {% else %}
@@ -122,7 +133,9 @@
       {% for key, value in totals.items() %}
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _(key.replace("_", " ").title()) }}</span>
-        <strong class="ca-total-value">{{ value }}</strong>
+        <strong class="ca-total-value">
+          {% if key in money_columns and value is number %}{{ report_money(value, display_currency) }}{% else %}{{ value }}{% endif %}
+        </strong>
       </div>
       {% endfor %}
     </div>

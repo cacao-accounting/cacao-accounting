@@ -63,7 +63,10 @@
               <option value="">{{ _("Seleccione...") }}</option>
               {% for candidate in suggestions.get(transaction.id, []) %}
               <option value="{{ candidate.reference_type }}:{{ candidate.reference_id }}">
-                {{ candidate.reference_type }} {{ candidate.reference_id }} - {{ candidate.amount }} ({{ candidate.status }})
+                {{ candidate.reference_type }}
+                {{ candidate.document_no or candidate.reference_no or candidate.reference_id }}
+                - {{ format_money_with_currency(candidate.amount, candidate.currency) }}
+                ({{ candidate.status }})
               </option>
               {% endfor %}
             </select>

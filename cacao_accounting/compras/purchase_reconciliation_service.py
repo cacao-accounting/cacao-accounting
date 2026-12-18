@@ -2510,6 +2510,50 @@ def _serialize_purchase_source_line(line: Any, base_uom: str | None) -> dict[str
     }
 
 
+def _purchase_reconciliation_panel_document_maps(
+    reconciliations: Sequence[PurchaseReconciliation],
+) -> tuple[dict[str, str | None], dict[str, dict[str, str]]]:
+    """Load display currencies and document numbers for panel relations."""
+    from cacao_accounting.database import PurchaseOrder
+
+    currencies_by_document: dict[str, str | None] = {}
+    document_numbers: dict[str, dict[str, str]] = {}
+    for model, foreign_key in (
+        (PurchaseInvoice, "purchase_invoice_id"),
+        (PurchaseReceipt, "purchase_receipt_id"),
+        (PurchaseOrder, "purchase_order_id"),
+    ):
+        document_ids = {getattr(reconciliation, foreign_key) for reconciliation in reconciliations}
+        document_ids.discard(None)
+        if document_ids:
+            document_rows = database.session.execute(
+                select(model.id, model.transaction_currency, model.document_no).where(model.id.in_(document_ids))
+            ).all()
+            for document_id, currency, document_no in document_rows:
+                currencies_by_document[str(document_id)] = currency
+                document_numbers.setdefault(foreign_key, {})[str(document_id)] = str(document_no or document_id)
+    return currencies_by_document, document_numbers
+
+
+def _add_reconciliation_panel_display_values(
+    reconciliations: Sequence[PurchaseReconciliation],
+    currencies_by_document: dict[str, str | None],
+    document_numbers: dict[str, dict[str, str]],
+) -> None:
+    """Attach readable identifiers while retaining relation IDs for links."""
+    for reconciliation in reconciliations:
+        document_id = (
+            reconciliation.purchase_invoice_id or reconciliation.purchase_receipt_id or reconciliation.purchase_order_id
+        )
+        reconciliation.display_currency = currencies_by_document.get(document_id)
+        reconciliation.purchase_receipt_display = document_numbers.get("purchase_receipt_id", {}).get(
+            str(reconciliation.purchase_receipt_id), reconciliation.purchase_receipt_id
+        )
+        reconciliation.purchase_invoice_display = document_numbers.get("purchase_invoice_id", {}).get(
+            str(reconciliation.purchase_invoice_id), reconciliation.purchase_invoice_id
+        )
+
+
 def get_purchase_reconciliation_panel_groups(company: str) -> list[PurchaseReconciliationPanelGroup]:
     """Devuelve conciliaciones activas agrupadas por orden de compra para la UI."""
     reconciliations = (
@@ -2522,29 +2566,8 @@ def get_purchase_reconciliation_panel_groups(company: str) -> list[PurchaseRecon
         .scalars()
         .all()
     )
-    from cacao_accounting.database import PurchaseOrder
-
-    currencies_by_document: dict[str, str | None] = {}
-    for model, foreign_key in (
-        (PurchaseInvoice, "purchase_invoice_id"),
-        (PurchaseReceipt, "purchase_receipt_id"),
-        (PurchaseOrder, "purchase_order_id"),
-    ):
-        document_ids = {getattr(reconciliation, foreign_key) for reconciliation in reconciliations}
-        document_ids.discard(None)
-        if document_ids:
-            currencies_by_document.update(
-                dict(
-                    database.session.execute(
-                        select(model.id, model.transaction_currency).where(model.id.in_(document_ids))
-                    ).all()
-                )
-            )
-    for reconciliation in reconciliations:
-        document_id = (
-            reconciliation.purchase_invoice_id or reconciliation.purchase_receipt_id or reconciliation.purchase_order_id
-        )
-        reconciliation.display_currency = currencies_by_document.get(document_id)
+    currencies_by_document, document_numbers = _purchase_reconciliation_panel_document_maps(reconciliations)
+    _add_reconciliation_panel_display_values(reconciliations, currencies_by_document, document_numbers)
     status_rank: dict[str, int] = {
         "disputed": 0,
         "partial": 1,
@@ -2563,7 +2586,9 @@ def get_purchase_reconciliation_panel_groups(company: str) -> list[PurchaseRecon
         if group is None:
             group = PurchaseReconciliationPanelGroup(
                 purchase_order_id=key,
-                purchase_order_name=str(key) if key else "Sin Orden de Compra",
+                purchase_order_name=(
+                    document_numbers.get("purchase_order_id", {}).get(str(key), str(key)) if key else "Sin Orden de Compra"
+                ),
             )
             groups[key] = group
 

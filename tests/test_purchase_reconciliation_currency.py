@@ -117,9 +117,16 @@ def test_purchase_reconciliation_labels_order_invoice_receipt_and_panel_amounts(
         )
         database.session.commit()
         document_ids = {
+            "order": order.id,
             "receipt": receipt.id,
             "invoice": invoice.id,
             "invoice_two_way": invoice_two_way.id,
+        }
+        document_numbers = {
+            "order": order.document_no,
+            "receipt": receipt.document_no,
+            "invoice": invoice.document_no,
+            "invoice_two_way": invoice_two_way.document_no,
         }
 
     client = authenticated_client("admin")
@@ -136,6 +143,10 @@ def test_purchase_reconciliation_labels_order_invoice_receipt_and_panel_amounts(
     assert panel.status_code == 200
     panel_html = panel.get_data(as_text=True)
     assert "USD 25.00" in panel_html
+    assert document_numbers["order"] in panel_html
+    assert document_numbers["receipt"] in panel_html
+    assert document_numbers["invoice"] in panel_html
+    assert document_numbers["invoice_two_way"] in panel_html
     assert f'href="/buying/purchase-receipt/{document_ids["receipt"]}"' in panel_html
     assert f'href="/buying/purchase-invoice/{document_ids["invoice"]}"' in panel_html
     assert f'href="/buying/purchase-invoice/{document_ids["invoice_two_way"]}"' in panel_html
