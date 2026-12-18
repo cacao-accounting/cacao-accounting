@@ -59,9 +59,9 @@
     </div>
     <div class="col-md-3"><label class="form-label">{{ _('Fecha') }}</label><input class="form-control" type="date" name="request_date" value="{{ request.args.get('request_date', default_request_date) }}" required></div>
     {% if transaction_type == 'replenishment' %}
-    <div class="col-12"><label class="form-label">{{ _('Gastos pendientes') }}</label>{% for expense in gastos %}<div class="form-check"><input class="form-check-input" type="checkbox" name="expense_ids" value="{{ expense.id }}" id="expense-{{ expense.id }}"><label class="form-check-label" for="expense-{{ expense.id }}">{{ expense.document_no or expense.id }} — {{ expense.concept }} — {{ expense.amount }}</label></div>{% else %}<p class="text-muted">{{ _('No hay gastos pendientes para esta caja.') }}</p>{% endfor %}</div>
+    <div class="col-12"><label class="form-label">{{ _('Gastos pendientes') }}</label>{% for expense in gastos %}<div class="form-check"><input class="form-check-input" type="checkbox" name="expense_ids" value="{{ expense.id }}" id="expense-{{ expense.id }}"><label class="form-check-label" for="expense-{{ expense.id }}">{{ expense.document_no or expense.id }} — {{ expense.concept }} — {{ format_money_with_currency(expense.amount, expense.transaction_currency or selected_currency) }}</label></div>{% else %}<p class="text-muted">{{ _('No hay gastos pendientes para esta caja.') }}</p>{% endfor %}</div>
     {% elif transaction_type == 'opening' %}
-    <div class="col-md-4"><label class="form-label">{{ _('Importe de apertura') }}</label><input class="form-control" value="{{ selected_float_amount }}" readonly><div class="form-text">{{ _('Se usará el fondo autorizado de la caja chica.') }}</div></div>
+    <div class="col-md-4"><label class="form-label">{{ _('Importe de apertura') }}</label><input class="form-control" value="{{ format_money_with_currency(selected_float_amount, selected_currency) }}" readonly><div class="form-text">{{ _('Se usará el fondo autorizado de la caja chica.') }}</div></div>
     {% else %}
     <div class="col-12"><div class="alert alert-info mb-0">{{ _('El cierre depositará el efectivo contado en una conciliación aprobada de la misma fecha, sin vales abiertos ni diferencias.') }}</div></div>
     {% endif %}

@@ -1682,7 +1682,7 @@ def caja_chica_vale_editar(v_id):
 
     formulario.delivered_to.data = voucher.delivered_to
     formulario.concept.data = voucher.concept
-    formulario.amount.data = str(voucher.amount)
+    formulario.amount.data = f"{voucher.amount or 0:.2f}"
     formulario.comments.data = voucher.comments
     return render_template(
         BANCOS_CAJA_CHICA_VALE_NUEVO_HTML,
@@ -1839,7 +1839,7 @@ def _prefill_expense_form_from_voucher(formulario, voucher) -> None:
     formulario.voucher_id.data = voucher.id
     formulario.beneficiary.data = voucher.delivered_to
     formulario.concept.data = voucher.concept
-    formulario.amount.data = str(voucher.amount)
+    formulario.amount.data = f"{voucher.amount or 0:.2f}"
     formulario.cost_center_code.data = voucher.cost_center_code
     formulario.unit_code.data = voucher.unit_code
     formulario.project_code.data = voucher.project_code

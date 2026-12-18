@@ -10,7 +10,16 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.database import Accounts, PettyCashAccount, PettyCashVoucher, User, database
+from cacao_accounting.database import (
+    Accounts,
+    PettyCashAccount,
+    PettyCashExpense,
+    PettyCashReconciliation,
+    PettyCashReplenishment,
+    PettyCashVoucher,
+    User,
+    database,
+)
 
 
 def _authenticated_client(app, user_id: str):
@@ -52,35 +61,121 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
         )
         database.session.add(fund)
         database.session.flush()
-        database.session.add(
-            PettyCashVoucher(
-                company="cacao",
-                petty_cash_id=fund.id,
-                posting_date=date(2026, 5, 15),
-                delivered_to="María Pérez",
-                concept="Compra de útiles",
-                amount=Decimal("100.00000000"),
-                transaction_currency="NIO",
-                voucher_status="borrador",
-                docstatus=0,
-            )
+        voucher = PettyCashVoucher(
+            company="cacao",
+            petty_cash_id=fund.id,
+            posting_date=date(2026, 5, 15),
+            delivered_to="María Pérez",
+            concept="Compra de útiles",
+            amount=Decimal("100.00000000"),
+            transaction_currency="NIO",
+            voucher_status="borrador",
+            docstatus=0,
         )
+        delivered_voucher = PettyCashVoucher(
+            company="cacao",
+            petty_cash_id=fund.id,
+            posting_date=date(2026, 5, 14),
+            delivered_to="Luis Cajero",
+            concept="Transporte",
+            amount=Decimal("50.00000000"),
+            transaction_currency="NIO",
+            voucher_status="entregado",
+            docstatus=1,
+        )
+        expense = PettyCashExpense(
+            company="cacao",
+            petty_cash_id=fund.id,
+            posting_date=date(2026, 5, 13),
+            concept="Gasto formateado",
+            expense_account_code="5201",
+            amount=Decimal("250.00000000"),
+            transaction_currency="NIO",
+            docstatus=1,
+        )
+        replenishment = PettyCashReplenishment(
+            company="cacao",
+            petty_cash_id=fund.id,
+            request_date=date(2026, 5, 12),
+            amount=Decimal("300.00000000"),
+            transaction_currency="NIO",
+            status="borrador",
+            docstatus=0,
+        )
+        reconciliation = PettyCashReconciliation(
+            company="cacao",
+            petty_cash_id=fund.id,
+            reconciliation_date=date(2026, 5, 11),
+            ledger_balance=Decimal("1340.00000000"),
+            expected_cash=Decimal("1340.00000000"),
+            counted_cash=Decimal("1300.00000000"),
+            difference=Decimal("-40.00000000"),
+            transaction_currency="NIO",
+            status="borrador",
+            docstatus=0,
+        )
+        database.session.add_all([voucher, delivered_voucher, expense, replenishment, reconciliation])
         database.session.commit()
         admin_id = str(admin.id)
         fund_id = str(fund.id)
+        voucher_id = str(voucher.id)
+        delivered_voucher_id = str(delivered_voucher.id)
+        reconciliation_id = str(reconciliation.id)
 
     client = _authenticated_client(app, admin_id)
     listado = client.get("/cash_management/petty-cash/list").get_data(as_text=True)
     detalle = client.get(f"/cash_management/petty-cash/{fund_id}").get_data(as_text=True)
     vales = client.get("/cash_management/petty-cash-voucher/list").get_data(as_text=True)
     edicion = client.get(f"/cash_management/petty-cash/{fund_id}/edit").get_data(as_text=True)
+    vale_edicion = client.get(f"/cash_management/petty-cash-voucher/{voucher_id}/edit").get_data(as_text=True)
+    gastos = client.get("/cash_management/petty-cash-expense/list").get_data(as_text=True)
+    reposiciones = client.get("/cash_management/petty-cash-replenishment/list").get_data(as_text=True)
+    conciliaciones = client.get("/cash_management/petty-cash-reconciliation/list").get_data(as_text=True)
+    conciliacion_edicion = client.get(f"/cash_management/petty-cash-reconciliation/{reconciliation_id}/edit").get_data(
+        as_text=True
+    )
+    apertura = client.get(
+        f"/cash_management/petty-cash-replenishment/new?petty_cash_id={fund_id}&transaction_type=opening"
+    ).get_data(as_text=True)
+    reposicion_nueva = client.get(
+        f"/cash_management/petty-cash-replenishment/new?petty_cash_id={fund_id}&transaction_type=replenishment"
+    ).get_data(as_text=True)
+    gasto_desde_vale = client.get(f"/cash_management/petty-cash-expense/new?voucher_id={delivered_voucher_id}").get_data(
+        as_text=True
+    )
 
     assert "1,340.00" in listado
     assert "1,340.00" in detalle
     assert "100.00" in vales
-    for html in (listado, detalle, vales, edicion):
+    assert 'value="100.00"' in vale_edicion
+    assert "250.00" in gastos
+    assert "300.00" in reposiciones
+    assert "1,340.00" in conciliaciones
+    assert "1,300.00" in conciliaciones
+    assert "-40.00" in conciliaciones
+    assert 'value="1300.00"' in conciliacion_edicion
+    assert "NIO 1,340.00" in apertura
+    assert "NIO 250.00" in reposicion_nueva
+    assert 'value="50.00"' in gasto_desde_vale
+    for html in (
+        listado,
+        detalle,
+        vales,
+        edicion,
+        vale_edicion,
+        gastos,
+        reposiciones,
+        conciliaciones,
+        conciliacion_edicion,
+        apertura,
+        reposicion_nueva,
+        gasto_desde_vale,
+    ):
         assert "1340.00000000" not in html
         assert "100.00000000" not in html
+        assert "250.00000000" not in html
+        assert "300.00000000" not in html
+        assert "1300.00000000" not in html
         assert "0E-8" not in html
     assert 'value="1340.00"' in edicion
     assert 'value="0.00"' in edicion

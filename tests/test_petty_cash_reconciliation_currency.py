@@ -184,14 +184,14 @@ def test_lista_y_detalle_muestran_el_saldo_en_moneda_del_fondo(app, entorno_cont
     assert lista.status_code == 200
     cuerpo_lista = lista.get_data(as_text=True)
     fila = cuerpo_lista.split(fondo_nombre, 1)[1].split("</tr>", 1)[0]
-    assert "10.0000" in fila
-    assert "0.0000" in fila
+    assert "USD 10.00" in fila
+    assert "USD 0.00" in fila
     assert "365" not in fila
 
     assert detalle.status_code == 200
     cuerpo_detalle = detalle.get_data(as_text=True)
-    assert "10.0000" in cuerpo_detalle
-    assert "0.0000" in cuerpo_detalle
+    assert "USD 10.00" in cuerpo_detalle
+    assert "USD 0.00" in cuerpo_detalle
 
 
 def test_lista_muestra_guion_si_falta_la_tasa(app, entorno_contable, authenticated_client):
