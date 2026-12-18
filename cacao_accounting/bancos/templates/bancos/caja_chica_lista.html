@@ -48,7 +48,7 @@
           {% if item.is_default %}<span class="badge text-bg-secondary">{{ _('Predeterminada') }}</span>{% endif %}
         </td>
         <td>{{ item.company or '-' }}</td>
-        <td>{{ responsables.get(item.custodian_id) or item.custodian_id or '-' }}</td>
+        <td>{{ responsables.get(item.custodian_id) or '-' }}</td>
         <td>{{ item.float_amount }}</td>
         <td>{{ item.currency or '-' }}</td>
         <td>{{ saldos.get(item.id) if saldos.get(item.id) is not none else '-' }}</td>

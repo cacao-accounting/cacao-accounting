@@ -1314,9 +1314,10 @@ def caja_chica_lista():
     vales_abiertos = {pc.id: petty_cash_open_vouchers_total(pc) for pc in registros}
     esperados = {pc.id: (saldos[pc.id] - vales_abiertos[pc.id] if saldos[pc.id] is not None else None) for pc in registros}
     pendientes = {pc.id: petty_cash_pending_replenishment_total(pc) for pc in registros}
-    responsables = {
-        pc.custodian_id: (database.session.get(User, pc.custodian_id).name if pc.custodian_id else None) for pc in registros
-    }
+    responsables = {}
+    for pc in registros:
+        custodian = database.session.get(User, pc.custodian_id) if pc.custodian_id else None
+        responsables[pc.custodian_id] = (custodian.name or custodian.user) if custodian else None
     titulo = _("Listado de Cajas Chicas") + " - " + APPNAME
     return render_template(
         "bancos/caja_chica_lista.html",
