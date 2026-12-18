@@ -1317,10 +1317,19 @@ def _purchase_invoice_line_warehouse(
     item_code: str,
     values: Mapping[str, Any] | None,
 ) -> str | None:
-    """Inherit the warehouse for a purchase invoice line sourced from a receipt."""
+    """Resolve a purchase invoice line warehouse, inheriting receipt provenance."""
     form = _purchase_form(values)
     if form.get(f"source_type_{index}") != "purchase_receipt":
-        return form.get(f"warehouse_{index}") or None
+        warehouse_code = str(form.get(f"warehouse_{index}") or "").strip() or None
+        if warehouse_code:
+            from cacao_accounting.database import Warehouse
+
+            selected_warehouse = database.session.execute(
+                database.select(Warehouse).filter_by(code=warehouse_code, company=form.get("company"))
+            ).scalar_one_or_none()
+            if selected_warehouse is None or not selected_warehouse.is_active:
+                raise DocumentFlowError(_("La bodega seleccionada no pertenece a la compañía o está inactiva."), 400)
+        return warehouse_code
     receipt_id = form.get(f"source_id_{index}")
     receipt_item_id = form.get(f"source_item_id_{index}")
     receipt_item = database.session.get(PurchaseReceiptItem, receipt_item_id) if receipt_item_id else None
@@ -3041,6 +3050,9 @@ def _purchase_invoice_transaction_config(
         "enableBatchSerial": True,
         "items": items,
         "uoms": uoms,
+        "warehouses": _purchase_invoice_warehouses(company_id),
+        "showLineWarehouse": True,
+        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2}],
         "availableSourceTypes": [
             {"value": "purchase_order", "label": _(LABEL_ORDEN_COMPRA)},
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},
@@ -3051,6 +3063,20 @@ def _purchase_invoice_transaction_config(
             "posting_date": str(date.today()),
         },
     }
+
+
+def _purchase_invoice_warehouses(company_id: str | None) -> list[dict[str, str]]:
+    """Return active warehouses available to the purchase invoice company."""
+    from cacao_accounting.database import Warehouse
+
+    if not company_id:
+        return []
+    return [
+        {"code": warehouse.code, "name": warehouse.name}
+        for (warehouse,) in database.session.execute(
+            database.select(Warehouse).filter_by(company=company_id, is_active=True).order_by(Warehouse.name)
+        ).all()
+    ]
 
 
 def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None, base_currency: str) -> tuple[Decimal, Decimal]:

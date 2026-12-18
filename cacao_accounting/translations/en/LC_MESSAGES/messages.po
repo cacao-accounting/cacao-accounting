@@ -14223,6 +14223,9 @@ msgstr "Lines receipt pending"
 msgid "Almacén"
 msgstr "Warehouse"
 
+msgid "La bodega seleccionada no pertenece a la compañía o está inactiva."
+msgstr "The selected warehouse does not belong to the company or is inactive."
+
 #: cacao_accounting/compras/templates/compras/purchase_reconciliation.html:260
 #: cacao_accounting/contabilidad/forms.py:302
 #: cacao_accounting/contabilidad/templates/contabilidad/fiscal_year.html:17
