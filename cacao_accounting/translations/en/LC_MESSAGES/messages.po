@@ -29803,3 +29803,7 @@ msgstr "Petty-cash movement status updated."
 
 msgid "Caja chica repuesta mediante Nota de Débito bancaria."
 msgstr "Petty cash replenished through a bank debit note."
+
+#, python-format
+msgid "La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos."
+msgstr "Bank account %(account_code)s must be posted through the Banking module."

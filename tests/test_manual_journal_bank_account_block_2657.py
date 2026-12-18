@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from babel.messages.pofile import read_po
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.journal_service import (
@@ -72,3 +74,14 @@ def test_comprobante_manual_conserva_la_afectacion_a_caja(entorno_contable_aisla
 
         assert entries
         assert cash.id in {entry.account_id for entry in entries}
+
+
+def test_bloqueo_bancario_tiene_traduccion_ingles():
+    """El mensaje visible del bloqueo se incorpora al catálogo inglés."""
+    po_path = Path(__file__).resolve().parents[1] / "cacao_accounting/translations/en/LC_MESSAGES/messages.po"
+    with po_path.open(encoding="utf-8") as catalog_file:
+        catalog = read_po(catalog_file)
+
+    assert catalog["La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos."].string == (
+        "Bank account %(account_code)s must be posted through the Banking module."
+    )
