@@ -346,7 +346,12 @@ def test_aprueba_factura_de_recepcion_sin_reescribir_conciliacion(request, envir
         _validate_invoice_quantities_against_receipt(note_id)
     note_submitted = client.post(f"/buying/purchase-invoice/{note_id}/submit", follow_redirects=True)
     assert note_submitted.status_code == 200
+    assert "Factura de compra aprobada y contabilizada." in note_submitted.get_data(as_text=True)
     assert "Cada línea debe conservar una relación activa" not in note_submitted.get_data(as_text=True)
     with app.app_context():
         note = database.session.get(PurchaseInvoice, note_id)
-        assert note is not None
+        assert note is not None and note.docstatus == 1
+        source_invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert source_invoice is not None
+        assert source_invoice.outstanding_amount == Decimal("40")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("-10.0000")

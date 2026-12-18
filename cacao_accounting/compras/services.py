@@ -2915,6 +2915,10 @@ def _validate_invoice_requires_supplier_link(invoice_id: str) -> None:
     invoice = database.session.get(PurchaseInvoice, invoice_id)
     if not invoice or not invoice.supplier_id:
         return
+    if invoice.document_type in {"purchase_credit_note", "purchase_debit_note"} and invoice.reversal_of:
+        # A financial note reverses its source invoice; that invoice already
+        # carries the receipt/order link required by the supplier policy.
+        return
     target_type = PURCHASE_INVOICE
     cp = database.session.execute(
         database.select(CompanyParty).filter_by(party_id=invoice.supplier_id, company=invoice.company)
