@@ -4533,6 +4533,51 @@ def _validated_landed_cost_item_uom(raw_uom: str | None) -> str | None:
     return uom
 
 
+def _landed_cost_item_warehouse(
+    registro: ImportLandedCost,
+    data: dict[str, Any],
+    item: Item,
+) -> str | None:
+    """Resuelve la bodega efectiva de una línea de costo de importación.
+
+    La grilla conserva la bodega heredada del documento origen aunque la
+    columna no sea visible; cuando el navegador no la envía, se hereda de la
+    línea de factura relacionada y, en su defecto, del artículo.
+    """
+    explicit = str(data.get("warehouse") or "").strip()
+    if explicit:
+        return explicit
+    source_item_id = str(data.get("source_item_id") or "").strip()
+    if str(data.get("source_type") or "").strip().lower() == "purchase_invoice" and source_item_id:
+        source_item = database.session.get(PurchaseInvoiceItem, source_item_id)
+        if (
+            source_item is not None
+            and source_item.purchase_invoice_id == registro.purchase_invoice_id
+            and source_item.item_code == item.code
+            and not source_item.is_superseded
+            and source_item.warehouse
+        ):
+            return source_item.warehouse
+    if registro.purchase_invoice_id:
+        invoice_item = (
+            database.session.execute(
+                database.select(PurchaseInvoiceItem)
+                .where(
+                    PurchaseInvoiceItem.purchase_invoice_id == registro.purchase_invoice_id,
+                    PurchaseInvoiceItem.item_code == item.code,
+                    PurchaseInvoiceItem.is_superseded.is_(False),
+                    PurchaseInvoiceItem.warehouse.is_not(None),
+                )
+                .order_by(PurchaseInvoiceItem.created)
+            )
+            .scalars()
+            .first()
+        )
+        if invoice_item is not None and invoice_item.warehouse:
+            return invoice_item.warehouse
+    return item.default_warehouse_id or None
+
+
 def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
     """Guarda las lineas de items del costo de importacion desde el formulario."""
     items_agrupados = _parse_grid_rows_from_form(
@@ -4545,6 +4590,9 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
             "rate",
             "amount",
             "warehouse",
+            "source_type",
+            "source_id",
+            "source_item_id",
             "weight_uom",
             "weight",
             "volume_uom",
@@ -4584,7 +4632,7 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
                 amount=amount,
                 base_rate=base_rate,
                 base_amount=base_amount,
-                warehouse=data.get("warehouse") or None,
+                warehouse=_landed_cost_item_warehouse(registro, data, item),
                 weight=weight,
                 weight_uom=weight_uom or None,
                 volume=volume,

@@ -205,26 +205,25 @@ def _create_source_invoice(client, seed: dict[str, str]) -> tuple[str, str]:
     return invoice_id, source_line_id
 
 
-def _create_landed_cost_draft(client, seed: dict[str, str]) -> str:
+def _create_landed_cost_draft(client, seed: dict[str, str], *, include_warehouse: bool = True) -> str:
     """Create a landed cost through the real HTTP form and verify its source link."""
-    response = client.post(
-        "/buying/import-landed-cost/new",
-        data={
-            "company": "cacao",
-            "posting_date": seed["posting_date"],
-            "from_invoice": seed["invoice_id"],
-            "allocation_method": "by_value",
-            "item_code_0": seed["item_code"],
-            "item_name_0": "Artículo importado",
-            "qty_0": "2",
-            "uom_0": "UND",
-            "rate_0": "10.00",
-            "warehouse_0": seed["warehouse_code"],
-            "charge_concept_0": "Flete",
-            "charge_type_0": "charge",
-            "charge_amount_0": "20",
-        },
-    )
+    data = {
+        "company": "cacao",
+        "posting_date": seed["posting_date"],
+        "from_invoice": seed["invoice_id"],
+        "allocation_method": "by_value",
+        "item_code_0": seed["item_code"],
+        "item_name_0": "Artículo importado",
+        "qty_0": "2",
+        "uom_0": "UND",
+        "rate_0": "10.00",
+        "charge_concept_0": "Flete",
+        "charge_type_0": "charge",
+        "charge_amount_0": "20",
+    }
+    if include_warehouse:
+        data["warehouse_0"] = seed["warehouse_code"]
+    response = client.post("/buying/import-landed-cost/new", data=data)
 
     assert response.status_code == 302
     with client.application.app_context():
@@ -322,5 +321,31 @@ def test_alta_y_posteo_http_de_landed_cost_reconcilia_stock_y_gl(request, enviro
     seed["source_line_id"] = source_line_id
     landed_cost_id = _create_landed_cost_draft(client, seed)
     response = client.post(f"/buying/import-landed-cost/{landed_cost_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    _assert_landed_cost_posted(app, landed_cost_id, seed["item_code"], seed["warehouse_code"])
+
+
+def test_alta_sin_warehouse_explicito_hereda_bodega_de_factura_y_aprueba(entorno_contable_sqlite_persistente):
+    """La línea hereda la bodega de la factura origen aunque el formulario no la envíe."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _seed_source_invoice(app)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = seed["admin_id"]
+        session["_auth_version"] = int(seed["auth_version"])
+        session["_fresh"] = True
+
+    invoice_id, source_line_id = _create_source_invoice(client, seed)
+    seed["invoice_id"] = invoice_id
+    seed["source_line_id"] = source_line_id
+    with app.app_context():
+        source_line = database.session.get(PurchaseInvoiceItem, source_line_id)
+        assert source_line is not None and source_line.warehouse == seed["warehouse_code"]
+
+    landed_cost_id = _create_landed_cost_draft(client, seed, include_warehouse=False)
+    response = client.post(f"/buying/import-landed-cost/{landed_cost_id}/submit", follow_redirects=True)
+
     assert response.status_code == 200
     _assert_landed_cost_posted(app, landed_cost_id, seed["item_code"], seed["warehouse_code"])

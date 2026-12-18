@@ -519,6 +519,15 @@
               <input type="hidden" :name="'source_type_' + index" :value="line.source_type || ''">
               <input type="hidden" :name="'source_id_' + index" :value="line.source_id || ''">
               <input type="hidden" :name="'source_item_id_' + index" :value="line.source_item_id || ''">
+              <template x-if="!visibleColumns.some((column) => column.field === 'warehouse')">
+                <input type="hidden" :name="'warehouse_' + index" :value="line.warehouse || ''">
+              </template>
+              <template x-if="!visibleColumns.some((column) => column.field === 'source_warehouse')">
+                <input type="hidden" :name="'source_warehouse_' + index" :value="line.source_warehouse || ''">
+              </template>
+              <template x-if="!visibleColumns.some((column) => column.field === 'target_warehouse')">
+                <input type="hidden" :name="'target_warehouse_' + index" :value="line.target_warehouse || ''">
+              </template>
             </td>
           </tr>
         </template>

@@ -3990,6 +3990,7 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
                 "uom": item.uom or "",
                 "rate": str(item.rate or ""),
                 "amount": str(item.amount or ""),
+                "warehouse": item.warehouse or "",
             }
             for item in items
         ],
