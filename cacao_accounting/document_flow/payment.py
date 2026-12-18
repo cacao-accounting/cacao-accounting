@@ -1378,8 +1378,8 @@ def apply_payment_reconciliation(
     # se exige la igualdad cuando todos los pagos involucrados ya estan en GL.
     payment_ids = {str(raw_line.get("payment_id") or "") for raw_line in lines if raw_line.get("payment_id")}
     posted_payment_ids = {
-        str(row.voucher_id)
-        for row in database.session.execute(
+        str(voucher_id)
+        for voucher_id in database.session.execute(
             select(GLEntry.voucher_id).where(
                 GLEntry.company == company,
                 GLEntry.voucher_type == "payment_entry",
