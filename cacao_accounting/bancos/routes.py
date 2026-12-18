@@ -318,7 +318,7 @@ def bancos_pago_lista():
 @login_required
 def bancos_conciliacion_facturas_pagos():
     """Interfaz dedicada para aplicar pagos existentes contra facturas."""
-    from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
+    from cacao_accounting.company_context import get_active_company
 
     http_status = 200
     if request.method == "POST":
@@ -349,11 +349,20 @@ def bancos_conciliacion_facturas_pagos():
             database.session.rollback()
             raise
 
+    companies = _reconciliation_companies()
+    company_labels = dict(companies)
+    preferred_company = get_active_company(request.args.get("company"))
+    initial_company = preferred_company if preferred_company in company_labels else ""
+    if not initial_company and companies:
+        initial_company = companies[0][0]
+
     return (
         render_template(
             "bancos/conciliacion_facturas_pagos.html",
             titulo=_("Conciliación Facturas/Pagos") + " - " + APPNAME,
-            companies=obtener_lista_entidades_por_id_razonsocial(),
+            companies=companies,
+            initial_company=initial_company,
+            initial_company_label=company_labels.get(initial_company, ""),
         ),
         http_status,
     )

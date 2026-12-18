@@ -18,7 +18,7 @@
   method="post"
   id="payment-reconciliation-form"
   data-testid="payment-reconciliation-screen"
-  x-data="paymentReconciliation()"
+  x-data='paymentReconciliation({{ initial_company | tojson }})'
   @submit="payload = JSON.stringify(buildPayload())"
 >
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -36,6 +36,8 @@
             doctype="company",
             name="company",
             label=_("Compañía"),
+            initial_value=initial_company,
+            initial_label=initial_company_label,
             preload=True,
             required=True,
             x_model="filters.company"
@@ -76,7 +78,7 @@
       </div>
     </div>
     <div class="mt-3 d-flex gap-2">
-      <button class="btn btn-sm btn-outline-primary" type="button" @click="loadCandidates()">
+      <button class="btn btn-sm btn-outline-primary" type="button" @click="loadCandidates()" :disabled="loadingCandidates">
         <i class="bi bi-arrow-repeat me-1"></i>{{ _("Cargar candidatos") }}
       </button>
       <button class="btn btn-sm btn-primary" type="submit" :disabled="!lines.length">
@@ -184,10 +186,10 @@
 </form>
 
 <script>
-function paymentReconciliation() {
+function paymentReconciliation(initialCompany = '') {
   return {
     filters: {
-      company: '',
+      company: initialCompany || '',
       party_type: 'customer',
       party_id: '',
       party_label: '',
@@ -203,6 +205,7 @@ function paymentReconciliation() {
     candidateRequestId: 0,
     importRequestId: 0,
     importing: false,
+    loadingCandidates: false,
     init() {
       for (const field of ['filters.company', 'filters.party_type', 'filters.party_id', 'filters.currency']) {
         this.$watch(field, () => this.invalidateCandidates());
@@ -220,29 +223,41 @@ function paymentReconciliation() {
       this.candidateRequestId += 1;
       this.importRequestId += 1;
       this.importing = false;
+      this.loadingCandidates = false;
       this.clearCandidates();
     },
     async loadCandidates() {
       const requestId = this.candidateRequestId + 1;
       this.candidateRequestId = requestId;
       this.error = '';
+      this.loadingCandidates = true;
       const params = new URLSearchParams({
         company: this.filters.company || '',
         party_type: this.filters.party_type || '',
         party_id: this.filters.party_id || '',
         currency: this.filters.currency || '',
       });
-      const response = await fetch(`/api/document-flow/payment-reconciliation-candidates?${params.toString()}`, { credentials: 'same-origin' });
-      if (requestId !== this.candidateRequestId) return;
-      if (!response.ok) {
-        this.error = '{{ _("No se pudieron cargar candidatos.") }}';
-        return;
+      try {
+        const response = await fetch(`/api/document-flow/payment-reconciliation-candidates?${params.toString()}`, { credentials: 'same-origin' });
+        if (requestId !== this.candidateRequestId) return;
+        if (!response.ok) {
+          this.error = '{{ _("No se pudieron cargar candidatos.") }}';
+          return;
+        }
+        const data = await response.json();
+        if (requestId !== this.candidateRequestId) return;
+        this.payments = data.payments || [];
+        this.documents = data.documents || [];
+        this.lines = [];
+      } catch {
+        if (requestId === this.candidateRequestId) {
+          this.error = '{{ _("No se pudieron cargar candidatos.") }}';
+        }
+      } finally {
+        if (requestId === this.candidateRequestId) {
+          this.loadingCandidates = false;
+        }
       }
-      const data = await response.json();
-      if (requestId !== this.candidateRequestId) return;
-      this.payments = data.payments || [];
-      this.documents = data.documents || [];
-      this.lines = [];
     },
     async importExcel(event) {
       const file = event && event.target && event.target.files ? event.target.files[0] : null;

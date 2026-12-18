@@ -17,18 +17,19 @@ const TEMPLATE = path.join(
   'conciliacion_facturas_pagos.html'
 );
 
-function loadComponent() {
+function loadComponent(initialCompany = '') {
   const source = fs.readFileSync(TEMPLATE, 'utf8');
   const start = source.indexOf('<script>') + '<script>'.length;
   const end = source.indexOf('</script>', start);
   const script = source
     .slice(start, end)
+    .replace(/\{\{\s*_\("No se pudieron cargar candidatos\."\)\s*\}\}/g, 'No se pudieron cargar candidatos.')
     .replace(/\{\{[\s\S]*?\}\}/g, '')
     .replace(/\{%[\s\S]*?%\}/g, '');
   globalThis.cacaoLocalIsoDate = () => '2026-05-15';
   // eslint-disable-next-line no-new-func
   const factory = new Function(`${script}; return paymentReconciliation;`)();
-  return factory();
+  return factory(initialCompany);
 }
 
 function attachWatchers(component) {
@@ -41,6 +42,19 @@ function attachWatchers(component) {
 }
 
 describe('payment reconciliation filters (#1402)', function () {
+  it('starts with the selected company and reports network failures', async function () {
+    const component = loadComponent('alpha');
+    globalThis.fetch = async () => {
+      throw new Error('network unavailable');
+    };
+
+    assert.strictEqual(component.filters.company, 'alpha');
+    await component.loadCandidates();
+
+    assert.strictEqual(component.error, 'No se pudieron cargar candidatos.');
+    assert.strictEqual(component.loadingCandidates, false);
+  });
+
   it('clears candidates and lines when company, party or currency changes', function () {
     const component = loadComponent();
     const watchers = attachWatchers(component);

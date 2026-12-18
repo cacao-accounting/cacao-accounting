@@ -21,6 +21,7 @@ from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     ARAPLedgerEntry,
+    Book,
     Currency,
     Entity,
     Modules,
@@ -78,6 +79,8 @@ def candidates_scope_scenario():
                 ),
             ]
         )
+        database.session.flush()
+        database.session.add(Book(code=f"A{suffix}", name="Libro Alpha", entity="alpha", currency="NIO", is_primary=True))
         database.session.flush()
         payments: dict[str, PaymentEntry] = {}
         party_ids = {}
@@ -202,6 +205,19 @@ def test_candidates_reject_sales_reader_without_cash(candidates_scope_scenario):
     assert ids["alpha_party_id"] not in body
     assert ids["alpha_party_name"] not in body
     assert "987.65" not in body
+
+
+def test_reconciliation_screen_defaults_to_cash_accessible_company(candidates_scope_scenario):
+    """The screen preselects an authorized company and ignores an out-of-scope request."""
+    app, ids = candidates_scope_scenario
+    client = _authenticated_client(app, ids["sales_cash"])
+
+    response = client.get("/cash_management/payment-reconciliation?company=beta")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert 'paymentReconciliation("alpha")' in body
+    assert 'value="alpha"' in body
 
 
 def test_candidates_accept_reader_with_sales_and_cash(candidates_scope_scenario):
