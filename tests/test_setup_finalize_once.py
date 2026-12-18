@@ -27,6 +27,7 @@ from cacao_accounting.database import (
     Currency,
     Entity,
     Modules,
+    NamingSeries,
     User,
     database,
 )
@@ -137,6 +138,25 @@ def _retry_locked(callable_, attempts: int = 5):
             if "locked" not in str(exc).lower():
                 raise
     return callable_()
+
+
+def test_finalize_setup_creates_import_landed_cost_series(setup_once_scenario):
+    """Initial setup leaves the default import landed cost series ready for use."""
+    app, _ids = setup_once_scenario
+    payload = _company_payload()
+
+    with app.app_context():
+        finalize_setup(payload, "nuevo", "NI", "es")
+        series = database.session.execute(
+            database.select(NamingSeries).filter_by(
+                company=payload["id"],
+                entity_type="import_landed_cost",
+            )
+        ).scalar_one()
+
+    assert series.is_active is True
+    assert series.is_default is True
+    assert series.prefix_template == "*COMP*-ILC-*YYYY*-*MM*-"
 
 
 def test_concurrent_finalize_creates_one_company(setup_once_scenario):
