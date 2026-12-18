@@ -111,11 +111,13 @@ def test_conciliacion_formatea_importes_segun_precision_de_moneda(app, authentic
     body = response.get_data(as_text=True)
     assert "<td>TST 125.125</td>" in body
     assert re.search(
-        rf'<input\b(?=[^>]*\bname="amount_{re.escape(transaction_id)}")(?=[^>]*\bvalue="125\.125")(?=[^>]*\bstep="0\.001")[^>]*>',
+        rf'<input\b(?=[^>]*\bname="amount_{re.escape(transaction_id)}")'
+        rf'(?=[^>]*\bvalue="125\.125")(?=[^>]*\bstep="0\.001")[^>]*>',
         body,
     )
     assert re.search(
-        rf'<input\b(?=[^>]*\bname="difference_{re.escape(transaction_id)}")(?=[^>]*\bvalue="0\.000")(?=[^>]*\bstep="0\.001")[^>]*>',
+        rf'<input\b(?=[^>]*\bname="difference_{re.escape(transaction_id)}")'
+        rf'(?=[^>]*\bvalue="0\.000")(?=[^>]*\bstep="0\.001")[^>]*>',
         body,
     )
 
