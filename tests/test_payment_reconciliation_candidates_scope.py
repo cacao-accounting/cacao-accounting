@@ -218,6 +218,10 @@ def test_reconciliation_screen_defaults_to_cash_accessible_company(candidates_sc
     body = response.get_data(as_text=True)
     assert 'paymentReconciliation("alpha")' in body
     assert 'value="alpha"' in body
+    assert 'syncModel: "criteria.party_id"' in body
+    assert "criteria.party_id = selectedValue" in body
+    assert 'syncModel: "criteria.currency"' in body
+    assert "criteria.currency = selectedValue" in body
 
 
 def test_candidates_accept_reader_with_sales_and_cash(candidates_scope_scenario):
