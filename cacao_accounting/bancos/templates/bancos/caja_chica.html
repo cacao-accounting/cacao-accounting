@@ -46,11 +46,11 @@
       <div class="ca-kv-item"><label>{{ _('Cuenta contable') }}</label><p>{{ cuenta.code ~ ' - ' ~ cuenta.name if cuenta else '-' }}</p></div>
       <div class="ca-kv-item"><label>{{ _('Moneda') }}</label><p>{{ registro.currency or '-' }}</p></div>
       <div class="ca-kv-item"><label>{{ _('Responsable') }}</label><p>{{ (responsable.name or responsable.user) if responsable else '-' }}</p></div>
-      <div class="ca-kv-item"><label>{{ _('Fondo autorizado') }}</label><p>{{ registro.float_amount }}</p></div>
-      <div class="ca-kv-item"><label>{{ _('Saldo contable') }}</label><p>{{ saldo if saldo is not none else '-' }}</p></div>
-      <div class="ca-kv-item"><label>{{ _('Efectivo esperado') }}</label><p>{{ esperado if esperado is not none else '-' }}</p></div>
-      <div class="ca-kv-item"><label>{{ _('Vales abiertos') }}</label><p>{{ vales_abiertos }}</p></div>
-      <div class="ca-kv-item"><label>{{ _('Pendiente de reposición') }}</label><p>{{ pendiente_reposicion }}</p></div>
+      <div class="ca-kv-item"><label>{{ _('Fondo autorizado') }}</label><p>{{ format_money_with_currency(registro.float_amount, registro.currency) }}</p></div>
+      <div class="ca-kv-item"><label>{{ _('Saldo contable') }}</label><p>{{ format_money_with_currency(saldo, registro.currency) if saldo is not none else '-' }}</p></div>
+      <div class="ca-kv-item"><label>{{ _('Efectivo esperado') }}</label><p>{{ format_money_with_currency(esperado, registro.currency) if esperado is not none else '-' }}</p></div>
+      <div class="ca-kv-item"><label>{{ _('Vales abiertos') }}</label><p>{{ format_money_with_currency(vales_abiertos, registro.currency) }}</p></div>
+      <div class="ca-kv-item"><label>{{ _('Pendiente de reposición') }}</label><p>{{ format_money_with_currency(pendiente_reposicion, registro.currency) }}</p></div>
       {% if registro.notes %}
       <div class="ca-kv-item"><label>{{ _('Notas') }}</label><p>{{ registro.notes }}</p></div>
       {% endif %}

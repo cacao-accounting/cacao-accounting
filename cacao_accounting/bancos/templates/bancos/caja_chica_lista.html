@@ -49,12 +49,12 @@
         </td>
         <td>{{ item.company or '-' }}</td>
         <td>{{ responsables.get(item.custodian_id) or '-' }}</td>
-        <td>{{ item.float_amount }}</td>
+        <td>{{ format_money_with_currency(item.float_amount, item.currency) }}</td>
         <td>{{ item.currency or '-' }}</td>
-        <td>{{ saldos.get(item.id) if saldos.get(item.id) is not none else '-' }}</td>
-        <td>{{ esperados.get(item.id) if esperados.get(item.id) is not none else '-' }}</td>
-        <td>{{ vales_abiertos.get(item.id, 0) }}</td>
-        <td>{{ pendientes.get(item.id, 0) }}</td>
+        <td>{{ format_money_with_currency(saldos.get(item.id), item.currency) if saldos.get(item.id) is not none else '-' }}</td>
+        <td>{{ format_money_with_currency(esperados.get(item.id), item.currency) if esperados.get(item.id) is not none else '-' }}</td>
+        <td>{{ format_money_with_currency(vales_abiertos.get(item.id, 0), item.currency) }}</td>
+        <td>{{ format_money_with_currency(pendientes.get(item.id, 0), item.currency) }}</td>
         <td>
           {% if item.is_active %}
           <span class="badge text-bg-success">{{ _('Activa') }}</span>

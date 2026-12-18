@@ -149,14 +149,14 @@
       <label class="form-label" for="float_amount">{{ _('Fondo autorizado') }}</label>
       <div class="input-group input-group-sm">
         <span class="input-group-text"><i class="bi bi-cash"></i></span>
-        <input class="form-control" type="number" step="0.01" min="0" name="float_amount" id="float_amount" value="{{ registro.float_amount if registro else form.float_amount.data or '0' }}">
+        <input class="form-control" type="number" step="0.01" min="0" name="float_amount" id="float_amount" value="{{ '%.2f'|format(registro.float_amount or 0) if registro else form.float_amount.data or '0' }}">
       </div>
     </div>
     <div class="col-md-6">
       <label class="form-label" for="overdraft_limit">{{ _('Límite de sobregiro') }}</label>
       <div class="input-group input-group-sm">
         <span class="input-group-text"><i class="bi bi-exclamation-triangle"></i></span>
-        <input class="form-control" type="number" step="0.01" min="0" name="overdraft_limit" id="overdraft_limit" value="{{ registro.overdraft_limit if registro else form.overdraft_limit.data or '0' }}">
+        <input class="form-control" type="number" step="0.01" min="0" name="overdraft_limit" id="overdraft_limit" value="{{ '%.2f'|format(registro.overdraft_limit or 0) if registro else form.overdraft_limit.data or '0' }}">
       </div>
       <div class="form-text">{{ _('Máximo autorizado por debajo del efectivo disponible. Cero bloquea sobregiros.') }}</div>
     </div>
