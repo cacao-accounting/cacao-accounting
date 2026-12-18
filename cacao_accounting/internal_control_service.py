@@ -58,6 +58,9 @@ _PETTY_CASH_VOUCHER_LIQUIDATION: ContextVar[frozenset[int]] = ContextVar(
 _PETTY_CASH_REPLENISHMENT_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_replenishment_transition", default=frozenset()
 )
+_PETTY_CASH_REPLENISHMENT_SETTLEMENT: ContextVar[frozenset[int]] = ContextVar(
+    "icfr_petty_cash_replenishment_settlement", default=frozenset()
+)
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
 )
@@ -302,6 +305,35 @@ def petty_cash_replenishment_transition(replenishment: Any) -> Iterator[None]:
         yield
     finally:
         _PETTY_CASH_REPLENISHMENT_TRANSITION.reset(token)
+
+
+_PETTY_CASH_REPLENISHMENT_SETTLEMENT_FIELDS = frozenset({"status", "bank_account_id", "bank_debit_note_id", "replenished_by"})
+_PETTY_CASH_REPLENISHMENT_SETTLEMENT_STATUS = {
+    "opening": "abierto",
+    "replenishment": "reembolsado",
+    "closing": "cerrado",
+}
+
+
+@contextmanager
+def petty_cash_replenishment_settlement(replenishment: Any) -> Iterator[None]:
+    """Authorize only the bank settlement stamp of one approved petty-cash movement."""
+    allowed = _PETTY_CASH_REPLENISHMENT_SETTLEMENT.get().union({id(replenishment)})
+    token = _PETTY_CASH_REPLENISHMENT_SETTLEMENT.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_REPLENISHMENT_SETTLEMENT.reset(token)
+
+
+def _is_authorized_petty_cash_replenishment_settlement(target: Any, changed: set[str]) -> bool:
+    """Allow the bank link and the matching settled state, never the financial figures."""
+    if not isinstance(target, PettyCashReplenishment) or id(target) not in _PETTY_CASH_REPLENISHMENT_SETTLEMENT.get():
+        return False
+    if not changed or not changed.issubset(_PETTY_CASH_REPLENISHMENT_SETTLEMENT_FIELDS):
+        return False
+    expected_status = _PETTY_CASH_REPLENISHMENT_SETTLEMENT_STATUS.get(str(target.transaction_type or "replenishment"))
+    return bool(target.bank_account_id) and bool(target.bank_debit_note_id) and target.status == expected_status
 
 
 def _is_authorized_petty_cash_voucher_liquidation(target: Any, changed: set[str]) -> bool:
@@ -1021,6 +1053,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
+            and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -1039,6 +1072,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (not deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
+            and not (not deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)

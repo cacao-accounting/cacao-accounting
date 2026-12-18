@@ -2601,16 +2601,19 @@ def replenish_petty_cash(
     payment = _create_petty_cash_bank_payment(
         replenishment, fund, bank, bank_amount, exchange_rate, base_currency, transaction_type
     )
-    replenishment.bank_account_id = bank.id
-    replenishment.bank_debit_note_id = str(payment.id)
-    replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
-    replenishment.replenished_by = actor_id
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+
     is_closing = transaction_type == "closing"
-    if transaction_type == "opening":
-        fund.is_active = True
-    elif is_closing:
-        fund.is_active = False
-    database.session.commit()
+    with petty_cash_replenishment_settlement(replenishment):
+        replenishment.bank_account_id = bank.id
+        replenishment.bank_debit_note_id = str(payment.id)
+        replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
+        replenishment.replenished_by = actor_id
+        if transaction_type == "opening":
+            fund.is_active = True
+        elif is_closing:
+            fund.is_active = False
+        database.session.commit()
     return replenishment
 
 
