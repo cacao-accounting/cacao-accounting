@@ -644,10 +644,17 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
     rule_name = f"Regla con cuenta válida {uuid4().hex[:8]}"
     with app.app_context():
         account_id = database.session.execute(
-            database.select(Accounts.id).where(Accounts.entity == "cacao").order_by(Accounts.code).limit(1)
+            database.select(Accounts.id)
+            .where(Accounts.entity == "cacao", Accounts.account_type == "tax")
+            .order_by(Accounts.code)
+            .limit(1)
         ).scalar_one()
 
-    response = authenticated_client().post(
+    client = authenticated_client()
+    form = client.get("/settings/tax-rules")
+    assert form.status_code == 200
+    assert '"account_type": "tax"' in form.get_data(as_text=True)
+    response = client.post(
         "/settings/tax-rules",
         data=_tax_rule_payload(rule_name, account_id=account_id),
     )
@@ -666,12 +673,13 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
 
 
 @pytest.mark.parametrize("operation", ["create", "edit"])
-def test_tax_rule_rejects_bank_account_without_mutation(
-    app, authenticated_client, entorno_contable, active_admin_module, operation
+@pytest.mark.parametrize("account_type", ["bank", "cash", "receivable", "payable", "income", "expense"])
+def test_tax_rule_rejects_non_tax_account_without_mutation(
+    app, authenticated_client, entorno_contable, active_admin_module, operation, account_type
 ):
-    """A bank ledger account cannot be assigned to a tax rule on create or edit."""
+    """Only tax-type ledger accounts can be assigned to tax rules."""
     suffix = uuid4().hex[:8]
-    rule_name = f"Regla fiscal cuenta bancaria {suffix}"
+    rule_name = f"Regla fiscal cuenta no fiscal {suffix}"
     client = authenticated_client()
     rule_id = None
     if operation == "edit":
@@ -682,9 +690,9 @@ def test_tax_rule_rejects_bank_account_without_mutation(
     with app.app_context():
         account = Accounts(
             entity="cacao",
-            code=f"BANK-TAX-{suffix}",
-            name="Banco Moneda Local",
-            account_type="bank",
+            code=f"NON-TAX-{suffix}",
+            name=f"Cuenta {account_type}",
+            account_type=account_type,
             active=True,
             enabled=True,
             group=False,
@@ -700,7 +708,7 @@ def test_tax_rule_rejects_bank_account_without_mutation(
     )
 
     assert response.status_code == 200
-    assert "Una cuenta bancaria no puede utilizarse como cuenta de una regla fiscal." in response.get_data(as_text=True)
+    assert "La cuenta de una regla fiscal debe ser de tipo impuesto." in response.get_data(as_text=True)
     with app.app_context():
         database.session.expire_all()
         if operation == "create":

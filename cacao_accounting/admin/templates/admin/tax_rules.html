@@ -81,7 +81,7 @@
           label=_("Cuenta contable"),
           initial_value=rule.account_id if rule else "",
           initial_label=account_labels.get(rule.account_id, rule.account_id) if rule and rule.account_id else "",
-          filters={"company": {"selector": "#tax-rule-company"}},
+          filters={"company": {"selector": "#tax-rule-company"}, "account_type": "tax"},
           filter_sources=["#tax-rule-company"],
           required_filters=["company"]
       ) }}
