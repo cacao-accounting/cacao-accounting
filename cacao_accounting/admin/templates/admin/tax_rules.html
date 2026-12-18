@@ -4,8 +4,20 @@
 {% block contenido %}
 <div class="ca-page-header">
   <h4>{{ _("Reglas Fiscales") }}</h4>
+  {% if not show_form %}
+  <a class="btn btn-primary" href="{{ url_for('admin.lista_reglas_fiscales', new=1) }}">{{ _("Nueva Regla") }}</a>
+  {% endif %}
 </div>
 
+{% if not show_form %}
+<form method="get" class="row g-2 mb-3" role="search">
+  <div class="col-md-4"><label class="form-label" for="tax-rule-search-name">{{ _("Nombre") }}</label><input class="form-control" id="tax-rule-search-name" name="name" value="{{ search_name }}"></div>
+  <div class="col-md-4"><label class="form-label" for="tax-rule-search-concept">{{ _("Concepto") }}</label><input class="form-control" id="tax-rule-search-concept" name="concept" value="{{ search_concept }}"></div>
+  <div class="col-md-2 align-self-end"><button class="btn btn-outline-primary" type="submit">{{ _("Buscar") }}</button></div>
+</form>
+{% endif %}
+
+{% if show_form %}
 <form
   method="post"
   action="{{ url_for('admin.editar_regla_fiscal', rule_id=rule.id) if rule and rule.id else url_for('admin.lista_reglas_fiscales') }}"
@@ -14,7 +26,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="row g-2">
     <div class="col-md-3"><input class="form-control" name="name" placeholder="{{ _('Nombre') }}" value="{{ rule.name if rule else '' }}" required></div>
-    <div class="col-md-2"><input class="form-control" id="tax-rule-company" name="company" placeholder="{{ _('Compañía') }}" value="{{ rule.company if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" id="tax-rule-company" name="company" placeholder="{{ _('Compañía') }}" value="{{ (rule.company or '') if rule else '' }}"></div>
     <div class="col-md-2"><input class="form-control" name="concept" placeholder="{{ _('Concepto') }}" value="{{ rule.concept if rule else '' }}" required></div>
     <div class="col-md-2">
       <select class="form-select" name="applies_to">
@@ -59,8 +71,8 @@
         <option value="manual" {% if calculation_method == 'manual' %}selected{% endif %}>{{ _("Monto manual") }}</option>
       </select>
     </div>
-    <div class="col-md-1"><input class="form-control" name="rate" placeholder="{{ _('Tasa') }}" value="{{ rule.rate if rule and rule.rate is not none else '0' }}"></div>
-    <div class="col-md-1"><input class="form-control" name="amount" placeholder="{{ _('Monto') }}" value="{{ rule.amount if rule and rule.amount is not none else '0' }}"></div>
+    <div class="col-md-1"><input class="form-control" name="rate" placeholder="{{ _('Tasa') }}" value="{{ ('%.2f'|format(rule.rate)) if rule and rule.rate is number else (rule.rate if rule and rule.rate is not none else '0.00') }}"></div>
+    <div class="col-md-1"><input class="form-control" name="amount" placeholder="{{ _('Monto') }}" value="{{ ('%.2f'|format(rule.amount)) if rule and rule.amount is number else (rule.amount if rule and rule.amount is not none else '0.00') }}"></div>
     <div class="col-md-2">
       {% set base_mode = rule.base_mode if rule else 'goods' %}
       <select class="form-select" name="base_mode">
@@ -68,11 +80,11 @@
         <option value="accumulated" {% if base_mode == 'accumulated' %}selected{% endif %}>{{ _("Acumulado") }}</option>
       </select>
     </div>
-    <div class="col-md-2"><input class="form-control" name="include_concepts" placeholder="{{ _('Dependencias / incluir') }}" value="{{ rule.include_concepts if rule else '' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="exclude_concepts" placeholder="{{ _('Excluir conceptos') }}" value="{{ rule.exclude_concepts if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="include_concepts" placeholder="{{ _('Dependencias / incluir') }}" value="{{ (rule.include_concepts or '') if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="exclude_concepts" placeholder="{{ _('Excluir conceptos') }}" value="{{ (rule.exclude_concepts or '') if rule else '' }}"></div>
     <div class="col-md-1"><input class="form-control" name="sequence" placeholder="{{ _('Orden') }}" value="{{ rule.sequence if rule else '10' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="accounting_treatment" placeholder="{{ _('Tratamiento contable') }}" value="{{ rule.accounting_treatment if rule else 'separate_tax_account' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="recognition_event" placeholder="{{ _('Reconocimiento') }}" value="{{ rule.recognition_event if rule else 'invoice' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="accounting_treatment" placeholder="{{ _('Tratamiento contable') }}" value="{{ rule.accounting_treatment if rule and rule.accounting_treatment is not none else 'separate_tax_account' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="recognition_event" placeholder="{{ _('Reconocimiento') }}" value="{{ rule.recognition_event if rule and rule.recognition_event is not none else 'invoice' }}"></div>
     <div class="col-md-2">
       <label class="form-label" for="account_id">{{ _('Cuenta contable') }}</label>
       {{ tf_macros.smart_select(
@@ -86,12 +98,12 @@
           required_filters=["company"]
       ) }}
     </div>
-    <div class="col-md-2"><input class="form-control" name="currency" placeholder="{{ _('Moneda') }}" value="{{ rule.currency if rule else '' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="country" placeholder="{{ _('País') }}" value="{{ rule.country if rule else '' }}"></div>
-    <div class="col-md-2"><input class="form-control" name="allowed_item_categories" placeholder="{{ _('Categorías de artículo permitidas') }}" value="{{ rule.allowed_item_categories if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="currency" placeholder="{{ _('Moneda') }}" value="{{ (rule.currency or '') if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="country" placeholder="{{ _('País') }}" value="{{ (rule.country or '') if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="allowed_item_categories" placeholder="{{ _('Categorías de artículo permitidas') }}" value="{{ (rule.allowed_item_categories or '') if rule else '' }}"></div>
     <div class="col-md-2"><input class="form-control" type="date" name="valid_from" value="{{ rule.valid_from.isoformat() if rule and rule.valid_from and rule.valid_from.isoformat is defined else (rule.valid_from or '' if rule else '') }}"></div>
     <div class="col-md-2"><input class="form-control" type="date" name="valid_to" value="{{ rule.valid_to.isoformat() if rule and rule.valid_to and rule.valid_to.isoformat is defined else (rule.valid_to or '' if rule else '') }}"></div>
-    <div class="col-md-2"><input class="form-control" name="allocation_method" placeholder="{{ _('Método de prorrateo') }}" value="{{ rule.allocation_method if rule else '' }}"></div>
+    <div class="col-md-2"><input class="form-control" name="allocation_method" placeholder="{{ _('Método de prorrateo') }}" value="{{ (rule.allocation_method or '') if rule else '' }}"></div>
     <div class="col-md-2 form-check ms-2"><input class="form-check-input" type="checkbox" name="affects_inventory" id="affects_inventory" {% if not rule or rule.affects_inventory %}checked{% endif %}><label class="form-check-label" for="affects_inventory">{{ _("Afecta inventario") }}</label></div>
     <div class="col-md-2 form-check"><input class="form-check-input" type="checkbox" name="affects_cost" id="affects_cost" {% if rule and rule.affects_cost %}checked{% endif %}><label class="form-check-label" for="affects_cost">{{ _("Afecta costo") }}</label></div>
     <div class="col-md-2 form-check"><input class="form-check-input" type="checkbox" name="affects_document_total" id="affects_document_total" {% if not rule or rule.affects_document_total %}checked{% endif %}><label class="form-check-label" for="affects_document_total">{{ _("Afecta total") }}</label></div>
@@ -102,11 +114,15 @@
       <button class="btn btn-primary" type="submit">{{ _("Guardar") }}</button>
       {% if rule and rule.id %}
       <a class="btn btn-outline-secondary" href="{{ url_for('admin.lista_reglas_fiscales') }}">{{ _("Nueva regla") }}</a>
+      {% else %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('admin.lista_reglas_fiscales') }}">{{ _("Cancelar") }}</a>
       {% endif %}
     </div>
   </div>
 </form>
+{% endif %}
 
+{% if not show_form %}
 <table class="table table-sm">
   <caption>{{ _("Lista de reglas fiscales configuradas") }}</caption>
   <thead>
@@ -130,8 +146,9 @@
       {% set level_labels = {'item': _('Ítem'), 'party': _('Tercero'), 'transaction': _('Transacción'), 'company': _('Compañía')} %}
       <td>{{ applies_labels.get(listed_rule.applies_to, listed_rule.applies_to) }}</td>
       <td>{{ level_labels.get(listed_rule.level, listed_rule.level) }}</td>
-      <td>{{ listed_rule.accounting_treatment }}</td>
-      <td>{{ listed_rule.currency or '' }}</td>
+      {% set treatment_labels = {'separate_tax_account': _('Cuenta de impuesto separada'), 'capitalizable_inventory_cost': _('Capitalizable al costo de inventario')} %}
+      <td>{{ treatment_labels.get(listed_rule.accounting_treatment, listed_rule.accounting_treatment or '') }}</td>
+      <td>{{ rule_currencies.get(listed_rule.id, '') }}</td>
       <td>{{ _('Sí') if listed_rule.is_active else _('No') }}</td>
       <td class="d-flex gap-2">
         <a href="{{ url_for('admin.editar_regla_fiscal', rule_id=listed_rule.id) }}">{{ _("Editar") }}</a>
@@ -142,6 +159,10 @@
       </td>
     </tr>
     {% endfor %}
+    {% if not rules %}
+    <tr><td colspan="8" class="text-muted">{{ _('No se encontraron reglas fiscales.') }}</td></tr>
+    {% endif %}
   </tbody>
 </table>
+{% endif %}
 {% endblock %}

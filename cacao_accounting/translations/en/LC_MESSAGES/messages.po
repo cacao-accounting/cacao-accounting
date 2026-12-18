@@ -6313,6 +6313,22 @@ msgstr "Participates in next base"
 msgid "Nueva regla"
 msgstr "New rule"
 
+#: cacao_accounting/admin/templates/admin/tax_rules.html
+msgid "Nueva Regla"
+msgstr "New Rule"
+
+#: cacao_accounting/admin/templates/admin/tax_rules.html
+msgid "Cuenta de impuesto separada"
+msgstr "Separate tax account"
+
+#: cacao_accounting/admin/templates/admin/tax_rules.html
+msgid "Capitalizable al costo de inventario"
+msgstr "Capitalizable inventory cost"
+
+#: cacao_accounting/admin/templates/admin/tax_rules.html
+msgid "No se encontraron reglas fiscales."
+msgstr "No tax rules were found."
+
 #: cacao_accounting/admin/templates/admin/tax_rules.html:88
 msgid "Lista de reglas fiscales configuradas"
 msgstr "List of configured tax rules"

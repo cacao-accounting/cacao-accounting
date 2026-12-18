@@ -388,6 +388,65 @@ def _tax_rule_payload(name: str, **overrides) -> dict[str, str]:
     return data
 
 
+@pytest.mark.usefixtures("entorno_contable", "active_admin_module")
+def test_tax_rule_list_search_and_create_form_are_separate(app, authenticated_client):
+    """The listing is searchable and saved blank values never leak as `None`."""
+    suffix = uuid4().hex[:8]
+    rule_name = f"Regla visible {suffix}"
+    client = authenticated_client()
+    created = client.post(
+        "/settings/tax-rules",
+        data=_tax_rule_payload(
+            rule_name,
+            concept=f"iva-{suffix}",
+            rate="0",
+            amount="0",
+            account_id="",
+            currency="",
+            country="",
+        ),
+        follow_redirects=False,
+    )
+    assert created.status_code == 302
+    assert created.headers["Location"].endswith("/settings/tax-rules")
+
+    canonical_listing = client.get("/tax-rules")
+    assert canonical_listing.status_code == 200
+    listing = client.get("/settings/tax-rules")
+    listing_html = listing.get_data(as_text=True)
+    assert listing.status_code == 200
+    assert rule_name in listing_html
+    assert 'name="tax-rule-company"' not in listing_html
+    assert "Nueva Regla" in listing_html
+    assert "Cuenta de impuesto separada" in listing_html
+    assert "NIO" in listing_html
+    assert "Sí" in listing_html
+    filtered = client.get(f"/settings/tax-rules?name={suffix}").get_data(as_text=True)
+    excluded = client.get("/settings/tax-rules?name=sin-coincidencia").get_data(as_text=True)
+    assert rule_name in filtered
+    assert rule_name not in excluded
+    assert "No se encontraron reglas fiscales." in excluded
+
+    with app.app_context():
+        rule_id = database.session.execute(database.select(TaxRule.id).filter_by(name=rule_name)).scalar_one()
+    edit_html = client.get(f"/settings/tax-rules/{rule_id}/edit").get_data(as_text=True)
+    assert 'name="rate"' in edit_html and 'value="0.00"' in edit_html
+    assert 'name="amount"' in edit_html and 'value="0.00"' in edit_html
+    assert 'name="currency"' in edit_html and 'name="country"' in edit_html
+    assert 'value="None"' not in edit_html
+
+
+@pytest.mark.usefixtures("entorno_contable", "active_admin_module")
+def test_tax_rule_new_form_keeps_tax_account_selector_filter(authenticated_client):
+    """Creating a rule exposes the selector constrained to tax accounts."""
+    response = authenticated_client().get("/settings/tax-rules?new=1")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert '"account_type": "tax"' in html
+    assert "Lista de reglas fiscales configuradas" not in html
+
+
 def _create_foreign_tax_account(company_code: str) -> str:
     """Create a real account owned by a different company for ownership regressions."""
     database.session.add(
@@ -643,17 +702,23 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
     """A valid company-owned account persists and remains available to fiscal builders."""
     rule_name = f"Regla con cuenta válida {uuid4().hex[:8]}"
     with app.app_context():
-        account_id = database.session.execute(
-            database.select(Accounts.id)
+        account = database.session.execute(
+            database.select(Accounts)
             .where(Accounts.entity == "cacao", Accounts.account_type == "tax")
             .order_by(Accounts.code)
             .limit(1)
         ).scalar_one()
+        account_id = account.id
+        account_code = account.code
 
     client = authenticated_client()
-    form = client.get("/settings/tax-rules")
+    form = client.get("/settings/tax-rules?new=1")
     assert form.status_code == 200
     assert '"account_type": "tax"' in form.get_data(as_text=True)
+    options = client.get(f"/api/search-select?doctype=account&company=cacao&account_type=tax&q={account_code}").get_json()[
+        "results"
+    ]
+    assert any(option["value"] == account_id for option in options)
     response = client.post(
         "/settings/tax-rules",
         data=_tax_rule_payload(rule_name, account_id=account_id),

@@ -749,6 +749,7 @@ def _tax_rule_form_state(rule: Any, form: Any) -> SimpleNamespace:
     )
 
 
+@admin.route("/tax-rules", methods=["GET", "POST"])
 @admin.route("/settings/tax-rules", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -759,7 +760,7 @@ def lista_reglas_fiscales():
     editing_rule = get_tax_rule(editing_rule_id) if editing_rule_id else None
     if request.method == "POST":
         try:
-            rule = create_tax_rule(request.form)
+            create_tax_rule(request.form)
             database.session.commit()
         except TaxRuleServiceError as exc:
             database.session.rollback()
@@ -767,14 +768,30 @@ def lista_reglas_fiscales():
             editing_rule = _tax_rule_form_state(editing_rule, request.form)
         else:
             flash(_("Regla fiscal creada correctamente."), "success")
-            return redirect(url_for("admin.lista_reglas_fiscales", edit=rule.id))
+            return redirect(url_for("admin.lista_reglas_fiscales"))
+    search_name = request.args.get("name", "").strip()
+    search_concept = request.args.get("concept", "").strip()
     rules = list_tax_rules()
+    if search_name:
+        rules = [rule for rule in rules if search_name.casefold() in (rule.name or "").casefold()]
+    if search_concept:
+        rules = [rule for rule in rules if search_concept.casefold() in (rule.concept or "").casefold()]
+    company_codes = {rule.company for rule in rules if rule.company}
+    company_currencies = {}
+    if company_codes:
+        entities = database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes))).scalars().all()
+        company_currencies = {entity.code: entity.currency or "" for entity in entities}
+    rule_currencies = {rule.id: rule.currency or company_currencies.get(rule.company, "") for rule in rules}
     accounts = database.session.execute(database.select(Accounts).order_by(Accounts.entity, Accounts.code)).scalars().all()
     account_labels = {str(account.id): f"{account.code} - {account.name}" for account in accounts}
     return render_template(
         "admin/tax_rules.html",
         rules=rules,
         editing_rule=editing_rule,
+        show_form=bool(editing_rule or request.args.get("new") == "1" or request.method == "POST"),
+        search_name=search_name,
+        search_concept=search_concept,
+        rule_currencies=rule_currencies,
         accounts=accounts,
         account_labels=account_labels,
     )
@@ -1081,6 +1098,8 @@ def editar_regla_fiscal(rule_id: str):
         "admin/tax_rules.html",
         rules=rules,
         editing_rule=form_state or rule,
+        show_form=True,
+        rule_currencies={listed_rule.id: listed_rule.currency or "" for listed_rule in rules},
         accounts=accounts,
         account_labels=account_labels,
     )
