@@ -64,7 +64,8 @@ def test_variance_de_liquidacion_de_compra_se_conserva_al_editar(app, authentica
         assert cuenta.account_type == "purchase_settlement_variance"
 
 
-def test_edicion_bloquea_cambio_de_tipo_con_movimientos_gl(app, authenticated_client):
+@pytest.mark.parametrize("has_account_id", [True, False], ids=["linked-account", "legacy-account-code-only"])
+def test_edicion_bloquea_cambio_de_tipo_con_movimientos_gl(app, authenticated_client, has_account_id):
     """A posted account cannot be reclassified into another reporting role."""
     code = f"HIST{uuid4().hex[:6].upper()}"
     voucher_id = uuid4().hex[:26].upper()
@@ -86,7 +87,7 @@ def test_edicion_bloquea_cambio_de_tipo_con_movimientos_gl(app, authenticated_cl
             GLEntry(
                 posting_date=date(2026, 12, 1),
                 company="cacao",
-                account_id=account_id,
+                account_id=account_id if has_account_id else None,
                 account_code=code,
                 debit=Decimal("10"),
                 credit=Decimal("0"),
@@ -117,4 +118,5 @@ def test_edicion_bloquea_cambio_de_tipo_con_movimientos_gl(app, authenticated_cl
         assert account is not None
         assert account.name == "Gasto histórico"
         assert account.account_type == "expense"
-        assert database.session.query(GLEntry).filter_by(account_id=account_id).count() == 1
+        entry_filter = {"account_id": account_id} if has_account_id else {"account_code": code}
+        assert database.session.query(GLEntry).filter_by(**entry_filter).count() == 1

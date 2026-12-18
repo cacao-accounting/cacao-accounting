@@ -1908,7 +1908,12 @@ def _validate_account_type_change(account: Any, account_type: str | None) -> Non
     from cacao_accounting.database import GLEntry
 
     has_ledger_entry = database.session.execute(
-        database.select(GLEntry.id).where(GLEntry.account_id == account.id).limit(1)
+        database.select(GLEntry.id)
+        .where(
+            GLEntry.company == account.entity,
+            or_(GLEntry.account_id == account.id, GLEntry.account_code == account.code),
+        )
+        .limit(1)
     ).scalar_one_or_none()
     if has_ledger_entry:
         raise ValueError(_("No se puede cambiar el tipo de una cuenta con movimientos contables asociados."))
