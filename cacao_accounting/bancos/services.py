@@ -2803,16 +2803,21 @@ def _submit_bank_difference_journal(
     from cacao_accounting.contabilidad.journal_service import JournalValidationError, submit_journal
 
     try:
+        bank_account = database.session.get(BankAccount, transaction.bank_account_id)
+        if bank_account is None or not bank_account.gl_account_id:
+            raise BankReconciliationError(_("La transacción no tiene cuenta bancaria GL para registrar el ajuste."))
         journal = create_bank_difference_journal(
             reconciliation_id,
             amount,
             transaction_id=transaction.id,
             user_id=user_id,
         )
+        from cacao_accounting.contabilidad.default_accounts import allow_bank_reconciliation_journal
         from cacao_accounting.control_review_service import reviewed_bank_difference
 
-        with reviewed_bank_difference(journal, transaction.id, amount, user_id):
-            submit_journal(journal.id, commit=False, user_id=user_id)
+        with allow_bank_reconciliation_journal(str(bank_account.gl_account_id)):
+            with reviewed_bank_difference(journal, transaction.id, amount, user_id):
+                submit_journal(journal.id, commit=False, user_id=user_id)
     except (BankStatementError, JournalValidationError) as exc:
         raise BankReconciliationError(str(exc)) from exc
     return journal

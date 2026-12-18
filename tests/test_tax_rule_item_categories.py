@@ -199,6 +199,7 @@ def test_admin_form_selects_and_persists_account_by_catalog_id(app, authenticate
             entity="cacao",
             code=account_code,
             name="Cuenta fiscal",
+            account_type="tax",
             group=False,
             active=True,
             enabled=True,

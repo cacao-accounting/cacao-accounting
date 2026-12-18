@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from sqlalchemy import select
 
@@ -20,6 +22,22 @@ from cacao_accounting.i18n import _
 
 class DefaultAccountError(ValueError):
     """Error de configuracion de cuentas predeterminadas."""
+
+
+_bank_reconciliation_journal_account_id: ContextVar[str | None] = ContextVar(
+    "bank_reconciliation_journal_account_id",
+    default=None,
+)
+
+
+@contextmanager
+def allow_bank_reconciliation_journal(account_id: str) -> Iterator[None]:
+    """Allow one bank account line while posting its reconciliation journal."""
+    token: Token[str | None] = _bank_reconciliation_journal_account_id.set(account_id)
+    try:
+        yield
+    finally:
+        _bank_reconciliation_journal_account_id.reset(token)
 
 
 @dataclass(frozen=True)
@@ -250,6 +268,8 @@ def validate_gl_account_usage(account_id: str, voucher_type: str | None) -> None
     is_manual_voucher = voucher_type == "journal_entry"
     if is_manual_voucher and account_type in MANUAL_BLOCKED_ACCOUNT_TYPES:
         if account_type == "bank":
+            if _bank_reconciliation_journal_account_id.get() == str(account.id):
+                return
             raise DefaultAccountError(
                 _("La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos.")
                 % {"account_code": account.code}
