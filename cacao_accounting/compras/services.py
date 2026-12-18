@@ -3052,7 +3052,7 @@ def _purchase_invoice_transaction_config(
         "uoms": uoms,
         "warehouses": _purchase_invoice_warehouses(company_id),
         "showLineWarehouse": True,
-        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2}],
+        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True}],
         "availableSourceTypes": [
             {"value": "purchase_order", "label": _(LABEL_ORDEN_COMPRA)},
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},

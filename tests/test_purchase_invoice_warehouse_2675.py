@@ -151,17 +151,21 @@ def test_direct_purchase_invoice_capitalizable_tax_posts_with_selected_warehouse
         session["_auth_version"] = values["auth_version"]
         session["_fresh"] = True
 
-    response = client.get("/buying/purchase-invoice/new?company=cacao")
+    response = client.get("/buying/purchase-invoice/new")
 
     assert response.status_code == 200
     html = unescape(response.get_data(as_text=True))
-    assert '"showLineWarehouse": true' in html
+    assert '"searchSelect": true' in html
     with app.app_context():
         from cacao_accounting.compras.services import _purchase_invoice_transaction_config
 
         config = _purchase_invoice_transaction_config(items=[], uoms=[], company_id="cacao")
     assert config["showLineWarehouse"] is True
+    assert config["columns"][0]["searchSelect"] is True
     assert config["warehouses"] == [{"code": values["warehouse_code"], "name": values["warehouse_name"]}]
+    warehouse_catalog = client.get("/api/search-select?doctype=warehouse&company=cacao&limit=50")
+    assert warehouse_catalog.status_code == 200
+    assert any(option["value"] == values["warehouse_code"] for option in warehouse_catalog.get_json()["results"])
 
     suffix = uuid4().hex[:10]
     payload = {
