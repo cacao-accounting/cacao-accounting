@@ -4328,15 +4328,21 @@ def nuevo_comprobante():
         parse_journal_form,
     )
 
+    initial_journal: dict[str, object] = {}
     if request.method == "POST":
+        payload: dict[str, object] | None = None
         try:
+            payload = parse_journal_form(request.form)
             journal = create_journal_draft(
-                parse_journal_form(request.form),
+                payload,
                 user_id=str(current_user.id),
                 allow_closing=current_user.classification == "admin",
             )
         except JournalValidationError as exc:
             flash_error(exc)
+            if payload:
+                # Conserva lo digitado para corregir el error sin recapturar.
+                initial_journal.update(payload)
         else:
             flash(_("Comprobante contable guardado como borrador."), "success")
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id))
@@ -4345,8 +4351,11 @@ def nuevo_comprobante():
 
     TITULO = _("Nuevo Comprobante Contable") + " - " + APPNAME
     is_closing = request.args.get("isclosing", "").lower() in {"1", "true", "yes", "on"}
-    selected_company = get_active_company(request.form.get("company") if request.method == "POST" else None)
-    initial_journal: dict[str, object] = {}
+    selected_company = get_active_company(
+        str(initial_journal.get("company") or "") or (request.form.get("company") if request.method == "POST" else None)
+    )
+    initial_journal.pop("company", None)
+    initial_journal.pop("company_label", None)
     if selected_company:
         initial_journal.update(company=selected_company, company_label=_company_label(selected_company))
     if is_closing:
