@@ -666,6 +666,57 @@ def test_tax_rule_accepts_same_company_account_and_exposes_it_to_context(
 
 
 @pytest.mark.parametrize("operation", ["create", "edit"])
+def test_tax_rule_rejects_bank_account_without_mutation(
+    app, authenticated_client, entorno_contable, active_admin_module, operation
+):
+    """A bank ledger account cannot be assigned to a tax rule on create or edit."""
+    suffix = uuid4().hex[:8]
+    rule_name = f"Regla fiscal cuenta bancaria {suffix}"
+    client = authenticated_client()
+    rule_id = None
+    if operation == "edit":
+        assert client.post("/settings/tax-rules", data=_tax_rule_payload(rule_name)).status_code == 302
+        with app.app_context():
+            rule_id = database.session.execute(database.select(TaxRule.id).filter_by(name=rule_name)).scalar_one()
+
+    with app.app_context():
+        account = Accounts(
+            entity="cacao",
+            code=f"BANK-TAX-{suffix}",
+            name="Banco Moneda Local",
+            account_type="bank",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(account)
+        database.session.commit()
+        account_id = account.id
+
+    endpoint = "/settings/tax-rules" if operation == "create" else f"/settings/tax-rules/{rule_id}/edit"
+    response = client.post(
+        endpoint,
+        data=_tax_rule_payload(rule_name, account_id=account_id, rate="99", concept="cambio rechazado"),
+    )
+
+    assert response.status_code == 200
+    assert "Una cuenta bancaria no puede utilizarse como cuenta de una regla fiscal." in response.get_data(as_text=True)
+    with app.app_context():
+        database.session.expire_all()
+        if operation == "create":
+            assert database.session.execute(database.select(TaxRule).filter_by(name=rule_name)).scalar_one_or_none() is None
+        else:
+            persisted = database.session.get(TaxRule, rule_id)
+            assert persisted is not None
+            assert (persisted.company, persisted.account_id, persisted.rate, persisted.concept) == (
+                "cacao",
+                None,
+                Decimal("15"),
+                "iva",
+            )
+
+
+@pytest.mark.parametrize("operation", ["create", "edit"])
 @pytest.mark.parametrize("account_state", ["missing", "inactive", "disabled", "group", "foreign"])
 def test_tax_rule_rejects_unusable_account_without_mutation(
     app, authenticated_client, entorno_contable, active_admin_module, operation, account_state

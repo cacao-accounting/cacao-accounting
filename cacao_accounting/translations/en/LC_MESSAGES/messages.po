@@ -2019,6 +2019,9 @@ msgstr "The tax rule account does not exist."
 msgid "La cuenta contable no pertenece a la compañía de la regla fiscal."
 msgstr "The account does not belong to the tax rule company."
 
+msgid "Una cuenta bancaria no puede utilizarse como cuenta de una regla fiscal."
+msgstr "A bank account cannot be used as the account for a tax rule."
+
 #: cacao_accounting/tax_rule_service.py:110
 msgid "La moneda de la regla fiscal no existe."
 msgstr "The tax rule currency does not exist."
