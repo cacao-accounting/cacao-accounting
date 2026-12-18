@@ -25,7 +25,7 @@ from flask import (
 from flask_login import login_required, current_user
 from flask_babel import get_locale
 from werkzeug.utils import secure_filename
-from cacao_accounting.database import Book, NamingSeries, database
+from cacao_accounting.database import BankAccount, Book, NamingSeries, database
 from sqlalchemy import or_
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.imports.csv_dialect import (
@@ -237,13 +237,38 @@ def detail(batch_id):
     service = ImportService()
     has_committed_documents, committed_rows = service.progress_summary(batch_id)
     preview_data = {}
+    bank_account_labels = {}
     if batch.import_status >= 1 and batch.record_type in ImportService.ADAPTERS:  # Archivo cargado
         preview_data = service.preview(batch_id)
+        if batch.record_type == "bank_statement":
+            account_column = next(
+                (index for index, column in enumerate(preview_data.get("columns", [])) if column == "bank_account_id"),
+                None,
+            )
+            account_ids = {
+                str(row[account_column]).strip()
+                for row in preview_data.get("sample_rows", [])
+                if account_column is not None and len(row) > account_column and row[account_column]
+            }
+            if account_ids:
+                accounts = database.session.execute(
+                    database.select(BankAccount).where(
+                        BankAccount.id.in_(account_ids),
+                        BankAccount.company == batch.company_id,
+                    )
+                ).scalars()
+                bank_account_labels = {
+                    account.id: (
+                        f"{account.account_name} - {account.account_no}" if account.account_no else account.account_name
+                    )
+                    for account in accounts
+                }
 
     return render_template(
         "imports/detail.html",
         batch=batch,
         preview=preview_data,
+        bank_account_labels=bank_account_labels,
         has_committed_documents=has_committed_documents,
         committed_rows=committed_rows,
     )
