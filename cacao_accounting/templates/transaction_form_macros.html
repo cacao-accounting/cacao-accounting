@@ -72,7 +72,7 @@
   })'
   {% if x_model %}x-effect="{% if x_model.startswith('modalLine.') %}if (modalLine) {{ x_model }} = selectedValue{% else %}{{ x_model }} = selectedValue{% endif %}"{% endif %}
 >
-  <input type="hidden" id="{{ name }}" name="{{ name }}" x-model="selectedValue">
+  <input type="hidden" id="{{ name }}" name="{{ name }}" value="{{ initial_value if initial_value is not none else '' }}" x-model="selectedValue">
   <div class="ca-smart-select-input-wrap">
     <input class="form-control ca-smart-select-input" type="text" x-model="search" role="combobox" aria-autocomplete="list" :aria-expanded="open" :aria-controls="name + '-listbox'" :aria-activedescendant="open && highlightedIndex >= 0 ? name + '-option-' + highlightedIndex : null" @input="onInput"
       @focus="onFocus" @blur="closeSoon" placeholder="{{ _('Buscar') }} {{ label }}" {% if required %}required{% endif %} :readonly="locked">
