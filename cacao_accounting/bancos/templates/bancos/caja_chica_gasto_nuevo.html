@@ -82,7 +82,7 @@
     </div>
     <div class="col-md-4">
       <label class="form-label" for="beneficiary">{{ _('Beneficiario / Proveedor') }}</label>
-      {{ form.beneficiary(class="form-control form-control-sm", id="beneficiary") }}
+      {{ form.beneficiary(class="form-control form-control-sm", id="beneficiary", readonly=(request.args.get('voucher_id') or request.form.get('voucher_id'))) }}
     </div>
     <div class="col-md-4">
       <label class="form-label" for="expense_account_code">{{ _('Cuenta de gasto') }} <span class="text-danger">*</span></label>

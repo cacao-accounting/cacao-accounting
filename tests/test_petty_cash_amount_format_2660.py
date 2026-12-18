@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -157,6 +158,7 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
     assert "NIO 1,340.00" in apertura
     assert "NIO 250.00" in reposicion_nueva
     assert 'value="50.00"' in gasto_desde_vale
+    assert re.search(r'id="beneficiary"[^>]*readonly', gasto_desde_vale)
     for html in (
         listado,
         detalle,

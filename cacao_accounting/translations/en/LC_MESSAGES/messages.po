@@ -9153,6 +9153,9 @@ msgstr "The source voucher is not available to be settled."
 msgid "El importe del gasto no puede exceder el importe del vale."
 msgstr "The expense amount cannot exceed the voucher amount."
 
+msgid "El beneficiario del gasto debe coincidir con el titular indicado en el vale."
+msgstr "The expense beneficiary must match the person named on the voucher."
+
 #: cacao_accounting/bancos/services.py:1071
 msgid "Solo se puede liquidar un vale en estado entregado."
 msgstr "Only a voucher in delivered status can be settled."

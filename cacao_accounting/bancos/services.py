@@ -1424,6 +1424,18 @@ def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccou
     coerce_decimal(amount, "amount", max_fractional_digits=decimals)
 
 
+def _validate_petty_cash_voucher_expense(voucher: PettyCashVoucher | None, amount: Decimal, beneficiary: str | None) -> None:
+    """Valida que el gasto conserve el importe y el titular del vale."""
+    if voucher is None:
+        return
+    if amount > Decimal(str(voucher.amount or 0)):
+        raise ValueError(_("El importe del gasto no puede exceder el importe del vale."))
+    voucher_beneficiary = " ".join((voucher.delivered_to or "").split()).casefold()
+    expense_beneficiary = " ".join((beneficiary or "").split()).casefold()
+    if expense_beneficiary != voucher_beneficiary:
+        raise ValueError(_("El beneficiario del gasto debe coincidir con el titular indicado en el vale."))
+
+
 def _petty_cash_available_cash(fund: PettyCashAccount, as_of_date: date, voucher: PettyCashVoucher | None) -> Decimal:
     """Efectivo disponible del fondo a la fecha, incluyendo el vale que se liquida."""
     ledger = petty_cash_ledger_balance(fund, as_of_date)
@@ -1512,9 +1524,12 @@ def create_petty_cash_expense(
         unit_code=details.unit_code,
         project_code=details.project_code,
     )
-    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
-    if voucher is not None and amount > Decimal(str(voucher.amount or 0)):
-        raise ValueError(_("El importe del gasto no puede exceder el importe del vale."))
+    try:
+        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
+    except Exception:
+        database.session.rollback()
+        raise
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
