@@ -1496,6 +1496,8 @@ def create_petty_cash_expense(
         project_code=details.project_code,
     )
     voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+    if voucher is not None and amount > Decimal(str(voucher.amount or 0)):
+        raise ValueError(_("El importe del gasto no puede exceder el importe del vale."))
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
