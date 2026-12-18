@@ -1437,15 +1437,30 @@ def caja_chica_editar(pc_id):
     formulario = FormularioCajaChica(
         name=registro.name,
         company=registro.company,
+        account_id=registro.account_id,
         currency=registro.currency,
+        custodian_id=registro.custodian_id,
+        float_amount=str(registro.float_amount or 0),
+        overdraft_limit=str(registro.overdraft_limit or 0),
+        notes=registro.notes,
     )
     formulario.company.choices = [(code, code) for code in _cash_company_codes()]
     formulario.currency.choices = [("", "")] + obtener_lista_monedas()
     usuarios = [
         (str(u.id), u.name or u.user) for u in database.session.execute(database.select(User).filter_by(active=True)).scalars()
     ]
+    cuenta = database.session.get(Accounts, registro.account_id) if registro.account_id else None
+    responsable = database.session.get(User, registro.custodian_id) if registro.custodian_id else None
     titulo = _("Editar Caja Chica") + " - " + APPNAME
-    return render_template(BANCOS_CAJA_CHICA_NUEVO_HTML, form=formulario, registro=registro, usuarios=usuarios, titulo=titulo)
+    return render_template(
+        BANCOS_CAJA_CHICA_NUEVO_HTML,
+        form=formulario,
+        registro=registro,
+        usuarios=usuarios,
+        cuenta=cuenta,
+        responsable=responsable,
+        titulo=titulo,
+    )
 
 
 @bancos.route("/petty-cash/<pc_id>/default", methods=["POST"])
