@@ -5578,6 +5578,9 @@ msgstr "Currency"
 msgid "No se puede cambiar la moneda de una cuenta con cuentas bancarias o movimientos contables asociados."
 msgstr "You cannot change an account's currency while bank accounts or accounting entries are associated with it."
 
+msgid "No se puede cambiar el tipo de una cuenta con movimientos contables asociados."
+msgstr "You cannot change the type of an account while accounting entries are associated with it."
+
 #: cacao_accounting/admin/templates/admin/price_lists.html:11
 msgid "Pred."
 msgstr "Default"

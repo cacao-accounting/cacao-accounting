@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import Accounts, database
+from cacao_accounting.database import Accounts, GLEntry, database
 
 
 @pytest.fixture
@@ -60,3 +62,59 @@ def test_variance_de_liquidacion_de_compra_se_conserva_al_editar(app, authentica
         cuenta = database.session.execute(database.select(Accounts).filter_by(entity="cacao", code=code)).scalar_one()
         assert cuenta.name == "Variación revisada"
         assert cuenta.account_type == "purchase_settlement_variance"
+
+
+def test_edicion_bloquea_cambio_de_tipo_con_movimientos_gl(app, authenticated_client):
+    """A posted account cannot be reclassified into another reporting role."""
+    code = f"HIST{uuid4().hex[:6].upper()}"
+    voucher_id = uuid4().hex[:26].upper()
+    with app.app_context():
+        account = Accounts(
+            entity="cacao",
+            code=code,
+            name="Gasto histórico",
+            group=False,
+            classification="expense",
+            account_type="expense",
+            active=True,
+            enabled=True,
+        )
+        database.session.add(account)
+        database.session.flush()
+        account_id = str(account.id)
+        database.session.add(
+            GLEntry(
+                posting_date=date(2026, 12, 1),
+                company="cacao",
+                account_id=account_id,
+                account_code=code,
+                debit=Decimal("10"),
+                credit=Decimal("0"),
+                voucher_type="test",
+                voucher_id=voucher_id,
+            )
+        )
+        database.session.commit()
+
+    response = authenticated_client("admin").post(
+        f"/accounting/account/{account_id}/edit",
+        data={
+            "code": code,
+            "name": "Cambio no permitido",
+            "entidad": "cacao",
+            "clasificacion": "expense",
+            "account_type": "asset",
+            "activo": "y",
+            "grupo": "",
+            "padre": "",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "No se puede cambiar el tipo de una cuenta con movimientos contables asociados." in response.get_data(as_text=True)
+    with app.app_context():
+        account = database.session.get(Accounts, account_id)
+        assert account is not None
+        assert account.name == "Gasto histórico"
+        assert account.account_type == "expense"
+        assert database.session.query(GLEntry).filter_by(account_id=account_id).count() == 1
