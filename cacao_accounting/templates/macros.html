@@ -714,7 +714,7 @@
       <div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
           <h6 class="ca-document-flow__title mb-0">{{ _('Flujo documental') }}</h6>
-          <span class="ca-flow-badge ca-flow-badge--draft" x-text="documentCountLabel"></span>
+          <span class="ca-flow-badge ca-flow-badge--draft" x-show="loaded" x-transition.opacity aria-live="polite" x-text="documentCountLabel"></span>
         </div>
         <p class="ca-document-flow__subtitle mb-0">{{ _('Trazabilidad completa de esta transacción') }}</p>
       </div>

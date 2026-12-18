@@ -237,6 +237,9 @@
         return Math.max(0, fromMeta + (this.current ? 1 : 0));
       },
       get documentCountLabel() {
+        // El badge permanece neutro hasta la primera respuesta: "0 documentos"
+        // antes de cargar sugiere falsamente que no hay relaciones (#2669).
+        if (!this.loaded) return '';
         const count = this.documentCount;
         return `${count} ${count === 1 ? this.messages.document : this.messages.documents}`;
       },
@@ -256,9 +259,23 @@
         return decimal.maximum(this.current.unallocated_amount, '0');
       },
 
+      init() {
+        // La página principal se renderiza primero y el flujo se hidrata en
+        // segundo plano para actualizar el contador y el árbol sin bloquear
+        // el primer pintado (#2669).
+        if (!this.apiUrl) return;
+        const schedule =
+          typeof globalThis.requestIdleCallback === 'function'
+            ? (callback) => globalThis.requestIdleCallback(callback, { timeout: 1000 })
+            : (callback) => setTimeout(callback, 0);
+        schedule(() => {
+          if (!this.loaded && !this.loading) this.load();
+        });
+      },
+
       toggle() {
         this.open = !this.open;
-        if (this.open && !this.loaded) this.load();
+        if (this.open && !this.loaded && !this.loading) this.load();
       },
       expandAll() { this.expandAllNodes = true; },
       collapseAll() { this.expandAllNodes = false; },

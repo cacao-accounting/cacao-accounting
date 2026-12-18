@@ -105,6 +105,8 @@ describe('document-flow-tree', function () {
     tree.current = current;
     tree.meta = { node_count: 0 };
     tree.downstream = [{ applied_amount: '50' }];
+    assert.strictEqual(tree.documentCountLabel, '');
+    tree.loaded = true;
     assert.strictEqual(tree.documentCountLabel, '1 document');
 
     tree.meta = { node_count: 2 };
@@ -197,6 +199,71 @@ describe('document-flow-tree', function () {
     tree.current.unallocated_amount = 'not-a-decimal';
     assert.strictEqual(tree.currentAppliedAmount, null);
     assert.strictEqual(tree.currentUnallocatedAmount, null);
+  });
+
+  it('loads the flow in the background after render and shows the count discreetly', async function () {
+    let calls = 0;
+    globalThis.fetch = () => {
+      calls += 1;
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            current: { document_id: 'INV-1', document_type: 'sales_invoice' },
+            upstream: [{ document_id: 'SO-1' }],
+            downstream: [{ document_id: 'PAY-1' }],
+            meta: { node_count: 2 },
+          }),
+      });
+    };
+    const tree = documentFlowTree({ apiUrl: '/document-flow', messages: englishMessages });
+    assert.strictEqual(tree.documentCountLabel, '');
+
+    tree.init();
+    assert.strictEqual(calls, 0, 'la carga debe diferirse hasta después del render');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(tree.loaded, true);
+    assert.strictEqual(tree.documentCountLabel, '3 documents');
+  });
+
+  it('does not request the flow twice when the panel opens during the background load', async function () {
+    const request = deferred();
+    let calls = 0;
+    globalThis.fetch = () => {
+      calls += 1;
+      return request.promise;
+    };
+    const tree = documentFlowTree({ apiUrl: '/document-flow' });
+
+    tree.init();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.strictEqual(calls, 1);
+    tree.toggle();
+    assert.strictEqual(calls, 1, 'abrir el panel no debe duplicar la carga en curso');
+
+    request.resolve({
+      ok: true,
+      json: () => Promise.resolve({ current: { document_id: 'INV-1' }, upstream: [], downstream: [], meta: { node_count: 0 } }),
+    });
+    await flushPromises();
+    assert.strictEqual(tree.loaded, true);
+    assert.strictEqual(tree.documentCountLabel, '1 documento');
+  });
+
+  it('keeps the badge neutral when the background load fails', async function () {
+    globalThis.fetch = () => Promise.reject(new Error('network down'));
+    const tree = documentFlowTree({ apiUrl: '/document-flow' });
+
+    tree.init();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
+    assert.strictEqual(tree.loaded, false);
+    assert.strictEqual(tree.error, true);
+    assert.strictEqual(tree.documentCountLabel, '');
   });
 
   it('ignores stale responses and errors from earlier loads', async function () {
