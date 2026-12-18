@@ -3545,11 +3545,31 @@ def _persist_purchase_reversal_relation(invoice: PurchaseInvoice) -> None:
         _update_purchase_reversal_relation(relation, invoice, amount)
         return
 
+    amount = _applied_purchase_credit_amount(invoice, amount)
     new_relation = _new_purchase_reversal_relation(invoice, target_type, amount)
     new_relation.revision = next_relation_revision(new_relation)
     database.session.add(new_relation)
     database.session.flush()
     _refresh_purchase_reversal_source(invoice)
+
+
+def _applied_purchase_credit_amount(invoice: PurchaseInvoice, amount: Decimal) -> Decimal:
+    """Limita lo aplicado contra la factura origen a su saldo aún abierto.
+
+    Una nota de crédito puede emitirse por el valor comercial completo de la
+    factura aunque ya existan pagos aplicados (el proveedor puede deber un
+    reembolso). Sin embargo, la aplicación documental solo puede consumir el
+    saldo que sigue abierto en la factura: el excedente debe permanecer como
+    crédito abierto de la nota para no desaparecer de los reportes AR/AP.
+    """
+    if invoice.document_type != "purchase_credit_note":
+        return amount
+    source = database.session.get(PurchaseInvoice, invoice.reversal_of)
+    if source is None:
+        return amount
+    from cacao_accounting.document_flow.payment import compute_outstanding_amount
+
+    return min(amount, compute_outstanding_amount(source))
 
 
 def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
@@ -3564,7 +3584,8 @@ def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
 
 def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: PurchaseInvoice, amount: Decimal) -> None:
     """Keep prior figures immutable and append a new relation revision."""
-    if relation.status == "active" and relation.qty == Decimal("1") and relation.amount == amount:
+    is_credit = relation.target_type == "purchase_credit_note"
+    if relation.status == "active" and relation.qty == Decimal("1") and relation.amount == amount and not is_credit:
         _refresh_purchase_reversal_source(invoice)
         return
     if relation.status == "active":
@@ -3575,6 +3596,9 @@ def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: Purc
             relation.reversed_at = utcnow()
             relation.reversal_reason = "reversal_document_revised"
             database.session.flush()
+    # La revisión anterior ya no está activa: el saldo disponible se recalcula
+    # y el excedente de la nota permanece abierto en ella.
+    amount = _applied_purchase_credit_amount(invoice, amount)
     replacement = _new_purchase_reversal_relation(invoice, relation.target_type, amount)
     replacement.revision = next_relation_revision(replacement)
     database.session.add(replacement)
