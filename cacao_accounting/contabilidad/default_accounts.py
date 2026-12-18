@@ -137,6 +137,10 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
 MANUAL_BLOCKED_ACCOUNT_TYPES: frozenset[str] = frozenset(
     {
         "inventory",
+        # Toda afectación a una cuenta bancaria pasa por el módulo de Bancos:
+        # así cada movimiento conserva su identidad bancaria y los reportes
+        # concilian con el mayor (#2657).
+        "bank",
     }
 )
 
@@ -245,6 +249,11 @@ def validate_gl_account_usage(account_id: str, voucher_type: str | None) -> None
         return
     is_manual_voucher = voucher_type == "journal_entry"
     if is_manual_voucher and account_type in MANUAL_BLOCKED_ACCOUNT_TYPES:
+        if account_type == "bank":
+            raise DefaultAccountError(
+                _("La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos.")
+                % {"account_code": account.code}
+            )
         raise DefaultAccountError(
             _("La cuenta %(account_code)s de tipo %(account_type)s no permite afectacion manual.")
             % {"account_code": account.code, "account_type": account_type}
