@@ -508,6 +508,20 @@ def configuracion_valuacion_inventario():
     )
 
 
+def _tax_account_labels(taxes: list[Tax]) -> dict[str, str]:
+    """Build readable chart-of-account labels for the tax list."""
+    account_ids = {tax.account_id for tax in taxes if tax.account_id}
+    if not account_ids:
+        return {}
+    account_rows = database.session.execute(
+        database.select(Accounts.id, Accounts.code, Accounts.name).where(Accounts.id.in_(account_ids))
+    ).all()
+    return {
+        account_id: f"{code} - {name}" if code and name else name or code or account_id
+        for account_id, code, name in account_rows
+    }
+
+
 @admin.route("/settings/taxes", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -553,7 +567,12 @@ def lista_impuestos():
         flash(_("Impuesto o cargo creado correctamente."), "success")
         return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
     taxes = database.session.execute(database.select(Tax).order_by(Tax.name)).scalars().all()
-    return render_template("admin/taxes.html", taxes=taxes, titulo=_("Impuestos y Cargos"))
+    return render_template(
+        "admin/taxes.html",
+        taxes=taxes,
+        account_labels=_tax_account_labels(taxes),
+        titulo=_("Impuestos y Cargos"),
+    )
 
 
 @admin.route("/settings/tax-templates", methods=["GET", "POST"])
