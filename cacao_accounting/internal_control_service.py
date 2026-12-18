@@ -55,6 +55,9 @@ _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
 _PETTY_CASH_VOUCHER_LIQUIDATION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_voucher_liquidation", default=frozenset()
 )
+_PETTY_CASH_VOUCHER_CANCELLATION: ContextVar[frozenset[int]] = ContextVar(
+    "icfr_petty_cash_voucher_cancellation", default=frozenset()
+)
 _PETTY_CASH_REPLENISHMENT_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_replenishment_transition", default=frozenset()
 )
@@ -297,6 +300,21 @@ def petty_cash_voucher_liquidation(voucher: Any) -> Iterator[None]:
 
 
 @contextmanager
+def petty_cash_voucher_cancellation(voucher: Any) -> Iterator[None]:
+    """Authorize only the cancellation state of one unliquidated voucher."""
+    if not isinstance(voucher, PettyCashVoucher) or not inspect(voucher).persistent:
+        raise ValueError("A voucher cancellation transition requires a persisted voucher")
+    if voucher.voucher_status not in {"borrador", "entregado"} or voucher.expense_id:
+        raise ValueError("Only an unliquidated voucher can be cancelled")
+    allowed = _PETTY_CASH_VOUCHER_CANCELLATION.get().union({id(voucher)})
+    token = _PETTY_CASH_VOUCHER_CANCELLATION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_VOUCHER_CANCELLATION.reset(token)
+
+
+@contextmanager
 def petty_cash_replenishment_transition(replenishment: Any) -> Iterator[None]:
     """Authorize only the actor attribution of an approved/cancelled replenishment."""
     allowed = _PETTY_CASH_REPLENISHMENT_TRANSITION.get().union({id(replenishment)})
@@ -345,6 +363,19 @@ def _is_authorized_petty_cash_voucher_liquidation(target: Any, changed: set[str]
         and target.voucher_status == "liquidado"
         and bool(target.expense_id)
     )
+
+
+def _is_authorized_petty_cash_voucher_cancellation(target: Any, changed: set[str]) -> bool:
+    """Allow only a complete cancellation of an unliquidated voucher."""
+    required = {"voucher_status", "docstatus", "cancelled_at"}
+    allowed = required.union({"delivered_on", "modified", "modified_by"})
+    if not isinstance(target, PettyCashVoucher) or id(target) not in _PETTY_CASH_VOUCHER_CANCELLATION.get():
+        return False
+    if not required.issubset(changed) or changed.difference(allowed):
+        return False
+    if target.voucher_status != "cancelado" or target.docstatus != 2 or target.cancelled_at is None or target.expense_id:
+        return False
+    return "delivered_on" not in changed or target.delivered_on == target.posting_date
 
 
 def _is_authorized_petty_cash_replenishment_transition(target: Any, changed: set[str]) -> bool:
@@ -1052,6 +1083,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and (target in session.deleted or changed.difference(MUTABLE_STATE))
             and not (target not in session.deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
+            and not (target not in session.deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
         ):
@@ -1071,6 +1103,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and (deleted or changed.difference(MUTABLE_STATE))
             and not (not deleted and _is_authorized_sales_delivery_link(target, changed))
             and not (not deleted and _is_authorized_petty_cash_voucher_liquidation(target, changed))
+            and not (not deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
         ):

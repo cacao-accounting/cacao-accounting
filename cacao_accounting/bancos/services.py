@@ -1272,10 +1272,27 @@ def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) ->
         if expense and expense.docstatus == 1:
             database.session.rollback()
             raise ValueError(_("No se puede cancelar un vale con un gasto contabilizado activo."))
-    voucher.voucher_status = new_status
-    _apply_voucher_status_effects(voucher, new_status, current)
-    database.session.commit()
+    _persist_petty_cash_voucher_transition(voucher, new_status, current)
     return voucher
+
+
+def _persist_petty_cash_voucher_transition(voucher: PettyCashVoucher, new_status: str, current: str) -> None:
+    """Persist a voucher transition under its narrow ICFR scope."""
+    try:
+        if new_status == "cancelado":
+            from cacao_accounting.internal_control_service import petty_cash_voucher_cancellation
+
+            with petty_cash_voucher_cancellation(voucher):
+                voucher.voucher_status = new_status
+                _apply_voucher_status_effects(voucher, new_status, current)
+                database.session.commit()
+            return
+        voucher.voucher_status = new_status
+        _apply_voucher_status_effects(voucher, new_status, current)
+        database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
 
 
 def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str, previous_status: str) -> None:
