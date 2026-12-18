@@ -29811,11 +29811,11 @@ msgstr "Petty cash replenished through a bank debit note."
 msgid "La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos."
 msgstr "Bank account %(account_code)s must be posted through the Banking module."
 
-msgid "Tercero"
-msgstr "Party"
-
 msgid "0-30 días"
 msgstr "0-30 days"
+
+msgid "Referencia del tercero"
+msgstr "Party reference"
 
 msgid "31-60 días"
 msgstr "31-60 days"

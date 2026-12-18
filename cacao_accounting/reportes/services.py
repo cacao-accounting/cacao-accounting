@@ -426,8 +426,8 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
     return document_type, document_model, query
 
 
-def _subledger_party_labels(query: Any) -> dict[str, str]:
-    """Resolve display labels for all parties represented by a subledger query."""
+def _subledger_party_labels(query: Any) -> dict[str, tuple[str, str]]:
+    """Resolve a short party code and full display label for subledger rows."""
     party_ids = {
         getattr(document, "customer_id", None) or getattr(document, "supplier_id", None)
         for document in database.session.execute(query).scalars()
@@ -435,7 +435,7 @@ def _subledger_party_labels(query: Any) -> dict[str, str]:
     if not party_ids:
         return {}
     return {
-        party.id: _party_display_label(party)
+        str(party.id): (party.code or party.name or str(party.id), _party_display_label(party))
         for party in database.session.execute(select(Party).where(Party.id.in_(party_ids))).scalars()
     }
 
@@ -509,7 +509,7 @@ def _subledger_document_amounts(
 def _subledger_row(
     document: Any,
     document_type: str,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
     effective_as_of: date,
     company: str,
 ) -> tuple[ReportRow, Decimal, Decimal, Decimal]:
@@ -521,8 +521,10 @@ def _subledger_row(
     paid_original, outstanding_original = _subledger_document_amounts(document, document_type, company, effective_as_of)
     paid = sign * paid_original * base_factor
     outstanding = sign * outstanding_original * base_factor
-    party_display = (
-        party_reference_id if party_reference_id is None else party_labels.get(str(party_reference_id), party_reference_id)
+    party_code, party_display = (
+        party_labels.get(str(party_reference_id), (str(party_reference_id), str(party_reference_id)))
+        if party_reference_id is not None
+        else (None, None)
     )
     return (
         ReportRow(
@@ -531,7 +533,7 @@ def _subledger_row(
                 "document_id": document.document_no or document.id,
                 "document_no": getattr(document, "document_no", None) or document.id,
                 "posting_date": document.posting_date,
-                "party_id": party_display,
+                "party_id": party_code,
                 "party_reference_id": party_display,
                 "original_amount": original,
                 "paid_amount": paid,
@@ -579,7 +581,7 @@ def _payment_ledger_balances(filters: SubledgerFilters, effective_as_of: date) -
 def _payment_subledger_rows(
     filters: SubledgerFilters,
     effective_as_of: date,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
 ) -> list[tuple[ReportRow, Decimal, Decimal, Decimal]]:
     """Build signed payment rows from posted AR/AP ledger openings."""
     payment_balances = _payment_ledger_balances(filters, effective_as_of)
@@ -607,7 +609,7 @@ def _payment_subledger_row(
     payment: PaymentEntry,
     opening_amount: Decimal,
     ledger_balance: Decimal,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
 ) -> tuple[ReportRow, Decimal, Decimal, Decimal]:
     """Build one signed payment row in the report's company currency."""
     amount = _decimal_value(payment.paid_amount or payment.received_amount)
@@ -616,14 +618,17 @@ def _payment_subledger_row(
     outstanding = ledger_balance * factor
     paid = original - outstanding
     party_id = str(payment.party_id or "")
-    party_display = party_labels.get(party_id, payment.party_name or party_id)
+    party_code, party_display = party_labels.get(
+        party_id,
+        (payment.party_name or party_id, payment.party_name or party_id),
+    )
     row = ReportRow(
         values={
             "document_type": "payment_entry",
             "document_id": payment.document_no or payment.id,
             "document_no": payment.document_no or payment.id,
             "posting_date": payment.posting_date,
-            "party_id": party_display,
+            "party_id": party_code,
             "party_reference_id": party_display or None,
             "original_amount": original,
             "paid_amount": paid,

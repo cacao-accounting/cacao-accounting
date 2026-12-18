@@ -126,7 +126,7 @@ _COLUMN_LABELS = {
     "project": "Proyecto",
     "party_type": "Tipo de tercero",
     "party_id": "Tercero",
-    "party_reference_id": "Tercero",
+    "party_reference_id": "Referencia del tercero",
     "customer_id": "Cliente",
     "customer_name": "Nombre del cliente",
     "qty": "Cantidad",
