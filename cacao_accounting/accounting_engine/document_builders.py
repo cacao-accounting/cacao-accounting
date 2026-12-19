@@ -1714,9 +1714,10 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
     tax_rules = _build_landed_cost_tax_rules(charges, allocation_method)
 
     account_lines: list[AccountLineSpec] = []
+    uses_pending_account = bool(document.purchase_order_id)
     pending_account_id = (
         getattr(defaults, "landed_cost_pending_account_id", None)
-        if document.purchase_order_id
+        if uses_pending_account
         else getattr(defaults, "bridge_account_id", None)
     )
     if total_charges_amount > 0:
@@ -1736,10 +1737,9 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
                 amount=total_charges_amount,
                 side="credit",
                 description=(
-                    _("Costos de importación pendientes de facturar")
-                    if document.purchase_order_id
-                    else _("Cuenta puente compras")
+                    _("Costos de importación pendientes de facturar") if uses_pending_account else _("Cuenta puente compras")
                 ),
+                party_id=None if uses_pending_account else str(document.supplier_id or ""),
             )
         )
 
