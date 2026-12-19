@@ -72,7 +72,9 @@ def test_import_landed_cost_form_renders_company_and_date_once(authenticated_cli
         assert parser.names[field] == 1
 
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "alpha", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("alpha", "2026-10-31")
+    assert header["currency"]
     assert parser.transaction_config["formKey"] == "purchases.import_landed_cost"
     assert parser.ids["transaction_entity_type"] == 1
 
@@ -95,7 +97,9 @@ def test_import_landed_cost_form_preserves_fields_after_invalid_post(authenticat
     parser = _FormFieldParser()
     parser.feed(response.get_data(as_text=True))
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "alpha", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("alpha", "2026-10-31")
+    assert header["currency"]
 
 
 def test_import_landed_cost_invalid_post_prefers_submitted_values_over_query(authenticated_client):
@@ -111,7 +115,9 @@ def test_import_landed_cost_invalid_post_prefers_submitted_values_over_query(aut
     parser = _FormFieldParser()
     parser.feed(response.get_data(as_text=True))
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "cacao", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("cacao", "2026-10-31")
+    assert header["currency"]
 
 
 CONTRASENA = "costo-importado-2026"

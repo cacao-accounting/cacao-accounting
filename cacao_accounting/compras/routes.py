@@ -3940,6 +3940,11 @@ def _landed_cost_initial_header(source, source_type: str | None, submitted_value
         "posting_date": submitted_values.get("posting_date", str(date.today())) or "",
     }
     if source is None or source_type is None:
+        currency = company_currency(selected_company) if selected_company else None
+        if not currency:
+            currency = database.session.execute(database.select(Currency.code).filter_by(default=True)).scalars().first()
+        if currency:
+            header["currency"] = currency
         return header
     proposal = prepare_derived_document(
         source_type,
@@ -3951,6 +3956,8 @@ def _landed_cost_initial_header(source, source_type: str | None, submitted_value
     )
     header.update({key: value for key, value in proposal["header"].items() if value not in (None, "")})
     header["posting_date"] = submitted_values.get("posting_date", str(date.today())) or ""
+    if not header.get("currency"):
+        header["currency"] = effective_currency(source) or company_currency(str(source.company)) or ""
     return header
 
 

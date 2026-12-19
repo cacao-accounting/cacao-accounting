@@ -229,6 +229,7 @@ def test_nuevo_expediente_solo_ofrece_orden_de_compra(landed_cost_edit_scenario)
     assert 'name="from_order"' in html
     assert 'name="from_invoice"' not in html
     assert 'name="from_receipt"' not in html
+    assert _transaction_config(html)["initialHeader"]["currency"] == "NIO"
 
 
 def test_orden_muestra_estimados_concepto_y_moneda(landed_cost_edit_scenario):
