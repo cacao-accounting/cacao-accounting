@@ -1587,7 +1587,6 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
             items=items,
             landed_cost_result=engine_payload.results.get("landed_cost"),
         )
-        _persist_import_landed_cost_invoice_adjustments(document)
     else:
         entries = _create_purchase_invoice_gl_entries(
             document=document,
@@ -2696,16 +2695,6 @@ def _persist_landed_cost_allocations(
         )
 
 
-def _persist_import_landed_cost_invoice_adjustments(document: PurchaseInvoice) -> None:
-    """Append stock value movements for invoice corrections on received goods."""
-    adjustments = getattr(document, "_landed_cost_stock_adjustments", [])
-    if not adjustments:
-        return
-    grouped = _group_landed_cost_invoice_adjustments(adjustments)
-    for (receipt_item_id, warehouse), payload in grouped.items():
-        _persist_landed_cost_invoice_adjustment(document, receipt_item_id, warehouse, payload)
-
-
 def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
     """Aggregate charge deltas by received item while retaining audit details."""
     from collections import defaultdict
@@ -2730,7 +2719,7 @@ def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) ->
 
 
 def _persist_landed_cost_invoice_adjustment(
-    document: PurchaseInvoice,
+    document: Any,
     receipt_item_id: str,
     warehouse: str,
     payload: dict[str, Any],
@@ -2789,7 +2778,7 @@ def _persist_landed_cost_invoice_adjustment(
 
 
 def _append_landed_cost_invoice_stock_movement(
-    document: PurchaseInvoice,
+    document: Any,
     receipt_item: PurchaseReceiptItem,
     warehouse: str,
     bin_row: Any,

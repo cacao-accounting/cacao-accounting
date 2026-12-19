@@ -103,6 +103,7 @@
         <th scope="col">{{ _("Tratamiento contable") }}</th>
         <th scope="col">{{ _("Monto") }}</th>
         <th scope="col">{{ _('Cuenta') }}</th>
+        <th scope="col">{{ _('Cierre de facturación') }}</th>
       </tr>
     </thead>
     <tbody>
@@ -119,6 +120,21 @@
         </td>
         <td>{{ cargo.amount }}</td>
         <td>{{ cargo.account_id or "" }}</td>
+        <td>
+          {% for cierre in closures_by_charge.get(cargo.id|string, []) %}
+          <div class="small">
+            {{ cierre.posting_date }} · {{ _('Contabilizado') if cierre.docstatus == 1 else _('Borrador') }} ·
+            {{ format_money_with_currency(cierre.adjustment_base_amount, cierre.base_currency) }}
+          </div>
+          {% endfor %}
+          {% if registro.docstatus == 1 and cargo.supplier_id %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_close_billing', landed_cost_id=registro.id, charge_id=cargo.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="date" class="form-control form-control-sm" name="posting_date" value="{{ today }}">
+            <button type="submit" class="btn btn-sm btn-outline-primary mt-1">{{ _('Cerrar facturación') }}</button>
+          </form>
+          {% endif %}
+        </td>
       </tr>
       {%- endfor %}
     </tbody>

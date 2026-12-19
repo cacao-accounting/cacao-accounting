@@ -67,6 +67,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
     Item,
     Party,
     PurchaseInvoice,
@@ -4095,11 +4096,7 @@ def compras_import_landed_cost(landed_cost_id: str):
     _require_purchase_document_access(registro)
     items = _get_import_landed_cost_items(landed_cost_id)
     cargos = _get_import_landed_cost_charges(landed_cost_id)
-    source = (
-        database.session.get(PurchaseOrder, registro.purchase_order_id)
-        if registro.purchase_order_id
-        else database.session.get(PurchaseInvoice, registro.purchase_invoice_id) if registro.purchase_invoice_id else None
-    )
+    source = database.session.get(PurchaseOrder, registro.purchase_order_id) if registro.purchase_order_id else None
     invoice_rows = database.session.execute(
         database.select(PurchaseInvoiceItem, PurchaseInvoice, ImportLandedCostCharge)
         .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
@@ -4120,6 +4117,19 @@ def compras_import_landed_cost(landed_cost_id: str):
         registro.transaction_currency or "",
         confirmed=registro.docstatus == 1,
     )
+    closures = (
+        database.session.execute(
+            database.select(ImportLandedCostChargeClosure)
+            .join(ImportLandedCostCharge, ImportLandedCostCharge.id == ImportLandedCostChargeClosure.charge_id)
+            .where(ImportLandedCostCharge.import_landed_cost_id == registro.id)
+            .order_by(ImportLandedCostChargeClosure.posting_date, ImportLandedCostChargeClosure.id)
+        )
+        .scalars()
+        .all()
+    )
+    closures_by_charge: dict[str, list] = {}
+    for closure in closures:
+        closures_by_charge.setdefault(str(closure.charge_id), []).append(closure)
     titulo = _("Costo de Importacion") + f" {registro.document_no or registro.id} - " + APPNAME
     audit_timeline = format_document_timeline("import_landed_cost", registro.id)
     return render_template(
@@ -4128,10 +4138,40 @@ def compras_import_landed_cost(landed_cost_id: str):
         items=items,
         cargos=cargos,
         comparison=comparison,
+        closures_by_charge=closures_by_charge,
+        today=date.today(),
         titulo=titulo,
         document_type_label=IMPORT_LANDED_COST_LABEL,
         audit_timeline=audit_timeline,
     )
+
+
+@compras.route("/import-landed-cost/<landed_cost_id>/charge/<charge_id>/close-billing", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "editar")
+def compras_import_landed_cost_close_billing(landed_cost_id: str, charge_id: str):
+    """Prepara y contabiliza el cierre de facturación de un cargo."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    charge = database.session.get(ImportLandedCostCharge, charge_id)
+    if registro is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "editar")
+    posting_date = _parse_date(request.form.get("posting_date")) or date.today()
+    try:
+        closure = prepare_charge_closure(charge_id, posting_date)
+        if closure.docstatus == 0:
+            post_charge_closure(closure)
+            flash(_("Cierre de facturación contabilizado correctamente."), "success")
+        else:
+            flash(_("El cargo no tiene nuevas facturas pendientes de cierre."), "info")
+        database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
 
 
 @compras.route("/import-landed-cost/<landed_cost_id>/invoice", methods=["GET", "POST"])

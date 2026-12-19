@@ -11,11 +11,13 @@ from sqlalchemy import select
 
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.database import (
+    Accounts,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostChargeClosure,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    StockValuationLayer,
     database,
 )
 from cacao_accounting.document_flow import lock_document_flow_document
@@ -147,5 +149,192 @@ def prepare_charge_closure(charge_id: str, posting_date: date) -> ImportLandedCo
         docstatus=0,
     )
     database.session.add(closure)
+    database.session.flush()
+    return closure
+
+
+def _closure_weight_rows(rows: list[tuple], charge: ImportLandedCostCharge, currency: str) -> list[tuple]:
+    """Load received lines weighted by the charge value already recognized."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _allocation_detail_amount,
+        _receipt_amount_in_functional_currency,
+    )
+
+    weighted = []
+    for receipt, receipt_item, _relation, allocation in rows:
+        recognized = _receipt_amount_in_functional_currency(
+            receipt,
+            _allocation_detail_amount(allocation, str(charge.id)),
+            currency,
+        )
+        if recognized:
+            weighted.append((receipt, receipt_item, allocation, recognized))
+    return weighted
+
+
+def _require_full_receipt(shipment: ImportLandedCost, rows: list[tuple]) -> None:
+    """Reject a final billing closure while any planned quantity is unreceived."""
+    from cacao_accounting.accounting_engine.document_builders import _landed_cost_order_item_relations
+
+    landed_items, relation_by_item = _landed_cost_order_item_relations(shipment)
+    received: dict[str, Decimal] = {}
+    for _receipt, _receipt_item, relation, _allocation in rows:
+        key = str(relation.source_item_id)
+        received[key] = received.get(key, Decimal("0")) + Decimal(str(relation.qty_in_base_uom or "0"))
+    for landed_item in landed_items:
+        planned = Decimal(str(relation_by_item[str(landed_item.id)].qty_in_base_uom or "0"))
+        if received.get(str(landed_item.id), Decimal("0")) < planned:
+            raise ValueError(_("El cierre requiere recibir la totalidad de la mercancía del expediente."))
+
+
+def _closure_consumed_ratio(
+    receipt,
+    receipt_item,
+    allocation,
+    posting_date: date,
+    currency: str,
+) -> tuple[Decimal, dict[str, Decimal]]:
+    """Measure how much of the received layer left each warehouse."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _receipt_amount_in_functional_currency,
+        _receipt_item_consumed_quantity_ratio,
+    )
+    from cacao_accounting.contabilidad.posting_service import (
+        _decimal_value,
+        _landed_cost_consumption,
+        _remaining_receipt_landed_costs,
+    )
+
+    layer = database.session.get(StockValuationLayer, allocation.stock_valuation_layer_id) if allocation else None
+    if layer is None or _decimal_value(layer.stock_value_difference) <= 0:
+        return _receipt_item_consumed_quantity_ratio(receipt, receipt_item), {}
+    if _decimal_value(layer.qty) > 0:
+        basis = _receipt_amount_in_functional_currency(receipt, _decimal_value(allocation.allocated_amount), currency)
+        remaining_by_warehouse = _remaining_receipt_landed_costs(layer, posting_date)
+        remaining = sum(remaining_by_warehouse.values(), Decimal("0"))
+        ratio = min(max(Decimal("1") - remaining / basis, Decimal("0")), Decimal("1")) if basis > 0 else Decimal("0")
+        return ratio, remaining_by_warehouse
+    consumed, _consumers = _landed_cost_consumption(layer)
+    basis = _decimal_value(layer.stock_value_difference)
+    return (min(max(consumed / basis, Decimal("0")), Decimal("1")) if basis > 0 else Decimal("0")), {}
+
+
+def _closure_adjustment_lines(
+    closure: ImportLandedCostChargeClosure,
+    shipment: ImportLandedCost,
+    charge: ImportLandedCostCharge,
+    pending_account: Accounts,
+    currency: str,
+) -> tuple[dict[tuple[str, str, str], Decimal], list[dict]]:
+    """Split the incremental billing difference between stock and cost of sales."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _append_landed_cost_warehouse_adjustments,
+        _item_account_for_line,
+        _landed_cost_receipt_rows,
+    )
+
+    rows = _landed_cost_receipt_rows(shipment, closure.posting_date)
+    _require_full_receipt(shipment, rows)
+    weighted = _closure_weight_rows(rows, charge, currency)
+    if not weighted:
+        raise ValueError(_("El cierre requiere una recepción contabilizada del expediente."))
+    total = sum((row[3] for row in weighted), Decimal("0"))
+    adjustment = Decimal(str(closure.adjustment_base_amount or "0"))
+    adjustments: dict[tuple[str, str, str], Decimal] = {}
+    stock_adjustments: list[dict] = []
+    remaining = adjustment
+    for index, (receipt, receipt_item, allocation, recognized) in enumerate(weighted):
+        if index == len(weighted) - 1:
+            share = remaining
+        else:
+            share = quantize_currency_amount(adjustment * recognized / total, currency)
+        remaining -= share
+        if not share:
+            continue
+        consumed_ratio, remaining_by_warehouse = _closure_consumed_ratio(
+            receipt, receipt_item, allocation, closure.posting_date, currency
+        )
+        consumed = quantize_currency_amount(share * consumed_ratio, currency)
+        inventory = share - consumed
+        if inventory:
+            _append_landed_cost_warehouse_adjustments(
+                closure,
+                receipt_item,
+                charge,
+                inventory,
+                remaining_by_warehouse,
+                currency,
+                adjustments,
+                stock_adjustments,
+            )
+        if consumed:
+            expense_account_id = _item_account_for_line(receipt_item, str(closure.company), "expense")
+            if not expense_account_id:
+                raise ValueError(_("Falta la cuenta de costo del artículo para ajustar unidades ya consumidas."))
+            side = "debit" if consumed > 0 else "credit"
+            key = (str(expense_account_id), side, f"{receipt_item.item_code} - {charge.concept}")
+            adjustments[key] = adjustments.get(key, Decimal("0")) + abs(consumed)
+        offset_side = "credit" if share > 0 else "debit"
+        key = (
+            str(pending_account.id),
+            offset_side,
+            f"{receipt_item.item_code} - {charge.concept} - {_('Ajuste de costo facturado')}",
+        )
+        adjustments[key] = adjustments.get(key, Decimal("0")) + abs(share)
+    return adjustments, stock_adjustments
+
+
+def post_charge_closure(
+    closure: ImportLandedCostChargeClosure,
+    ledger_code: str | None = None,
+) -> ImportLandedCostChargeClosure:
+    """Post one prepared closure as new GL and stock evidence."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _company_defaults,
+        _validated_landed_cost_pending_account,
+    )
+    from cacao_accounting.contabilidad.posting_service import (
+        GLEntryParams,
+        _add_entries,
+        _create_gl_entry,
+        _document_contexts,
+        _group_landed_cost_invoice_adjustments,
+        _persist_landed_cost_invoice_adjustment,
+    )
+
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id)
+    shipment = database.session.get(ImportLandedCost, charge.import_landed_cost_id) if charge else None
+    if charge is None or shipment is None:
+        raise ValueError(_("El cierre no pertenece a un expediente de importación válido."))
+    if closure.docstatus != 0:
+        raise ValueError(_("Solo se puede contabilizar un cierre en borrador."))
+    if closure.company != shipment.company or shipment.docstatus != 1:
+        raise ValueError(_("El cierre debe pertenecer a un expediente aprobado de la misma compañía."))
+    currency = company_currency(closure.company)
+    if not currency or closure.base_currency != currency:
+        raise ValueError(_("El cierre requiere la moneda funcional de la compañía."))
+    pending_account = _validated_landed_cost_pending_account(_company_defaults(closure.company), closure.company)
+    adjustments, stock_adjustments = _closure_adjustment_lines(closure, shipment, charge, pending_account, currency)
+    closure.voucher_type = "import_landed_cost"
+    closure.voucher_id = closure.id
+    entries = []
+    for context in _document_contexts(closure, ledger_code=ledger_code):
+        for (account_id, side, description), amount in adjustments.items():
+            entries.append(
+                _create_gl_entry(
+                    context=context,
+                    params=GLEntryParams(
+                        account_id=account_id,
+                        debit=amount if side == "debit" else Decimal("0"),
+                        credit=amount if side == "credit" else Decimal("0"),
+                        entry_remarks=description,
+                    ),
+                )
+            )
+    _add_entries(entries)
+    grouped = _group_landed_cost_invoice_adjustments(stock_adjustments)
+    for (receipt_item_id, warehouse), payload in grouped.items():
+        _persist_landed_cost_invoice_adjustment(closure, receipt_item_id, warehouse, payload)
+    closure.docstatus = 1
     database.session.flush()
     return closure

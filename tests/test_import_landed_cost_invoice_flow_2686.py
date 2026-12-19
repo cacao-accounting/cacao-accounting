@@ -22,7 +22,6 @@ from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.database import (
     AccountingPeriod,
     Accounts,
-    Book,
     CompanyDefaultAccount,
     CompanyParty,
     Currency,
@@ -43,7 +42,6 @@ from cacao_accounting.database import (
     PurchaseReceipt,
     PurchaseReceiptItem,
     StockBin,
-    StockLedgerBookEntry,
     StockLedgerEntry,
     StockEntry,
     StockEntryItem,
@@ -1015,7 +1013,7 @@ def test_expediente_no_confirma_un_cargo_sin_clasificar(entorno_contable_aislado
 @pytest.mark.parametrize("closed_period", [False, True])
 def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado, transferred_qty, mixed_stock, closed_period):
     """Receipt, delivery and supplier invoice retain their real valuation evidence."""
-    from cacao_accounting.contabilidad.posting_service import cancel_document, post_delivery_note, post_stock_entry
+    from cacao_accounting.contabilidad.posting_service import post_delivery_note, post_stock_entry
 
     env = entorno_contable_aislado
     ids = _crear_flujo(env, con_recepcion=False)
@@ -1186,10 +1184,18 @@ def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado,
             submit_document(invoice)
         database.session.commit()
 
+        from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(closure)
+        database.session.commit()
+
         stock = database.session.execute(
             select(StockBin).filter_by(company="cacao", item_code=landed_item.item_code, warehouse=stock_warehouse)
         ).scalar_one()
-        entries = database.session.execute(select(GLEntry).filter_by(voucher_id=invoice.id)).scalars().all()
+        entries = (
+            database.session.execute(select(GLEntry).where(GLEntry.voucher_id.in_([invoice.id, closure.id]))).scalars().all()
+        )
         by_book: dict[str, dict[str, Decimal]] = {}
         for entry in entries:
             totals = by_book.setdefault(str(entry.ledger_id), {"inventory": Decimal("0"), "expense": Decimal("0")})
@@ -1213,239 +1219,20 @@ def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado,
             else {"inventory": Decimal("30"), "expense": Decimal("20")}
         )
         assert by_book and all(row == expected_gl for row in by_book.values())
-
-        original_entries = {str(entry.id): (entry.debit, entry.credit) for entry in entries}
-        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
-            cancel_document(invoice, reason="Reversión del cargo", actor_user_id=actor.id, cancellation_date=FECHA)
-        database.session.commit()
-        assert invoice.docstatus == 2
-        assert stock.stock_value == (Decimal("240") if mixed_stock else expected_qty * Decimal("20"))
-        if transferred_qty and transferred_qty < 6:
-            assert original.stock_value == (Decimal("6") - transferred_qty) * Decimal("20")
-        for entry_id, values in original_entries.items():
-            retained = database.session.get(GLEntry, entry_id)
-            assert retained is not None and (retained.debit, retained.credit) == values
-
-
-def test_factura_final_ajusta_existencia_vendida_y_deja_resto_en_puente(entorno_contable_aislado):
-    """A partial receipt settles its actual share; the unreceived share remains pending."""
-    env = entorno_contable_aislado
-    ids = _crear_flujo(env, con_recepcion=True, consumo_landed_cost=Decimal("20"))
-    with env.app.app_context():
-        from cacao_accounting.contabilidad.posting_service import (
-            _cancel_import_landed_cost_invoice_adjustments,
-            _persist_import_landed_cost_invoice_adjustments,
+        pending_entries = (
+            database.session.execute(select(GLEntry).filter_by(account_id=ids["pending_account_id"])).scalars().all()
         )
-
-        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
-        item = database.session.get(PurchaseInvoiceItem, ids["invoice_item_id"])
-        assert invoice is not None and item is not None
-        lines = _landed_cost_purchase_invoice_account_lines(invoice, [item], "cacao")
-        debit_by_account = {
-            account: sum((line.amount for line in lines if line.account_id == account and line.side == "debit"), Decimal("0"))
-            for account in {line.account_id for line in lines}
-            if any(line.account_id == account and line.side == "debit" for line in lines)
-        }
-        credit_lines = [(line.account_id, line.amount) for line in lines if line.side == "credit" and line.amount]
-        stock_adjustments = getattr(invoice, "_landed_cost_stock_adjustments")
-        _persist_import_landed_cost_invoice_adjustments(invoice)
-        database.session.flush()
-        bin_row = database.session.execute(
-            select(StockBin).filter_by(
-                company="cacao",
-                item_code="ART01",
-                warehouse=ids["warehouse_code"],
-            )
-        ).scalar_one()
-        value_after_adjustment = Decimal(str(bin_row.stock_value))
-        movements = (
-            database.session.execute(
-                select(StockLedgerEntry).filter_by(
-                    company="cacao",
-                    voucher_type="purchase_invoice_landed_cost_adjustment",
-                    voucher_id=invoice.id,
-                )
-            )
-            .scalars()
-            .all()
-        )
-        cancellation_entries = _cancel_import_landed_cost_invoice_adjustments(invoice, "cacao", date(2026, 5, 25))
-        database.session.flush()
-        restored_bin = database.session.execute(
-            select(StockBin).filter_by(
-                company="cacao",
-                item_code="ART01",
-                warehouse=ids["warehouse_code"],
-            )
-        ).scalar_one()
-
-    assert debit_by_account == {
-        ids["pending_account_id"]: Decimal("120"),
-        ids["inventory_account_id"]: Decimal("6"),
-        ids["expense_account_id"]: Decimal("4"),
-    }
-    assert credit_lines == [(ids["pending_account_id"], Decimal("10.00"))]
-    assert stock_adjustments == [
-        {
-            "receipt_item_id": stock_adjustments[0]["receipt_item_id"],
-            "item_code": "ART01",
-            "warehouse": ids["warehouse_code"],
-            "amount": "6.00",
-            "charge_id": ids["charge_id"],
-            "concept": "Flete marÃ­timo",
-        }
-    ]
-    assert value_after_adjustment == Decimal("66.00")
-    assert sum((movement.stock_value_difference for movement in movements), Decimal("0")) == Decimal("6.00")
-    assert cancellation_entries == []
-    assert restored_bin.stock_value == Decimal("60.00")
-
-
-def test_anular_factura_reclasifica_el_costo_consumido_despues_de_la_facturacion(entorno_contable_aislado):
-    """Cancellation removes remaining stock value and reverses later COGS attribution."""
-    env = entorno_contable_aislado
-    ids = _crear_flujo(env, con_recepcion=True, consumo_landed_cost=Decimal("20"))
-    with env.app.app_context():
-        from cacao_accounting.contabilidad.posting_service import (
-            LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
-            _cancel_import_landed_cost_invoice_adjustments,
-            _persist_import_landed_cost_invoice_adjustments,
-        )
-
-        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
-        item = database.session.get(PurchaseInvoiceItem, ids["invoice_item_id"])
-        assert invoice is not None and item is not None
-        _landed_cost_purchase_invoice_account_lines(invoice, [item], "cacao")
-        _persist_import_landed_cost_invoice_adjustments(invoice)
-        allocation = database.session.execute(
-            select(LandedCostAllocation).filter_by(
-                document_type=LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
-                document_id=invoice.id,
-            )
-        ).scalar_one()
-        layer_id = allocation.stock_valuation_layer_id
-        bin_row = database.session.execute(
-            select(StockBin).filter_by(
-                company="cacao",
-                item_code="ART01",
-                warehouse=ids["warehouse_code"],
-            )
-        ).scalar_one()
-        bin_row.actual_qty = Decimal("2")
-        bin_row.stock_value = Decimal("46")
-        bin_row.valuation_rate = Decimal("23")
-        stock_out = StockLedgerEntry(
-            posting_date=date(2026, 5, 22),
-            item_code="ART01",
-            warehouse=ids["warehouse_code"],
-            company="cacao",
-            qty_change=Decimal("-1"),
-            qty_after_transaction=Decimal("2"),
-            valuation_rate=Decimal("20"),
-            stock_value_difference=Decimal("-20"),
-            stock_value=Decimal("46"),
-            voucher_type="delivery_note",
-            voucher_id="DN-LC-FUTURE",
-        )
-        database.session.add(stock_out)
-        database.session.flush()
-        database.session.add(
-            StockValuationLayer(
-                company="cacao",
-                item_code="ART01",
-                warehouse=ids["warehouse_code"],
-                qty=Decimal("-1"),
-                rate=Decimal("20"),
-                stock_value_difference=Decimal("-20"),
-                remaining_qty=Decimal("0"),
-                remaining_stock_value=Decimal("0"),
-                voucher_type="delivery_note",
-                voucher_id="DN-LC-FUTURE",
-                posting_date=date(2026, 5, 22),
-                consumed_layers=json.dumps(
-                    [
-                        {
-                            "layer_id": "",
-                            "qty": "1",
-                            "rate": "20",
-                            "landed_attributed": True,
-                            "landed_costs": {layer_id: "2"},
-                        }
-                    ]
+        assert pending_entries
+        for ledger_id in {entry.ledger_id for entry in pending_entries}:
+            net = sum(
+                (
+                    Decimal(str(entry.debit or "0")) - Decimal(str(entry.credit or "0"))
+                    for entry in pending_entries
+                    if entry.ledger_id == ledger_id
                 ),
+                Decimal("0"),
             )
-        )
-        inventory = database.session.get(Accounts, ids["inventory_account_id"])
-        expense = database.session.get(Accounts, ids["expense_account_id"])
-        books = database.session.execute(select(Book).where(Book.entity == "cacao", Book.status == "activo")).scalars()
-        for book in books:
-            database.session.add(
-                StockLedgerBookEntry(
-                    stock_ledger_entry_id=stock_out.id,
-                    ledger_id=book.id,
-                    posting_date=stock_out.posting_date,
-                    book_currency=book.currency,
-                    book_amount=Decimal("-20"),
-                    exchange_rate=Decimal("1"),
-                )
-            )
-            database.session.add_all(
-                [
-                    GLEntry(
-                        posting_date=stock_out.posting_date,
-                        company="cacao",
-                        ledger_id=book.id,
-                        account_id=inventory.id,
-                        account_code=inventory.code,
-                        debit=Decimal("0"),
-                        credit=Decimal("20"),
-                        debit_in_account_currency=Decimal("0"),
-                        credit_in_account_currency=Decimal("20"),
-                        account_currency=book.currency,
-                        company_currency=book.currency,
-                        exchange_rate=Decimal("1"),
-                        voucher_type="delivery_note",
-                        voucher_id="DN-LC-FUTURE",
-                        is_cancelled=False,
-                    ),
-                    GLEntry(
-                        posting_date=stock_out.posting_date,
-                        company="cacao",
-                        ledger_id=book.id,
-                        account_id=expense.id,
-                        account_code=expense.code,
-                        debit=Decimal("20"),
-                        credit=Decimal("0"),
-                        debit_in_account_currency=Decimal("20"),
-                        credit_in_account_currency=Decimal("0"),
-                        account_currency=book.currency,
-                        company_currency=book.currency,
-                        exchange_rate=Decimal("1"),
-                        voucher_type="delivery_note",
-                        voucher_id="DN-LC-FUTURE",
-                        is_cancelled=False,
-                    ),
-                ]
-            )
-        database.session.flush()
-
-        adjustment_entries = _cancel_import_landed_cost_invoice_adjustments(invoice, "cacao", date(2026, 5, 25))
-        database.session.flush()
-        restored_value = Decimal(str(bin_row.stock_value))
-
-    assert restored_value == Decimal("42.00")
-    assert len(adjustment_entries) == 4
-    by_ledger = {}
-    for entry in adjustment_entries:
-        by_ledger.setdefault(entry.ledger_id, {"inventory_debit": Decimal("0"), "expense_credit": Decimal("0")})
-        if entry.account_id == ids["inventory_account_id"]:
-            by_ledger[entry.ledger_id]["inventory_debit"] += entry.debit
-        if entry.account_id == ids["expense_account_id"]:
-            by_ledger[entry.ledger_id]["expense_credit"] += entry.credit
-    assert by_ledger
-    assert all(
-        values == {"inventory_debit": Decimal("2.00"), "expense_credit": Decimal("2.00")} for values in by_ledger.values()
-    )
+            assert net == Decimal("0")
 
 
 def test_pantalla_crea_factura_del_proveedor_del_cargo_sin_exigir_recepcion(entorno_contable_aislado):
@@ -1529,3 +1316,19 @@ def test_pantalla_crea_factura_del_proveedor_del_cargo_sin_exigir_recepcion(ento
             .all()
             == []
         )
+
+
+def test_cierre_rechaza_expediente_con_recepcion_parcial(entorno_contable_aislado):
+    """La facturación final no se cierra mientras falte mercancía por recibir."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=True)
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], FECHA)
+        with pytest.raises(ValueError, match="totalidad de la mercancía"):
+            post_charge_closure(closure)
+        database.session.rollback()
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all() == []
+
+
