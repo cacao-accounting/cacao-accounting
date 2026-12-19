@@ -1609,11 +1609,23 @@ def _accumulate_landed_cost_adjustment(
     layer = (
         database.session.get(StockValuationLayer, allocation_record.stock_valuation_layer_id) if allocation_record else None
     )
+    remaining_by_warehouse: dict[str, Decimal] = {}
     if layer is not None and _decimal_value(layer.stock_value_difference) > 0:
-        from cacao_accounting.contabilidad.posting_service import _landed_cost_consumption
+        from cacao_accounting.contabilidad.posting_service import _landed_cost_consumption, _remaining_receipt_landed_costs
 
-        consumed, _consumers = _landed_cost_consumption(layer)
-        consumed_ratio = min(max(consumed / _decimal_value(layer.stock_value_difference), Decimal("0")), Decimal("1"))
+        if _decimal_value(layer.qty) > 0:
+            basis = _receipt_amount_in_functional_currency(
+                receipt, _decimal_value(allocation_record.allocated_amount), functional_currency
+            )
+            remaining_by_warehouse = _remaining_receipt_landed_costs(layer, document.posting_date)
+            remaining = sum(remaining_by_warehouse.values(), Decimal("0"))
+            consumed_ratio = (
+                min(max(Decimal("1") - remaining / basis, Decimal("0")), Decimal("1")) if basis > 0 else Decimal("0")
+            )
+        else:
+            consumed, _consumers = _landed_cost_consumption(layer)
+            basis = _decimal_value(layer.stock_value_difference)
+            consumed_ratio = min(max(consumed / basis, Decimal("0")), Decimal("1"))
     else:
         consumed_ratio = _receipt_item_consumed_quantity_ratio(receipt, receipt_item)
     consumed_transaction = quantize_currency_amount(transaction_delta * consumed_ratio, transaction_currency)
@@ -1621,21 +1633,15 @@ def _accumulate_landed_cost_adjustment(
     consumed_delta = quantize_currency_amount(consumed_transaction * exchange_rate, functional_currency)
     inventory_delta = quantize_currency_amount(inventory_transaction * exchange_rate, functional_currency)
     if inventory_delta:
-        account_id = warehouse_inventory_account_id(receipt_item.warehouse, str(document.company))
-        if not account_id:
-            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_))
-        side = "debit" if inventory_delta > 0 else "credit"
-        key = (str(account_id), side, f"{receipt_item.item_code} - {charge.concept}")
-        adjustments[key] = adjustments.get(key, Decimal("0")) + abs(inventory_delta)
-        stock_adjustments.append(
-            {
-                "receipt_item_id": str(receipt_item.id),
-                "item_code": str(receipt_item.item_code),
-                "warehouse": str(receipt_item.warehouse),
-                "amount": str(inventory_delta),
-                "charge_id": str(charge.id),
-                "concept": charge.concept,
-            }
+        _append_landed_cost_warehouse_adjustments(
+            document,
+            receipt_item,
+            charge,
+            inventory_delta,
+            remaining_by_warehouse,
+            functional_currency,
+            adjustments,
+            stock_adjustments,
         )
     if consumed_delta:
         expense_account_id = _item_account_for_line(receipt_item, str(document.company), "expense")
@@ -1653,6 +1659,43 @@ def _accumulate_landed_cost_adjustment(
         f"{receipt_item.item_code} - {charge.concept} - {_('Ajuste de costo facturado')}",
     )
     adjustments[key] = adjustments.get(key, Decimal("0")) + abs(delta)
+
+
+def _append_landed_cost_warehouse_adjustments(
+    document: PurchaseInvoice,
+    receipt_item: PurchaseReceiptItem,
+    charge: ImportLandedCostCharge,
+    amount: Decimal,
+    remaining_by_warehouse: dict[str, Decimal],
+    currency: str,
+    adjustments: dict[tuple[str, str, str], Decimal],
+    stock_adjustments: list[dict[str, Any]],
+) -> None:
+    """Post the inventory share where the receipt's cost remains on hand."""
+    weights = remaining_by_warehouse or {str(receipt_item.warehouse): Decimal("1")}
+    total = sum(weights.values(), Decimal("0"))
+    remaining = amount
+    for index, (warehouse, weight) in enumerate(sorted(weights.items())):
+        share = remaining if index == len(weights) - 1 else quantize_currency_amount(amount * weight / total, currency)
+        remaining -= share
+        if not share:
+            continue
+        account_id = warehouse_inventory_account_id(warehouse, str(document.company))
+        if not account_id:
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_))
+        side = "debit" if share > 0 else "credit"
+        key = (str(account_id), side, f"{receipt_item.item_code} - {charge.concept}")
+        adjustments[key] = adjustments.get(key, Decimal("0")) + abs(share)
+        stock_adjustments.append(
+            {
+                "receipt_item_id": str(receipt_item.id),
+                "item_code": str(receipt_item.item_code),
+                "warehouse": warehouse,
+                "amount": str(share),
+                "charge_id": str(charge.id),
+                "concept": charge.concept,
+            }
+        )
 
 
 def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item: PurchaseReceiptItem) -> Decimal:

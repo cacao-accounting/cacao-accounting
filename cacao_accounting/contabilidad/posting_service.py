@@ -2066,22 +2066,105 @@ def _process_valuation_layer(
     layer_value: Decimal,
     layer_id: str | None = None,
     source_layer_id: str | None = None,
+    landed_costs: dict[str, Decimal] | None = None,
 ) -> tuple[list, Decimal, bool]:
     """Apply one valuation layer and report whether the caller should continue."""
     if qty == 0 and layer_value != 0 and queue:
         _apply_value_only_layer(queue, layer_value, layer_id)
         return queue, negative_balance, True
     if qty > 0:
+        original_qty = qty
         if negative_balance > 0:
             offset = min(qty, negative_balance)
             negative_balance -= offset
             qty -= offset
         if qty > 0:
-            queue.append([layer_id, qty, rate, {}])
+            attribution = {key: value * qty / original_qty for key, value in (landed_costs or {}).items()}
+            queue.append([layer_id, qty, rate, attribution])
         return queue, negative_balance, True
     if qty < 0:
         negative_balance += _consume_pinned_layer(queue, source_layer_id, abs(qty))
     return queue, negative_balance, True
+
+
+def _receipt_layer_landed_costs(layers: Sequence[StockValuationLayer]) -> dict[str, Decimal]:
+    """Load confirmed landed costs included in receipt layers in functional currency."""
+    layer_ids = [
+        str(layer.id) for layer in layers if layer.voucher_type == "purchase_receipt" and _decimal_value(layer.qty) > 0
+    ]
+    if not layer_ids:
+        return {}
+    rows = database.session.execute(
+        select(LandedCostAllocation, PurchaseReceipt)
+        .join(PurchaseReceipt, PurchaseReceipt.id == LandedCostAllocation.document_id)
+        .where(
+            LandedCostAllocation.document_type == "purchase_receipt",
+            LandedCostAllocation.stock_valuation_layer_id.in_(layer_ids),
+        )
+    ).all()
+    totals: dict[str, Decimal] = {}
+    for allocation, receipt in rows:
+        key = str(allocation.stock_valuation_layer_id)
+        value = _inventory_value_in_functional_currency(receipt, _decimal_value(allocation.allocated_amount))
+        totals[key] = totals.get(key, Decimal("0")) + value
+    return totals
+
+
+def _incoming_layer_landed_costs(layer: StockValuationLayer, receipt_costs: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Restore receipt and transfer attribution in the destination valuation queue."""
+    if _decimal_value(layer.qty) <= 0:
+        return {}
+    receipt_cost = receipt_costs.get(str(layer.id), Decimal("0"))
+    if receipt_cost:
+        return {str(layer.id): receipt_cost}
+    if layer.voucher_type != "stock_entry":
+        return {}
+    totals: dict[str, Decimal] = {}
+    for detail in _parse_consumed_layers(layer) or []:
+        for key, value in (detail.get("landed_costs") or {}).items():
+            totals[str(key)] = totals.get(str(key), Decimal("0")) + _decimal_value(value)
+    return totals
+
+
+def _remaining_receipt_landed_costs(layer: StockValuationLayer, posting_date: date) -> dict[str, Decimal]:
+    """Find receipt cost still present across all warehouses at the invoice date."""
+    warehouses = database.session.execute(
+        select(StockValuationLayer.warehouse)
+        .where(StockValuationLayer.company == layer.company, StockValuationLayer.item_code == layer.item_code)
+        .distinct()
+    ).scalars()
+    remaining: dict[str, Decimal] = {}
+    for warehouse in warehouses:
+        queue = _valuation_queue(layer.company, layer.item_code, warehouse, as_of_date=posting_date)
+        amount = sum((_decimal_value(entry[3].get(str(layer.id))) for entry in queue), Decimal("0"))
+        if amount:
+            remaining[str(warehouse)] = amount
+    return remaining
+
+
+def _queue_landed_cost_totals(queue: list[list]) -> dict[str, Decimal]:
+    """Sum remaining cost attributions before replaying one stock movement."""
+    totals: dict[str, Decimal] = {}
+    for entry in queue:
+        for key, value in entry[3].items():
+            totals[key] = totals.get(key, Decimal("0")) + _decimal_value(value)
+    return totals
+
+
+def _reconcile_average_landed_costs(
+    queue: list[list], before: dict[str, Decimal], details: list[dict[str, Any]]
+) -> None:
+    """Reapply recorded moving-average consumption across remaining stock layers."""
+    consumed: dict[str, Decimal] = {}
+    for detail in details:
+        for key, value in (detail.get("landed_costs") or {}).items():
+            consumed[str(key)] = consumed.get(str(key), Decimal("0")) + _decimal_value(value)
+    total_qty = sum((_decimal_value(entry[1]) for entry in queue), Decimal("0"))
+    if total_qty <= 0:
+        return
+    for entry in queue:
+        qty = _decimal_value(entry[1])
+        entry[3] = {key: (value - consumed.get(key, Decimal("0"))) * qty / total_qty for key, value in before.items()}
 
 
 def _schedule_valuation_layers(layers: Sequence[Any]) -> list[tuple[tuple, Any]]:
@@ -2156,6 +2239,7 @@ def _valuation_queue(
     if batch_id:
         layers = _filter_batch_valuation_layers(layers, company, item_code, warehouse, batch_id)
     scheduled = _schedule_valuation_layers(layers)
+    receipt_landed_costs = _receipt_layer_landed_costs(layers)
     queue: list[list] = []
     negative_balance = Decimal("0")
     for _ignored_layer, layer in scheduled:
@@ -2164,6 +2248,9 @@ def _valuation_queue(
         layer_value = _decimal_value(layer.stock_value_difference)
         if qty != 0 and layer_value != 0:
             rate = layer_value / qty
+        details = _parse_consumed_layers(layer) if qty < 0 else None
+        average_consumption = bool(details and any(not detail.get("layer_id") for detail in details))
+        before_costs = _queue_landed_cost_totals(queue) if average_consumption else {}
         queue, negative_balance, _should_continue = _process_valuation_layer(
             queue,
             negative_balance,
@@ -2172,7 +2259,10 @@ def _valuation_queue(
             layer_value,
             layer_id=str(layer.id),
             source_layer_id=layer.source_layer_id,
+            landed_costs=_incoming_layer_landed_costs(layer, receipt_landed_costs),
         )
+        if average_consumption and details:
+            _reconcile_average_landed_costs(queue, before_costs, details)
     return [entry for entry in queue if entry[1] > 0]
 
 
@@ -2629,22 +2719,24 @@ def _persist_import_landed_cost_invoice_adjustments(document: PurchaseInvoice) -
     if not adjustments:
         return
     grouped = _group_landed_cost_invoice_adjustments(adjustments)
-    for receipt_item_id, payload in grouped.items():
-        _persist_landed_cost_invoice_adjustment(document, receipt_item_id, payload)
+    for (receipt_item_id, warehouse), payload in grouped.items():
+        _persist_landed_cost_invoice_adjustment(document, receipt_item_id, warehouse, payload)
 
 
-def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
     """Aggregate charge deltas by received item while retaining audit details."""
     from collections import defaultdict
 
-    grouped: dict[str, dict[str, Any]] = defaultdict(lambda: {"amount": Decimal("0"), "details": []})
+    grouped: dict[tuple[str, str], dict[str, Any]] = defaultdict(lambda: {"amount": Decimal("0"), "details": []})
     for row in adjustments:
         item_id = str(row.get("receipt_item_id") or "")
+        warehouse = str(row.get("warehouse") or "")
         amount = Decimal(str(row.get("amount", "0")))
-        if not item_id or not amount.is_finite():
+        if not item_id or not warehouse or not amount.is_finite():
             raise PostingError(_("La corrección de costo no identifica una línea de recepción válida."))
-        grouped[item_id]["amount"] += amount
-        grouped[item_id]["details"].append(
+        key = (item_id, warehouse)
+        grouped[key]["amount"] += amount
+        grouped[key]["details"].append(
             {
                 "source_rule_id": str(row.get("charge_id") or ""),
                 "concept": str(row.get("concept") or ""),
@@ -2657,6 +2749,7 @@ def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) ->
 def _persist_landed_cost_invoice_adjustment(
     document: PurchaseInvoice,
     receipt_item_id: str,
+    warehouse: str,
     payload: dict[str, Any],
 ) -> None:
     """Append stock, valuation, and allocation evidence for one receipt line."""
@@ -2667,34 +2760,37 @@ def _persist_landed_cost_invoice_adjustment(
     receipt = database.session.get(PurchaseReceipt, receipt_item.purchase_receipt_id) if receipt_item else None
     if receipt_item is None or receipt is None or receipt.company != document.company or not receipt_item.warehouse:
         raise PostingError(_("La corrección de costo no coincide con una recepción y bodega válidas."))
-    bin_row = _stock_bin_for(document.company, receipt_item.item_code, receipt_item.warehouse, lock=True)
+    bin_row = _stock_bin_for(document.company, receipt_item.item_code, warehouse, lock=True)
     if bin_row is None or _decimal_value(bin_row.actual_qty) <= 0:
         raise PostingError(_("La corrección de inventario disponible no coincide con existencias en bodega."))
     qty_after, stock_value_after = _upsert_stock_bin(
         company=document.company,
         item_code=receipt_item.item_code,
-        warehouse=receipt_item.warehouse,
+        warehouse=warehouse,
         qty_change=Decimal("0"),
         valuation_rate=_decimal_value(bin_row.valuation_rate),
         value_change=amount,
         reject_negative_stock_value=True,
     )
     database.session.flush()
-    updated_bin = _stock_bin_for(document.company, receipt_item.item_code, receipt_item.warehouse)
+    updated_bin = _stock_bin_for(document.company, receipt_item.item_code, warehouse)
     if updated_bin is None:
         raise PostingError(_("No se pudo actualizar la valuación de inventario."))
     layer, movement = _append_landed_cost_invoice_stock_movement(
-        document, receipt_item, updated_bin, qty_after, stock_value_after, amount
+        document, receipt_item, warehouse, updated_bin, qty_after, stock_value_after, amount
     )
-    allocation_details = [*payload["details"], {"stock_ledger_entry_id": str(movement.id)}]
+    allocation_details = [
+        *payload["details"],
+        {"stock_ledger_entry_id": str(movement.id), "receipt_item_id": str(receipt_item.id)},
+    ]
     database.session.add(
         LandedCostAllocation(
             company=document.company,
             document_type=LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
             document_id=document.id,
-            document_line_id=receipt_item.id,
+            document_line_id=movement.id,
             item_code=receipt_item.item_code,
-            warehouse=receipt_item.warehouse,
+            warehouse=warehouse,
             posting_date=document.posting_date,
             base_amount=abs(amount),
             allocated_amount=abs(amount),
@@ -2712,6 +2808,7 @@ def _persist_landed_cost_invoice_adjustment(
 def _append_landed_cost_invoice_stock_movement(
     document: PurchaseInvoice,
     receipt_item: PurchaseReceiptItem,
+    warehouse: str,
     bin_row: Any,
     qty_after: Decimal,
     stock_value_after: Decimal,
@@ -2721,7 +2818,7 @@ def _append_landed_cost_invoice_stock_movement(
     custom_type = LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE
     layer = StockValuationLayer(
         item_code=receipt_item.item_code,
-        warehouse=receipt_item.warehouse,
+        warehouse=warehouse,
         company=document.company,
         qty=Decimal("0"),
         rate=_decimal_value(bin_row.valuation_rate),
@@ -2737,7 +2834,7 @@ def _append_landed_cost_invoice_stock_movement(
     movement = StockLedgerEntry(
         posting_date=document.posting_date,
         item_code=receipt_item.item_code,
-        warehouse=receipt_item.warehouse,
+        warehouse=warehouse,
         company=document.company,
         qty_change=Decimal("0"),
         qty_after_transaction=qty_after,
@@ -2964,6 +3061,8 @@ def _create_stock_movement(
             line._consumed_layers = consumed_layers
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
+    if qty_change > 0 and getattr(document, "purpose", "") == "material_transfer":
+        consumed_layers = getattr(line, "_consumed_layers", None)
     value_change = _quantize_inventory_value(document, value_change)
     _validate_batch_outflow_reduction(batch_id, batch_available, value_change)
     update_serial_state(line, outgoing=qty_change < 0, warehouse=warehouse)
@@ -2994,7 +3093,7 @@ def _create_stock_movement(
             voucher_id=_get_voucher_id(document),
             posting_date=document.posting_date,
             source_layer_id=source_layer_id if qty_change < 0 else None,
-            consumed_layers=json.dumps(consumed_layers) if (qty_change < 0 and consumed_layers) else None,
+            consumed_layers=json.dumps(consumed_layers) if consumed_layers else None,
             batch_id=getattr(line, "batch_id", None),
         )
     )
