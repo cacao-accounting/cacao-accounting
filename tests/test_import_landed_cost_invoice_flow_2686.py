@@ -536,6 +536,70 @@ def test_factura_del_cargo_se_contabiliza_antes_de_recibir_sin_stock_parcial(ent
     assert stock_entries == []
 
 
+def test_cierre_prepara_snapshot_de_factura_real_sin_contabilizar_borrador(entorno_contable_aislado):
+    """The closure records the supplier bill and recognized estimate before posting."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        assert invoice is not None
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            submit_document(invoice)
+        database.session.commit()
+
+        second = PurchaseInvoice(
+            company=invoice.company,
+            supplier_id=invoice.supplier_id,
+            supplier_name=invoice.supplier_name,
+            supplier_invoice_no=f"PARTIAL-{uuid4().hex[:8]}",
+            import_landed_cost_id=invoice.import_landed_cost_id,
+            document_type="purchase_invoice",
+            posting_date=FECHA,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+        )
+        database.session.add(second)
+        database.session.flush()
+        second_item = PurchaseInvoiceItem(
+            purchase_invoice_id=second.id,
+            item_code=ids["service_code"],
+            qty=Decimal("1"),
+            uom="UND",
+            rate=Decimal("30"),
+            amount=Decimal("30"),
+            base_rate=Decimal("30"),
+            base_amount=Decimal("30"),
+            import_landed_cost_charge_id=ids["charge_id"],
+        )
+        database.session.add(second_item)
+        database.session.flush()
+        with audit_actor(actor.id, actor.name), approved_execution(second, actor.id):
+            submit_document(second)
+        database.session.commit()
+
+        closure = prepare_charge_closure(ids["charge_id"], FECHA)
+        retried_closure = prepare_charge_closure(ids["charge_id"], FECHA)
+        assert retried_closure.id == closure.id
+        assert closure.docstatus == 0
+        assert closure.recognized_base_amount == Decimal("100")
+        assert closure.invoiced_base_amount == Decimal("150")
+        assert closure.adjustment_base_amount == Decimal("50")
+        snapshot = json.loads(closure.invoice_lines_snapshot)
+        assert len(snapshot) == 2
+        by_invoice_id = {row["invoice_id"]: row for row in snapshot}
+        assert by_invoice_id[ids["invoice_id"]]["invoice_item_id"] == ids["invoice_item_id"]
+        assert by_invoice_id[ids["invoice_id"]]["currency"] == "NIO"
+        assert Decimal(by_invoice_id[ids["invoice_id"]]["base_amount"]) == Decimal("120")
+        assert Decimal(by_invoice_id[str(second.id)]["base_amount"]) == Decimal("30")
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all() == []
+        assert database.session.execute(select(StockLedgerEntry).filter_by(voucher_id=closure.id)).scalars().all() == []
+
+
 def test_recepciones_parciales_prorratean_600_400_y_dejan_48_pendientes(entorno_contable_aislado):
     """A C$120 freight allocation follows C$600/C$400 item values across receipts."""
     from cacao_accounting.accounting_engine.document_builders import _receipt_landed_cost_costs

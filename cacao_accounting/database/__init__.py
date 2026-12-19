@@ -2939,6 +2939,28 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     support_reference = database.Column(database.Text(), nullable=True)
 
 
+class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[name-defined]
+    """Immutable accounting snapshot for the final billing of an import charge."""
+
+    __tablename__ = "import_landed_cost_charge_closure"
+    charge_id = database.Column(
+        database.String(26),
+        database.ForeignKey("import_landed_cost_charge.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    previous_closure_id = database.Column(
+        database.String(26),
+        database.ForeignKey("import_landed_cost_charge_closure.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
+    )
+    invoice_lines_snapshot = database.Column(database.Text(), nullable=False)
+    recognized_base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
+    invoiced_base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
+    adjustment_base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
+
+
 # <---------------------------------------------------------------------------------------------> #
 # Sales — Ventas y Cuentas por Cobrar.
 # <---------------------------------------------------------------------------------------------> #
