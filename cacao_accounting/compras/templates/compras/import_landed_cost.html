@@ -37,6 +37,7 @@
             url_for('compras.compras_import_landed_cost_lista'),
             url_for('compras.compras_import_landed_cost_nuevo')) }}
 {{ macros.document_print_button("landed_cost", registro.id, company=registro.company) }}
+{{ macros.document_create_actions("import_landed_cost", registro) }}
 {% endset %}
 
 {{ dv_macros.detail_header(

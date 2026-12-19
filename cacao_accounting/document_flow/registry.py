@@ -364,7 +364,7 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
                 _l("Crear Factura de Costos de Importación"),
                 "purchase_invoice",
                 "compras.compras_import_landed_cost_factura_nueva",
-                "from_landed_cost",
+                "landed_cost_id",
                 condition="purchase_order",
             ),
         ),

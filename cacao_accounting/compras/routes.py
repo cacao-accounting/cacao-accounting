@@ -4237,6 +4237,7 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
         charges=supplier_charges,
         service_items=service_items,
         currencies=currencies,
+        today=date.today(),
         titulo=_("Nueva factura de costos de importación") + " - " + APPNAME,
     )
 

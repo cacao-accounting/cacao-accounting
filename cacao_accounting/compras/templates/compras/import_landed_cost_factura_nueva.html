@@ -35,7 +35,7 @@
       </div>
       <div class="col-md-4">
         <label class="form-label" for="posting_date">{{ _('Fecha de publicación') }}</label>
-        <input class="form-control" type="date" name="posting_date" id="posting_date" value="{{ request.form.get('posting_date', '') }}" required>
+        <input class="form-control" type="date" name="posting_date" id="posting_date" value="{{ request.form.get('posting_date') or today }}" required>
       </div>
       <div class="col-md-4">
         <label class="form-label" for="transaction_currency">{{ _('Moneda') }}</label>

@@ -168,6 +168,9 @@ def landed_cost_edit_scenario():
                 concept="Flete",
                 amount=Decimal("10"),
                 charge_type="charge",
+                accounting_treatment="capitalizable_inventory_cost",
+                supplier_id=supplier_id,
+                support_reference="SOPORTE-1752",
             )
         )
         database.session.flush()
@@ -268,6 +271,32 @@ def test_detalle_compara_presupuesto_sin_confirmar_borrador(landed_cost_edit_sce
     assert "Presupuesto, confirmado y facturado" in html
     assert "NIO 80.00" in html
     assert "NIO 0.00" in html
+
+
+def test_detalle_expone_acciones_de_recepcion_y_factura(landed_cost_edit_scenario):
+    """An approved shipment offers both downstream documents from its detail."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        registro = database.session.get(ImportLandedCost, ids["landed"])
+        registro.docstatus = 1
+        database.session.commit()
+
+    html = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}").get_data(as_text=True)
+
+    assert f"/buying/import-landed-cost/{ids['landed']}/invoice" in html
+    assert f"from_landed_cost={ids['landed']}" in html
+
+
+def test_factura_nueva_precarga_la_fecha_de_hoy(landed_cost_edit_scenario):
+    """The charge invoice screen opens with an explicit, editable posting date."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        registro = database.session.get(ImportLandedCost, ids["landed"])
+        registro.docstatus = 1
+        database.session.commit()
+
+    html = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}/invoice").get_data(as_text=True)
+    assert f'id="posting_date" value="{date.today().isoformat()}"' in html
 
 
 def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scenario):
