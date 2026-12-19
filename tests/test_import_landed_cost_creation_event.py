@@ -13,7 +13,8 @@ from cacao_accounting.database import (
     AuditTrail,
     FiscalYear,
     ImportLandedCost,
-    PurchaseInvoice,
+    Party,
+    PurchaseOrder,
     User,
     database,
 )
@@ -23,12 +24,17 @@ def test_create_import_landed_cost_persists_creation_event(entorno_contable_aisl
     """El evento de creación queda persistido junto con el documento (#1751)."""
     app = entorno_contable_aislado.app
     with app.app_context():
-        invoice = PurchaseInvoice(
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        invoice = PurchaseOrder(
             company="cacao",
-            document_type="purchase_invoice",
-            document_no="PI-LC-1751",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            document_no="PO-LC-1751",
             posting_date=date(2026, 10, 31),
             docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=1,
         )
         fiscal_year = (
             database.session.execute(
@@ -72,7 +78,7 @@ def test_create_import_landed_cost_persists_creation_event(entorno_contable_aisl
 
     response = client.post(
         "/buying/import-landed-cost/new",
-        data={"company": "cacao", "posting_date": "2026-10-31", "from_invoice": invoice_id},
+        data={"company": "cacao", "posting_date": "2026-10-31", "from_order": invoice_id},
     )
 
     assert response.status_code == 302
@@ -81,7 +87,7 @@ def test_create_import_landed_cost_persists_creation_event(entorno_contable_aisl
     with app.app_context():
         landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
         assert landed_cost is not None
-        assert landed_cost.purchase_invoice_id == invoice_id
+        assert landed_cost.purchase_order_id == invoice_id
         assert landed_cost.company == "cacao"
         assert landed_cost.posting_date == date(2026, 10, 31)
         events = (
@@ -112,12 +118,17 @@ def test_fallo_al_persistir_auditoria_revierte_el_documento(entorno_contable_ais
     escenario = entorno_contable_aislado
     app = escenario.app
     with app.app_context():
-        invoice = PurchaseInvoice(
+        supplier = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+        invoice = PurchaseOrder(
             company="cacao",
-            document_type="purchase_invoice",
-            document_no="PI-LC-1751-AUDIT",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            document_no="PO-LC-1751-AUDIT",
             posting_date=date(2026, 5, 20),
             docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=1,
         )
         database.session.add(invoice)
         database.session.commit()
@@ -138,7 +149,7 @@ def test_fallo_al_persistir_auditoria_revierte_el_documento(entorno_contable_ais
     with pytest.raises(RuntimeError, match="auditoría no disponible"):
         client.post(
             "/buying/import-landed-cost/new",
-            data={"company": "cacao", "posting_date": "2026-05-20", "from_invoice": invoice_id},
+            data={"company": "cacao", "posting_date": "2026-05-20", "from_order": invoice_id},
         )
 
     # La SQLite en memoria comparte una única conexión (StaticPool) y el writer
@@ -150,9 +161,7 @@ def test_fallo_al_persistir_auditoria_revierte_el_documento(entorno_contable_ais
 
     with app.app_context():
         assert (
-            database.session.execute(database.select(ImportLandedCost).filter_by(purchase_invoice_id=invoice_id))
-            .scalars()
-            .all()
+            database.session.execute(database.select(ImportLandedCost).filter_by(purchase_order_id=invoice_id)).scalars().all()
             == []
         )
         assert (

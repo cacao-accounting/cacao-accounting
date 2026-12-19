@@ -3859,17 +3859,6 @@ def compras_import_landed_cost_lista():
     return render_template("compras/import_landed_cost_lista.html", consulta=consulta, titulo=titulo)
 
 
-def _load_landed_cost_invoice(from_invoice_id: str | None) -> PurchaseInvoice | None:
-    """Carga y autoriza la factura origen del costo de importación."""
-    if not from_invoice_id:
-        return None
-    invoice = database.session.get(PurchaseInvoice, from_invoice_id)
-    if invoice is None:
-        abort(404)
-    _require_purchase_document_access(invoice, "consultar")
-    return invoice
-
-
 def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
     """Carga y autoriza la orden origen del expediente de importación."""
     if not from_order_id:
@@ -3882,15 +3871,13 @@ def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
 
 
 def _load_landed_cost_new_source(submitted_values):
-    """Resolve the exclusive approved document source for a landed-cost draft."""
-    from_invoice_id = (submitted_values.get("from_invoice") or "").strip() or None
+    """Resolve the purchase order that originates a landed-cost draft."""
+    if (submitted_values.get("from_invoice") or "").strip():
+        abort(400, description=_("El costo de importación requiere una orden de compra."))
     from_order_id = (submitted_values.get("from_order") or "").strip() or None
-    if from_invoice_id and from_order_id:
-        abort(400, description=_("Seleccione una sola fuente para el expediente de costos de importación."))
-    invoice = _load_landed_cost_invoice(from_invoice_id)
     order = _load_landed_cost_order(from_order_id)
-    source_type = "purchase_invoice" if invoice is not None else "purchase_order" if order is not None else None
-    return from_invoice_id, from_order_id, invoice, order, source_type, invoice or order
+    source_type = "purchase_order" if order is not None else None
+    return from_order_id, order, source_type, order
 
 
 def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
@@ -3987,9 +3974,7 @@ def compras_import_landed_cost_nuevo():
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
     submitted_values = request.form if request.method == "POST" else request.args
-    from_invoice_id, from_order_id, invoice_origen, order_origen, source_type, source = _load_landed_cost_new_source(
-        submitted_values
-    )
+    from_order_id, order_origen, source_type, source = _load_landed_cost_new_source(submitted_values)
     selected_company = (
         (source.company if source is not None else None)
         or submitted_values.get("company")
@@ -4016,8 +4001,8 @@ def compras_import_landed_cost_nuevo():
             {"key": "rate", "label": _("Tasa"), "type": "number"},
             {"key": "amount", "label": _("Monto"), "type": "number"},
         ],
-        "source_api_url": _landed_cost_source_api_url(source_type, from_invoice_id or from_order_id, source),
-        "source_label": str(FACTURA_COMPRA_LABEL) if invoice_origen else str(LABEL_ORDEN_COMPRA),
+        "source_api_url": _landed_cost_source_api_url(source_type, from_order_id, source),
+        "source_label": str(LABEL_ORDEN_COMPRA),
         "enableDimensions": True,
     }
 
@@ -4035,9 +4020,7 @@ def compras_import_landed_cost_nuevo():
         "compras/import_landed_cost_nuevo.html",
         form=formulario,
         titulo=titulo,
-        from_invoice_id=from_invoice_id,
         from_order_id=from_order_id,
-        invoice_origen=invoice_origen,
         order_origen=order_origen,
         items_disponibles=items_disponibles,
         uoms_disponibles=uoms_disponibles,

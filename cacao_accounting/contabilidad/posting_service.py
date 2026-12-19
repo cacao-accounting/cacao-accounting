@@ -38,7 +38,6 @@ from cacao_accounting.database import (
     GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
-    ImportLandedCostItem,
     Item,
     ItemAccount,
     LandedCostAllocation,
@@ -1621,26 +1620,12 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
     charges = database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document.id)).scalars()
     if any(charge.accounting_treatment not in {"capitalizable_inventory_cost", "separate_tax_account"} for charge in charges):
         raise PostingError(_("El tratamiento contable del cargo de importación no es válido."))
-    if getattr(document, "purchase_order_id", None):
-        # Los costos del expediente de embarque se reconocen cuando la
-        # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,
-        # CxP ni movimientos de inventario.
-        return []
-    # #2374: los cargos capitalizables también son actividad de inventario y
-    # deben serializarse con el cambio de método de valuación.
-    _valuation_method_for_company(str(document.company))
-    payload = _post_with_calculation_engine_payload(document, ledger_code=ledger_code)
-    if payload is None:
-        raise PostingError(_("El motor de calculo no pudo procesar el costo de importacion."))
-    items = list(
-        database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=document.id)).scalars().all()
-    )
-    _persist_landed_cost_allocations(
-        document=document,
-        items=items,
-        landed_cost_result=payload.results.get("landed_cost"),
-    )
-    return payload.entries
+    if not getattr(document, "purchase_order_id", None):
+        raise PostingError(_("El costo de importación requiere una orden de compra."))
+    # Los costos del expediente de embarque se reconocen cuando la
+    # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,
+    # CxP ni movimientos de inventario.
+    return []
 
 
 def _create_purchase_invoice_gl_entries(
@@ -2151,9 +2136,7 @@ def _queue_landed_cost_totals(queue: list[list]) -> dict[str, Decimal]:
     return totals
 
 
-def _reconcile_average_landed_costs(
-    queue: list[list], before: dict[str, Decimal], details: list[dict[str, Any]]
-) -> None:
+def _reconcile_average_landed_costs(queue: list[list], before: dict[str, Decimal], details: list[dict[str, Any]]) -> None:
     """Reapply recorded moving-average consumption across remaining stock layers."""
     consumed: dict[str, Decimal] = {}
     for detail in details:

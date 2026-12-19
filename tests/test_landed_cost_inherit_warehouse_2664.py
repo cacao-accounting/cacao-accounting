@@ -15,8 +15,8 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
-    PurchaseInvoice,
-    PurchaseInvoiceItem,
+    PurchaseOrder,
+    PurchaseOrderItem,
     Warehouse,
     WarehouseCompanyAccount,
     database,
@@ -69,20 +69,19 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
                 is_active=True,
             )
         )
-        invoice = PurchaseInvoice(
+        order = PurchaseOrder(
             company="cacao",
             posting_date=date(2026, 5, 15),
-            document_type="purchase_invoice",
             supplier_name="Proveedor landed cost",
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=1,
             docstatus=1,
         )
-        database.session.add(invoice)
+        database.session.add(order)
         database.session.flush()
-        invoice_item = PurchaseInvoiceItem(
-            purchase_invoice_id=invoice.id,
+        order_item = PurchaseOrderItem(
+            purchase_order_id=order.id,
             item_code=item.code,
             item_name=item.name,
             qty=2,
@@ -91,7 +90,7 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
             rate=10,
             amount=20,
         )
-        database.session.add(invoice_item)
+        database.session.add(order_item)
         database.session.flush()
         document = ImportLandedCost(
             company="cacao",
@@ -99,7 +98,7 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
             document_date=date(2026, 5, 15),
             document_type="import_landed_cost",
             allocation_method="by_value",
-            purchase_invoice_id=invoice.id,
+            purchase_order_id=order.id,
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=1,
@@ -115,9 +114,9 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
                 "item_qty_0": "2",
                 "item_uom_0": "UND",
                 "item_rate_0": "10",
-                "item_source_type_0": "purchase_invoice",
-                "item_source_id_0": invoice.id,
-                "item_source_item_id_0": invoice_item.id,
+                "item_source_type_0": "purchase_order",
+                "item_source_id_0": order.id,
+                "item_source_item_id_0": order_item.id,
             },
         ):
             _save_import_landed_cost_items(document)

@@ -26,7 +26,7 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
-    PurchaseInvoice,
+    PurchaseOrder,
     UOM,
     Warehouse,
     WarehouseCompanyAccount,
@@ -118,20 +118,19 @@ def test_importe_invalido_de_cargo_se_rechaza(app, raw_amount):
 
 def _seed_landed_cost() -> ImportLandedCost:
     """Crea un documento borrador para probar la persistencia de dimensiones."""
-    invoice = PurchaseInvoice(
+    order = PurchaseOrder(
         company="cacao",
-        document_type="purchase_invoice",
-        document_no=f"PI-{uuid4().hex[:8]}",
+        document_no=f"PO-{uuid4().hex[:8]}",
         posting_date=date(2026, 5, 20),
         docstatus=1,
         transaction_currency="NIO",
         base_currency="NIO",
         exchange_rate=Decimal("1"),
     )
-    database.session.add(invoice)
+    database.session.add(order)
     database.session.flush()
     documento = ImportLandedCost(
-        purchase_invoice_id=invoice.id,
+        purchase_order_id=order.id,
         company="cacao",
         posting_date=date(2026, 5, 20),
         document_type="import_landed_cost",

@@ -4874,9 +4874,9 @@ def _landed_cost_item_warehouse(
 ) -> str | None:
     """Resuelve la bodega efectiva de una línea de costo de importación.
 
-    La grilla conserva la bodega heredada del documento origen aunque la
+    La grilla conserva la bodega heredada de la orden de compra aunque la
     columna no sea visible; cuando el navegador no la envía, se hereda de la
-    línea de factura relacionada y, en su defecto, del artículo.
+    línea de la orden relacionada y, en su defecto, del artículo.
     """
     explicit = str(data.get("warehouse") or "").strip()
     if explicit:
@@ -4892,33 +4892,6 @@ def _landed_cost_item_warehouse(
             and source_item.warehouse
         ):
             return source_item.warehouse
-    if source_type == "purchase_invoice" and source_item_id:
-        source_item = database.session.get(PurchaseInvoiceItem, source_item_id)
-        if (
-            source_item is not None
-            and source_item.purchase_invoice_id == registro.purchase_invoice_id
-            and source_item.item_code == item.code
-            and not source_item.is_superseded
-            and source_item.warehouse
-        ):
-            return source_item.warehouse
-    if registro.purchase_invoice_id:
-        invoice_item = (
-            database.session.execute(
-                database.select(PurchaseInvoiceItem)
-                .where(
-                    PurchaseInvoiceItem.purchase_invoice_id == registro.purchase_invoice_id,
-                    PurchaseInvoiceItem.item_code == item.code,
-                    PurchaseInvoiceItem.is_superseded.is_(False),
-                    PurchaseInvoiceItem.warehouse.is_not(None),
-                )
-                .order_by(PurchaseInvoiceItem.created)
-            )
-            .scalars()
-            .first()
-        )
-        if invoice_item is not None and invoice_item.warehouse:
-            return invoice_item.warehouse
     return item.default_warehouse_id or None
 
 
@@ -5015,10 +4988,7 @@ def _link_landed_cost_item_source(
         if registro.purchase_invoice_id or registro.purchase_order_id:
             raise ValueError(_("Cada línea debe estar vinculada al documento origen seleccionado."))
         return
-    expected_sources = {
-        "purchase_invoice": registro.purchase_invoice_id,
-        "purchase_order": registro.purchase_order_id,
-    }
+    expected_sources = {"purchase_order": registro.purchase_order_id}
     if not source_type or not source_id or not source_item_id:
         raise ValueError(_("Cada línea del documento origen debe conservar su referencia."))
     if expected_sources.get(source_type) != source_id:
@@ -5142,36 +5112,6 @@ def _capitalizable_landed_cost_charge_total(landed_cost_id: str) -> Decimal:
     )
 
 
-def _link_landed_cost_to_invoice(
-    registro: ImportLandedCost,
-    from_invoice_id: str,
-    company: str,
-) -> None:
-    """Crea relaciones documentales entre la factura de compra y el costo de importacion."""
-    del company
-    from cacao_accounting.document_flow import create_document_relation
-
-    invoice_items = _active_invoice_items(from_invoice_id)
-    for item in invoice_items:
-        our_item = (
-            database.session.execute(
-                database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=registro.id, item_code=item.item_code)
-            )
-            .scalars()
-            .first()
-        )
-        if our_item:
-            create_document_relation(
-                source_type="purchase_invoice",
-                source_id=from_invoice_id,
-                source_item_id=item.id,
-                target_type="import_landed_cost",
-                target_id=registro.id,
-                target_item_id=our_item.id,
-                qty=item.qty,
-            )
-
-
 def _landed_cost_currency_context(
     source_document: Any | None,
     company: str,
@@ -5196,7 +5136,6 @@ def _create_import_landed_cost_from_request():
 
     company = request.form.get("company", "").strip()
     posting_date = _parse_date(request.form.get("posting_date"))
-    from_invoice_id = request.form.get("from_invoice", "").strip()
     from_order_id = request.form.get("from_order", "").strip()
     allocation_method = request.form.get("allocation_method", "by_value")
     remarks = request.form.get("remarks", "").strip()
@@ -5204,8 +5143,8 @@ def _create_import_landed_cost_from_request():
     if not company or not posting_date:
         flash(_("Compañía y fecha son obligatorios."), "danger")
         return None
-    if bool(from_invoice_id) == bool(from_order_id):
-        raise ValueError(_("Seleccione una sola factura u orden de compra como origen del expediente."))
+    if not from_order_id:
+        raise ValueError(_("El costo de importación requiere una orden de compra."))
     try:
         allocation_method = validate_allocation_method(allocation_method)
     except ValueError as exc:
@@ -5214,7 +5153,7 @@ def _create_import_landed_cost_from_request():
 
     exige_acceso_compania("purchases", company, "crear")
 
-    source_document = _approved_landed_cost_source(company, from_invoice_id, from_order_id)
+    source_document = _approved_landed_cost_source(company, from_order_id)
     if source_document is None:
         return None
 
@@ -5232,8 +5171,7 @@ def _create_import_landed_cost_from_request():
         document_date=posting_date,
         document_type=IMPORT_LANDED_COST,
         allocation_method=allocation_method,
-        purchase_invoice_id=from_invoice_id or None,
-        purchase_order_id=from_order_id or None,
+        purchase_order_id=from_order_id,
         supplier_id=supplier_id,
         supplier_name=supplier_name,
         remarks=remarks,
@@ -5289,21 +5227,8 @@ def _create_import_landed_cost_from_request():
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
 
 
-def _approved_landed_cost_source(company: str, invoice_id: str, order_id: str) -> PurchaseInvoice | PurchaseOrder | None:
-    """Load the approved supplier invoice or purchase order used by a shipment."""
-    if invoice_id:
-        source = database.session.get(PurchaseInvoice, invoice_id)
-        if source is None:
-            flash(_("La factura de compra seleccionada no existe."), "danger")
-            return None
-        if source.company != company:
-            flash(_("La factura de compra no pertenece a la compañía indicada."), "danger")
-            return None
-        if source.docstatus != 1:
-            flash(_("La factura de compra debe estar aprobada para capitalizar costos."), "danger")
-            return None
-        return source
-
+def _approved_landed_cost_source(company: str, order_id: str) -> PurchaseOrder | None:
+    """Load the approved purchase order that originates a shipment."""
     source = database.session.get(PurchaseOrder, order_id)
     if source is None:
         flash(_("La orden de compra seleccionada no existe."), "danger")

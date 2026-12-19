@@ -396,19 +396,25 @@ def test_purchase_receipt_return_loads_source_lines(entorno_contable_aislado):
     assert f'name="from_receipt" value="{receipt.id}"' in html
 
 
-def test_landed_cost_from_invoice_hydrates_header(entorno_contable_aislado):
-    """El costo de importación refleja compañía, tercero y moneda de la factura."""
-    invoice = _posted_invoice(
-        entorno_contable_aislado,
-        number="PI-HYD-LC",
-        currency="NIO",
-        total=Decimal("200.00"),
-        party=_party("PRV001"),
+def test_landed_cost_from_order_hydrates_header(entorno_contable_aislado):
+    """El costo de importación refleja compañía, tercero y moneda de la orden."""
+    order = PurchaseOrder(
+        company="cacao",
+        document_no="PO-HYD-LC",
+        supplier_id=_party("PRV001").id,
+        supplier_name=_party("PRV001").name,
+        posting_date=date(2026, 5, 10),
+        docstatus=1,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
     )
+    database.session.add(order)
+    database.session.commit()
     client = entorno_contable_aislado.app.test_client()
     _login(client)
 
-    response = client.get(f"/buying/import-landed-cost/new?from_invoice={invoice.id}")
+    response = client.get(f"/buying/import-landed-cost/new?from_order={order.id}")
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)

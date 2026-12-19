@@ -199,35 +199,27 @@ def _login(client, usuario: str) -> None:
     assert response.status_code == 200
 
 
-def test_alta_costo_importado_expone_factura_fuente_autorizada(facturas_por_compania):
-    """El usuario con acceso a la compañía ve los metadatos de la factura fuente."""
+def test_alta_costo_importado_rechaza_factura_como_origen(facturas_por_compania):
+    """La característica de landed cost exige una orden de compra."""
     application, ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
 
     response = client.get(f"/buying/import-landed-cost/new?from_invoice={ids['propia']}")
 
-    assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert "FAC-CACAO-1" in body
-    assert "Proveedor Cacao" in body
-    assert f'name="charge_account_id_0"' in body
-    assert "charge_account_id___INDEX__" in body
-    assert 'doctype: "account"' in body
-    options = client.get("/api/search-select?doctype=account&q=5102-QA&company=cacao")
-    assert options.status_code == 200
-    assert options.get_json()["results"][0]["value"] == ids["landed_cost_account"]
+    assert response.status_code == 400
+    assert "FAC-CACAO-1" not in response.get_data(as_text=True)
 
 
 def test_alta_costo_importado_oculta_factura_de_otra_compania(facturas_por_compania):
-    """La factura de otra compañía se rechaza sin exponer sus metadatos."""
+    """La factura de otra compañía tampoco se expone al intentar usarla."""
     application, ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
 
     response = client.get(f"/buying/import-landed-cost/new?from_invoice={ids['ajena']}")
 
-    assert response.status_code == 403
+    assert response.status_code == 400
     body = response.get_data(as_text=True)
     assert "FAC-SECRETA-9" not in body
     assert "Proveedor Confidencial" not in body
@@ -244,9 +236,9 @@ def test_alta_costo_importado_requiere_login(facturas_por_compania):
     assert "/login" in response.headers["Location"]
 
 
-@pytest.mark.parametrize("datos_factura", [{}, {"from_invoice": "   "}], ids=["ausente", "blanco"])
-def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_factura):
-    """#1760: una factura ausente o blanca no crea documento, líneas ni cargos."""
+@pytest.mark.parametrize("datos_origen", [{}, {"from_order": "   "}], ids=["ausente", "blanco"])
+def test_alta_costo_importado_exige_orden_de_compra(facturas_por_compania, datos_origen):
+    """Una orden ausente o blanca no crea documento, líneas ni cargos."""
     application, _ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
@@ -254,7 +246,7 @@ def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_
         "company": "cacao",
         "posting_date": "2026-10-31",
         "allocation_method": "by_value",
-        "remarks": "Alta sin factura",
+        "remarks": "Alta sin orden",
         "item_item_code_0": "ART01",
         "item_item_name_0": "Artículo importado",
         "item_qty_0": "2",
@@ -263,13 +255,13 @@ def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "15",
-        **datos_factura,
+        **datos_origen,
     }
 
     response = client.post("/buying/import-landed-cost/new", data=datos)
 
     assert response.status_code == 200
-    assert "Seleccione una factura de compra como origen para los costos de importacion." in response.get_data(as_text=True)
+    assert "El costo de importación requiere una orden de compra." in response.get_data(as_text=True)
     with application.app_context():
         assert database.session.execute(database.select(ImportLandedCost)).scalars().all() == []
         assert database.session.execute(database.select(ImportLandedCostItem)).scalars().all() == []
