@@ -4189,18 +4189,12 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
     if landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
         abort(409, description=_("Se requiere un expediente aprobado y vinculado a una orden para facturar sus cargos."))
     all_charges = _get_import_landed_cost_charges(landed_cost.id)
-    active_charge_ids = set(
+    closed_charge_ids = set(
         database.session.execute(
-            database.select(PurchaseInvoiceItem.import_landed_cost_charge_id)
-            .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
-            .where(
-                PurchaseInvoice.import_landed_cost_id == landed_cost.id,
-                PurchaseInvoice.docstatus.in_((0, 1)),
-                PurchaseInvoiceItem.import_landed_cost_charge_id.is_not(None),
-            )
+            database.select(ImportLandedCostChargeClosure.charge_id).where(ImportLandedCostChargeClosure.docstatus == 1)
         ).scalars()
     )
-    pending_charges = [charge for charge in all_charges if charge.supplier_id and str(charge.id) not in active_charge_ids]
+    pending_charges = [charge for charge in all_charges if charge.supplier_id and str(charge.id) not in closed_charge_ids]
     suppliers: dict[str, str] = {}
     for charge in pending_charges:
         supplier = database.session.get(Party, charge.supplier_id)

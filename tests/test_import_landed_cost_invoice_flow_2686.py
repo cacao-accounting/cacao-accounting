@@ -1332,3 +1332,54 @@ def test_cierre_rechaza_expediente_con_recepcion_parcial(entorno_contable_aislad
         assert database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all() == []
 
 
+def test_pantalla_permite_varias_facturas_parciales_del_mismo_cargo(entorno_contable_aislado):
+    """El cargo admite facturas sucesivas hasta que su facturación se cierra."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id, auth_version = str(admin.id), admin.auth_version
+        supplier_id = str(charge.supplier_id)
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = admin_id
+            session["_auth_version"] = auth_version
+            session["_fresh"] = True
+
+    for number, amount in (("FRT-PART-1", "60"), ("FRT-PART-2", "40")):
+        response = client.post(
+            f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+            data={
+                "supplier_id": supplier_id,
+                "supplier_invoice_no": number,
+                "posting_date": FECHA.isoformat(),
+                "transaction_currency": "NIO",
+                "include_charge": ids["charge_id"],
+                f"item_code_{ids['charge_id']}": ids["service_code"],
+                f"amount_{ids['charge_id']}": amount,
+            },
+        )
+        assert response.status_code == 302
+
+    with env.app.app_context():
+        invoices = (
+            database.session.execute(
+                select(PurchaseInvoice).filter(PurchaseInvoice.supplier_invoice_no.in_(["FRT-PART-1", "FRT-PART-2"]))
+            )
+            .scalars()
+            .all()
+        )
+        assert len(invoices) == 2
+        items = (
+            database.session.execute(
+                select(PurchaseInvoiceItem).where(
+                    PurchaseInvoiceItem.purchase_invoice_id.in_([invoice.id for invoice in invoices])
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(items) == 2
+        assert {item.import_landed_cost_charge_id for item in items} == {ids["charge_id"]}
+        assert sum(item.base_amount for item in items) == Decimal("100.00")
