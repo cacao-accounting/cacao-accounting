@@ -230,6 +230,13 @@ def test_alta_http_desde_orden_y_recepcion_vinculada(request, environment_fixtur
     html = response.get_data(as_text=True)
     assert f'name="from_landed_cost" value="{landed_cost_id}"' in html
     assert "source_type=import_landed_cost" in html
+    pending = client.get(
+        "/api/document-flow/pending-lines?source_type=import_landed_cost"
+        f"&target_type=purchase_receipt&source_id={landed_cost_id}&company=cacao"
+    )
+    assert pending.status_code == 200
+    lines = pending.get_json()["items"]
+    assert [(line["item_code"], line["pending_qty_in_base_uom"]) for line in lines] == [(seed["item_code"], "2.000000000")]
 
 
 def test_alta_sin_warehouse_explicito_hereda_bodega_de_la_orden(entorno_contable_sqlite_persistente):
