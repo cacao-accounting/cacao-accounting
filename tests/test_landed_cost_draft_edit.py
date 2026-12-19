@@ -30,6 +30,7 @@ from cacao_accounting.database import (
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseOrder,
     Item,
     Modules,
     UOM,
@@ -201,6 +202,48 @@ def _client(application):
         session["_user_id"] = "admin"
         session["_fresh"] = True
     return client
+
+
+def test_orden_muestra_estimados_concepto_y_moneda(landed_cost_edit_scenario):
+    """The order detail presents informative estimates without exposing JSON."""
+    application, _ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = PurchaseOrder(
+            company="cacao",
+            posting_date=FECHA,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+            landed_cost_estimates_json='[{"concept":"Flete marítimo","amount":"120.50","currency":"NIO"}]',
+        )
+        database.session.add(order)
+        database.session.commit()
+        order_id = order.id
+
+    response = _client(application).get(f"/buying/purchase-order/{order_id}")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "Flete marítimo" in html
+    assert "NIO 120.50" in html
+    assert "&quot;concept&quot;" not in html
+
+
+def test_detalle_compara_presupuesto_sin_confirmar_borrador(landed_cost_edit_scenario):
+    """A draft displays its budget without treating draft charges as confirmed."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        invoice = database.session.get(PurchaseInvoice, ids["invoice"])
+        invoice.landed_cost_estimates_json = '[{"concept":"Flete","amount":"80","currency":"NIO"}]'
+        database.session.commit()
+
+    response = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Presupuesto, confirmado y facturado" in html
+    assert "NIO 80.00" in html
+    assert "NIO 0.00" in html
 
 
 def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scenario):

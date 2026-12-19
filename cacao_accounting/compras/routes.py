@@ -66,6 +66,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     ImportLandedCost,
+    ImportLandedCostCharge,
     Item,
     Party,
     PurchaseInvoice,
@@ -2060,6 +2061,8 @@ def compras_orden_compra_nuevo():
 @login_required
 def compras_orden_compra(order_id):
     """Detalle de orden de compra."""
+    from cacao_accounting.compras.services import parse_landed_cost_estimates
+
     registro = database.session.get(PurchaseOrder, order_id)
     if not registro:
         abort(404)
@@ -2068,7 +2071,12 @@ def compras_orden_compra(order_id):
     titulo = (registro.document_no or order_id) + " - " + APPNAME
     audit_timeline = format_document_timeline("purchase_order", registro.id)
     return render_template(
-        "compras/orden_compra.html", registro=registro, items=items, titulo=titulo, audit_timeline=audit_timeline
+        "compras/orden_compra.html",
+        registro=registro,
+        items=items,
+        titulo=titulo,
+        audit_timeline=audit_timeline,
+        landed_cost_estimates=parse_landed_cost_estimates(registro.landed_cost_estimates_json),
     )
 
 
@@ -4096,12 +4104,39 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 @login_required
 def compras_import_landed_cost(landed_cost_id: str):
     """Detalle de un costo de importacion."""
+    from cacao_accounting.compras.services import compare_landed_cost_amounts, parse_landed_cost_estimates
+
     registro = database.session.get(ImportLandedCost, landed_cost_id)
     if not registro:
         abort(404)
     _require_purchase_document_access(registro)
     items = _get_import_landed_cost_items(landed_cost_id)
     cargos = _get_import_landed_cost_charges(landed_cost_id)
+    source = (
+        database.session.get(PurchaseOrder, registro.purchase_order_id)
+        if registro.purchase_order_id
+        else database.session.get(PurchaseInvoice, registro.purchase_invoice_id) if registro.purchase_invoice_id else None
+    )
+    invoice_rows = database.session.execute(
+        database.select(PurchaseInvoiceItem, PurchaseInvoice, ImportLandedCostCharge)
+        .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
+        .join(ImportLandedCostCharge, ImportLandedCostCharge.id == PurchaseInvoiceItem.import_landed_cost_charge_id)
+        .where(
+            PurchaseInvoice.import_landed_cost_id == registro.id,
+            PurchaseInvoice.company == registro.company,
+            ImportLandedCostCharge.import_landed_cost_id == registro.id,
+            PurchaseInvoice.docstatus == 1,
+            PurchaseInvoice.is_return.is_(False),
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).all()
+    comparison = compare_landed_cost_amounts(
+        parse_landed_cost_estimates(getattr(source, "landed_cost_estimates_json", None)),
+        list(cargos),
+        invoice_rows,
+        registro.transaction_currency or "",
+        confirmed=registro.docstatus == 1,
+    )
     titulo = _("Costo de Importacion") + f" {registro.document_no or registro.id} - " + APPNAME
     audit_timeline = format_document_timeline("import_landed_cost", registro.id)
     return render_template(
@@ -4109,6 +4144,7 @@ def compras_import_landed_cost(landed_cost_id: str):
         registro=registro,
         items=items,
         cargos=cargos,
+        comparison=comparison,
         titulo=titulo,
         document_type_label=IMPORT_LANDED_COST_LABEL,
         audit_timeline=audit_timeline,

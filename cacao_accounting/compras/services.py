@@ -7,7 +7,7 @@ import json
 
 from datetime import date
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from logging import getLogger
 
@@ -269,6 +269,64 @@ def _landed_cost_snapshot(form: Any = None, source: Any = None) -> str | None:
         if amount < 0:
             raise ValueError(_("Los landed costs estimados no pueden ser negativos."))
     return json.dumps(charges, ensure_ascii=False, separators=(",", ":"))
+
+
+def parse_landed_cost_estimates(raw: str | None) -> list[dict[str, str]]:
+    """Read informational estimates without trusting historical JSON content."""
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [
+        {"concept": str(row["concept"]), "amount": str(row.get("amount", "0")), "currency": str(row.get("currency") or "")}
+        for row in rows
+        if isinstance(row, dict) and row.get("concept")
+    ]
+
+
+def compare_landed_cost_amounts(
+    estimates: list[dict[str, str]],
+    charges: list[ImportLandedCostCharge],
+    invoices: Sequence[tuple[PurchaseInvoiceItem, PurchaseInvoice, ImportLandedCostCharge]],
+    currency: str,
+    *,
+    confirmed: bool,
+) -> list[dict[str, Any]]:
+    """Compare informational budgets with confirmed and invoiced amounts by currency."""
+    totals: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(concept: str, currency_code: str, field: str, amount: Any) -> None:
+        try:
+            value = Decimal(str(amount))
+        except (InvalidOperation, ValueError, TypeError):
+            return
+        if not value.is_finite():
+            return
+        key = (concept.strip().casefold(), currency_code)
+        row = totals.setdefault(
+            key,
+            {
+                "concept": concept.strip(),
+                "currency": currency_code,
+                "budget": Decimal("0"),
+                "confirmed": Decimal("0"),
+                "billed": Decimal("0"),
+            },
+        )
+        row[field] += value
+
+    for estimate in estimates:
+        add(estimate["concept"], estimate["currency"] or currency, "budget", estimate["amount"])
+    if confirmed:
+        for charge in charges:
+            add(charge.concept, currency, "confirmed", charge.amount)
+    for item, invoice, charge in invoices:
+        add(charge.concept, invoice.transaction_currency or currency, "billed", item.amount)
+    return list(totals.values())
 
 
 def _parse_date(value: str | None) -> date | None:

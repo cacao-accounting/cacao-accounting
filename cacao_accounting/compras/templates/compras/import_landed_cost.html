@@ -125,6 +125,25 @@
   </table>
 </div>
 
+{% if comparison %}
+<h5 class="mt-4 mb-2">{{ _('Presupuesto, confirmado y facturado') }}</h5>
+<div class="table-responsive">
+  <table class="ca-table">
+    <thead><tr><th scope="col">{{ _('Concepto') }}</th><th scope="col">{{ _('Presupuestado') }}</th><th scope="col">{{ _('Confirmado') }}</th><th scope="col">{{ _('Facturado') }}</th></tr></thead>
+    <tbody>
+      {% for row in comparison %}
+      <tr>
+        <td>{{ row.concept }}</td>
+        <td>{{ format_money_with_currency(row.budget, row.currency) }}</td>
+        <td>{{ format_money_with_currency(row.confirmed, row.currency) }}</td>
+        <td>{{ format_money_with_currency(row.billed, row.currency) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 {{ macros.document_flow_tree("import_landed_cost", registro) }}
 {{ macros.document_attachments_panel("import_landed_cost", registro.id) }}
 {{ macros.audit_timeline(audit_timeline) }}
