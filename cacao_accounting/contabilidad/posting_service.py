@@ -101,6 +101,8 @@ _ERROR_YA_TIENE_ENTRADAS_GL = "Este documento ya tiene entradas GL contabilizada
 
 _DOCUMENTO_YA_CONTABILIZADO_MSG = "El documento ya tiene asientos contables activos; no se puede contabilizar dos veces."
 
+LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE = "purchase_invoice_landed_cost_adjustment"
+
 
 class PostingError(ValueError):
     """Error controlado del motor de contabilizacion."""
@@ -1585,6 +1587,7 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
             items=items,
             landed_cost_result=engine_payload.results.get("landed_cost"),
         )
+        _persist_import_landed_cost_invoice_adjustments(document)
     else:
         entries = _create_purchase_invoice_gl_entries(
             document=document,
@@ -1614,6 +1617,11 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar un costo de importacion aprobado."))
+    if getattr(document, "purchase_order_id", None):
+        # Los costos del expediente de embarque se reconocen cuando la
+        # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,
+        # CxP ni movimientos de inventario.
+        return []
     # #2374: los cargos capitalizables también son actividad de inventario y
     # deben serializarse con el cambio de método de valuación.
     _valuation_method_for_company(str(document.company))
@@ -2609,6 +2617,135 @@ def _persist_landed_cost_allocations(
             items_by_line_id=items_by_line_id,
             create_valuation_adjustment=create_valuation_adjustment,
         )
+
+
+def _persist_import_landed_cost_invoice_adjustments(document: PurchaseInvoice) -> None:
+    """Append stock value movements for invoice corrections on received goods."""
+    adjustments = getattr(document, "_landed_cost_stock_adjustments", [])
+    if not adjustments:
+        return
+    grouped = _group_landed_cost_invoice_adjustments(adjustments)
+    for receipt_item_id, payload in grouped.items():
+        _persist_landed_cost_invoice_adjustment(document, receipt_item_id, payload)
+
+
+def _group_landed_cost_invoice_adjustments(adjustments: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Aggregate charge deltas by received item while retaining audit details."""
+    from collections import defaultdict
+
+    grouped: dict[str, dict[str, Any]] = defaultdict(lambda: {"amount": Decimal("0"), "details": []})
+    for row in adjustments:
+        item_id = str(row.get("receipt_item_id") or "")
+        amount = Decimal(str(row.get("amount", "0")))
+        if not item_id or not amount.is_finite():
+            raise PostingError(_("La corrección de costo no identifica una línea de recepción válida."))
+        grouped[item_id]["amount"] += amount
+        grouped[item_id]["details"].append(
+            {
+                "source_rule_id": str(row.get("charge_id") or ""),
+                "concept": str(row.get("concept") or ""),
+                "amount": str(amount),
+            }
+        )
+    return dict(grouped)
+
+
+def _persist_landed_cost_invoice_adjustment(
+    document: PurchaseInvoice,
+    receipt_item_id: str,
+    payload: dict[str, Any],
+) -> None:
+    """Append stock, valuation, and allocation evidence for one receipt line."""
+    amount = _quantize_inventory_value(document, payload["amount"])
+    if amount == 0:
+        return
+    receipt_item = database.session.get(PurchaseReceiptItem, receipt_item_id)
+    receipt = database.session.get(PurchaseReceipt, receipt_item.purchase_receipt_id) if receipt_item else None
+    if receipt_item is None or receipt is None or receipt.company != document.company or not receipt_item.warehouse:
+        raise PostingError(_("La corrección de costo no coincide con una recepción y bodega válidas."))
+    bin_row = _stock_bin_for(document.company, receipt_item.item_code, receipt_item.warehouse, lock=True)
+    if bin_row is None or _decimal_value(bin_row.actual_qty) <= 0:
+        raise PostingError(_("La corrección de inventario disponible no coincide con existencias en bodega."))
+    qty_after, stock_value_after = _upsert_stock_bin(
+        company=document.company,
+        item_code=receipt_item.item_code,
+        warehouse=receipt_item.warehouse,
+        qty_change=Decimal("0"),
+        valuation_rate=_decimal_value(bin_row.valuation_rate),
+        value_change=amount,
+        reject_negative_stock_value=True,
+    )
+    database.session.flush()
+    updated_bin = _stock_bin_for(document.company, receipt_item.item_code, receipt_item.warehouse)
+    if updated_bin is None:
+        raise PostingError(_("No se pudo actualizar la valuación de inventario."))
+    layer, movement = _append_landed_cost_invoice_stock_movement(
+        document, receipt_item, updated_bin, qty_after, stock_value_after, amount
+    )
+    allocation_details = [*payload["details"], {"stock_ledger_entry_id": str(movement.id)}]
+    database.session.add(
+        LandedCostAllocation(
+            company=document.company,
+            document_type=LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+            document_id=document.id,
+            document_line_id=receipt_item.id,
+            item_code=receipt_item.item_code,
+            warehouse=receipt_item.warehouse,
+            posting_date=document.posting_date,
+            base_amount=abs(amount),
+            allocated_amount=abs(amount),
+            final_inventory_cost=abs(amount),
+            unit_inventory_cost=Decimal("0"),
+            allocation_method="by_receipt_adjustment",
+            allocation_detail_json=json.dumps(allocation_details, sort_keys=True),
+            stock_valuation_layer_id=layer.id,
+        )
+    )
+    database.session.flush()
+    _persist_stock_book_valuations(document, [movement])
+
+
+def _append_landed_cost_invoice_stock_movement(
+    document: PurchaseInvoice,
+    receipt_item: PurchaseReceiptItem,
+    bin_row: Any,
+    qty_after: Decimal,
+    stock_value_after: Decimal,
+    amount: Decimal,
+) -> tuple[StockValuationLayer, StockLedgerEntry]:
+    """Append valuation-layer and stock-ledger evidence for a cost delta."""
+    custom_type = LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE
+    layer = StockValuationLayer(
+        item_code=receipt_item.item_code,
+        warehouse=receipt_item.warehouse,
+        company=document.company,
+        qty=Decimal("0"),
+        rate=_decimal_value(bin_row.valuation_rate),
+        stock_value_difference=amount,
+        remaining_qty=max(_decimal_value(bin_row.actual_qty), Decimal("0")),
+        remaining_stock_value=max(_decimal_value(bin_row.stock_value), Decimal("0")),
+        voucher_type=custom_type,
+        voucher_id=document.id,
+        posting_date=document.posting_date,
+    )
+    database.session.add(layer)
+    database.session.flush()
+    movement = StockLedgerEntry(
+        posting_date=document.posting_date,
+        item_code=receipt_item.item_code,
+        warehouse=receipt_item.warehouse,
+        company=document.company,
+        qty_change=Decimal("0"),
+        qty_after_transaction=qty_after,
+        valuation_rate=_decimal_value(bin_row.valuation_rate),
+        stock_value_difference=amount,
+        stock_value=stock_value_after,
+        voucher_type=custom_type,
+        voucher_id=document.id,
+    )
+    database.session.add(movement)
+    database.session.flush()
+    return layer, movement
 
 
 def _landed_cost_result_is_invalid(landed_cost_result: Any) -> bool:
@@ -4681,9 +4818,7 @@ def _build_purchase_receipt_ledger_entries(document, company, bridge_account_id,
                 continue
             qty = _line_qty_generic(line)
             rate = _line_rate_generic(line)
-            amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(
-                qty * rate, getattr(document, "transaction_currency", None)
-            )
+            amount = _decimal_value(getattr(line, "amount", None)) or _quantize_gl_amount(qty * rate)
             if getattr(document, "is_return", False) and getattr(line, "_inventory_cost_amount", None) is not None:
                 amount = _decimal_value(line._inventory_cost_amount)
             value = _signed_amount(document, amount)
@@ -6021,7 +6156,12 @@ def _cancel_stock_movements_if_needed(
     document: Any, company: str, voucher_type: str, voucher_id: str, cancellation_date: Any
 ) -> list[GLEntry]:
     """Cancela movimientos de inventario si el documento tiene stock."""
-    if isinstance(document, (PurchaseInvoice, ImportLandedCost)):
+    if isinstance(document, PurchaseInvoice):
+        adjustments = _cancel_landed_cost_valuations(document, company, voucher_type, voucher_id, cancellation_date)
+        if document.import_landed_cost_id:
+            adjustments.extend(_cancel_import_landed_cost_invoice_adjustments(document, company, cancellation_date))
+        return adjustments
+    if isinstance(document, ImportLandedCost):
         return _cancel_landed_cost_valuations(document, company, voucher_type, voucher_id, cancellation_date)
     if not isinstance(document, (StockEntry, PurchaseReceipt, DeliveryNote)):
         return []
@@ -6127,6 +6267,492 @@ def _cancel_landed_cost_valuations(
         voucher_id=voucher_id,
         posting_date=cancellation_date,
     )
+
+
+def _cancel_import_landed_cost_invoice_adjustments(
+    document: PurchaseInvoice,
+    company: str,
+    cancellation_date: Any,
+) -> list[GLEntry]:
+    """Reverse the received-stock portion of a shipment's final invoice adjustment."""
+    custom_type = LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE
+    allocations = (
+        database.session.execute(
+            select(LandedCostAllocation).filter_by(
+                company=company,
+                document_type=custom_type,
+                document_id=document.id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not allocations:
+        return []
+
+    _require_landed_cost_reversal_currency(company)
+    prepared = [
+        _prepare_landed_cost_invoice_adjustment_reversal(document, company, custom_type, allocation)
+        for allocation in allocations
+    ]
+    _validate_landed_cost_invoice_reversal_bins(prepared, company)
+    reversal_entries = _append_landed_cost_invoice_adjustment_reversals(document, prepared, cancellation_date)
+    stock_reversals = [entry for entry in reversal_entries if isinstance(entry, StockLedgerEntry)]
+    gl_entries = [entry for entry in reversal_entries if isinstance(entry, GLEntry)]
+    if stock_reversals:
+        _persist_import_landed_cost_stock_book_reversals(prepared, stock_reversals)
+    return gl_entries
+
+
+LandedCostInvoiceReversal = tuple[
+    LandedCostAllocation,
+    StockValuationLayer,
+    StockLedgerEntry,
+    Decimal,
+    list[tuple[Any, Decimal]],
+]
+
+
+def _require_landed_cost_reversal_currency(company: str) -> str:
+    """Require the functional currency needed to reconstruct inventory reversal values."""
+    from cacao_accounting.document_flow.context import company_currency
+
+    functional_currency = company_currency(company)
+    if not functional_currency:
+        raise PostingError(_("La reversa del ajuste requiere una moneda funcional configurada."))
+    return functional_currency
+
+
+def _prepare_landed_cost_invoice_adjustment_reversal(
+    document: PurchaseInvoice,
+    company: str,
+    custom_type: str,
+    allocation: LandedCostAllocation,
+) -> LandedCostInvoiceReversal:
+    """Validate one adjustment's append-only evidence and calculate its remaining value."""
+    layer = database.session.get(StockValuationLayer, allocation.stock_valuation_layer_id)
+    if (
+        layer is None
+        or layer.company != company
+        or layer.item_code != allocation.item_code
+        or layer.warehouse != allocation.warehouse
+        or layer.voucher_type != custom_type
+        or layer.voucher_id != document.id
+    ):
+        raise _landed_cost_reversal_not_reconstructible()
+    original = _decimal_value(layer.stock_value_difference)
+    if original == 0:
+        raise _landed_cost_reversal_not_reconstructible()
+    source_movement_id = _landed_cost_invoice_stock_movement_id(allocation)
+    source_movement = database.session.get(StockLedgerEntry, source_movement_id) if source_movement_id else None
+    if not _landed_cost_invoice_source_movement_matches(source_movement, allocation, company, custom_type, document, original):
+        raise _landed_cost_reversal_not_reconstructible()
+    assert source_movement is not None
+    consumed, consumers = _signed_landed_cost_invoice_consumption(layer, original)
+    try:
+        remaining = _quantize_inventory_value(document, original - consumed)
+    except (PostingError, CurrencyPrecisionError) as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+    return allocation, layer, source_movement, remaining, consumers
+
+
+def _landed_cost_invoice_source_movement_matches(
+    movement: StockLedgerEntry | None,
+    allocation: LandedCostAllocation,
+    company: str,
+    custom_type: str,
+    document: PurchaseInvoice,
+    original: Decimal,
+) -> bool:
+    """Verify that an adjustment allocation points to its exact stock movement."""
+    return bool(
+        movement is not None
+        and movement.company == company
+        and movement.voucher_type == custom_type
+        and movement.voucher_id == document.id
+        and movement.item_code == allocation.item_code
+        and movement.warehouse == allocation.warehouse
+        and _decimal_value(movement.stock_value_difference) == original
+        and not movement.is_reversal
+    )
+
+
+def _validate_landed_cost_invoice_reversal_bins(prepared: list[LandedCostInvoiceReversal], company: str) -> None:
+    """Ensure each stock bin can absorb the signed value reversals atomically."""
+    value_by_bin: dict[tuple[str, str, str], Decimal] = {}
+    for allocation, _layer, _movement, remaining, _consumers in prepared:
+        key = (str(company), str(allocation.item_code), str(allocation.warehouse))
+        value_by_bin[key] = value_by_bin.get(key, Decimal("0")) + remaining
+    for allocation, _layer, _movement, remaining, _consumers in prepared:
+        key = (str(company), str(allocation.item_code), str(allocation.warehouse))
+        bin_row = _stock_bin_for(company, allocation.item_code, allocation.warehouse, lock=True)
+        if remaining > 0 and (bin_row is None or _decimal_value(bin_row.stock_value) < value_by_bin[key]):
+            raise _landed_cost_reversal_not_reconstructible()
+
+
+def _append_landed_cost_invoice_adjustment_reversals(
+    document: PurchaseInvoice,
+    prepared: list[LandedCostInvoiceReversal],
+    cancellation_date: Any,
+) -> list[Any]:
+    """Append the stock and COGS reversals reconstructed from adjustment evidence."""
+    reversal_entries: list[Any] = []
+    for allocation, layer, source_movement, remaining, consumers in prepared:
+        if remaining:
+            reversal_entries.append(
+                _append_landed_cost_invoice_stock_reversal(
+                    document, layer, source_movement, allocation, remaining, cancellation_date
+                )
+            )
+        reversal_entries.extend(
+            _landed_cost_invoice_consumption_reversal_entries(
+                document=document,
+                allocation=allocation,
+                consumers=consumers,
+                cancellation_date=cancellation_date,
+            )
+        )
+    return reversal_entries
+
+
+def _landed_cost_invoice_stock_movement_id(allocation: LandedCostAllocation) -> str | None:
+    """Read the exact stock-ledger link from the adjustment audit details."""
+    try:
+        details = json.loads(allocation.allocation_detail_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(details, list):
+        return None
+    return next(
+        (
+            str(detail["stock_ledger_entry_id"])
+            for detail in details
+            if isinstance(detail, dict) and detail.get("stock_ledger_entry_id")
+        ),
+        None,
+    )
+
+
+def _signed_landed_cost_invoice_consumption(
+    layer: StockValuationLayer,
+    original: Decimal,
+) -> tuple[Decimal, list[tuple[Any, Decimal]]]:
+    """Read signed value attribution consumed by later outbound stock movements."""
+    later = (
+        database.session.execute(
+            select(StockValuationLayer).where(
+                StockValuationLayer.company == layer.company,
+                StockValuationLayer.item_code == layer.item_code,
+                StockValuationLayer.warehouse == layer.warehouse,
+                StockValuationLayer.qty < 0,
+                or_(
+                    StockValuationLayer.posting_date > layer.posting_date,
+                    and_(StockValuationLayer.posting_date == layer.posting_date, StockValuationLayer.id > layer.id),
+                ),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    consumed = Decimal("0")
+    consumers: list[tuple[Any, Decimal]] = []
+    for movement in later:
+        details = _parse_consumed_layers(movement)
+        if not details or not all(detail.get("landed_attributed") for detail in details):
+            raise _landed_cost_reversal_not_reconstructible()
+        share = sum(
+            (Decimal(str((detail.get("landed_costs") or {}).get(str(layer.id), "0"))) for detail in details),
+            Decimal("0"),
+        )
+        if share == 0:
+            continue
+        if (share > 0) != (original > 0):
+            raise _landed_cost_reversal_not_reconstructible()
+        consumed += share
+        consumers.append((movement, share))
+    if abs(consumed) > abs(original):
+        raise _landed_cost_reversal_not_reconstructible()
+    return consumed, consumers
+
+
+def _append_landed_cost_invoice_stock_reversal(
+    document: PurchaseInvoice,
+    layer: StockValuationLayer,
+    source_movement: StockLedgerEntry,
+    allocation: LandedCostAllocation,
+    remaining: Decimal,
+    cancellation_date: Any,
+) -> StockLedgerEntry:
+    """Append the still-on-hand countervalue without rewriting receipt or invoice rows."""
+    value_change = -remaining
+    bin_row = _stock_bin_for(document.company, allocation.item_code, allocation.warehouse, lock=True)
+    qty_after, stock_value_after = _upsert_stock_bin(
+        company=document.company,
+        item_code=allocation.item_code,
+        warehouse=allocation.warehouse,
+        qty_change=Decimal("0"),
+        valuation_rate=_decimal_value(bin_row.valuation_rate) if bin_row else Decimal("0"),
+        value_change=value_change,
+        reject_negative_stock_value=True,
+        allow_value_adjustment_without_stock=True,
+    )
+    database.session.flush()
+    updated_bin = _stock_bin_for(document.company, allocation.item_code, allocation.warehouse)
+    reversal_layer = StockValuationLayer(
+        item_code=allocation.item_code,
+        warehouse=allocation.warehouse,
+        company=document.company,
+        qty=Decimal("0"),
+        rate=_decimal_value(updated_bin.valuation_rate) if updated_bin else Decimal("0"),
+        stock_value_difference=value_change,
+        remaining_qty=max(_decimal_value(updated_bin.actual_qty) if updated_bin else Decimal("0"), Decimal("0")),
+        remaining_stock_value=max(_decimal_value(updated_bin.stock_value) if updated_bin else Decimal("0"), Decimal("0")),
+        voucher_type=layer.voucher_type,
+        voucher_id=layer.voucher_id,
+        posting_date=cancellation_date,
+    )
+    database.session.add(reversal_layer)
+    reversal = StockLedgerEntry(
+        posting_date=cancellation_date,
+        item_code=allocation.item_code,
+        warehouse=allocation.warehouse,
+        company=document.company,
+        qty_change=Decimal("0"),
+        qty_after_transaction=qty_after,
+        valuation_rate=_decimal_value(updated_bin.valuation_rate) if updated_bin else Decimal("0"),
+        stock_value_difference=value_change,
+        stock_value=stock_value_after,
+        voucher_type=layer.voucher_type,
+        voucher_id=layer.voucher_id,
+        is_reversal=True,
+        reversal_of=source_movement.id,
+    )
+    database.session.add(reversal)
+    database.session.flush()
+    return reversal
+
+
+def _persist_import_landed_cost_stock_book_reversals(
+    prepared: Sequence[tuple[LandedCostAllocation, StockValuationLayer, StockLedgerEntry, Decimal, list[tuple[Any, Decimal]]]],
+    reversals: Sequence[StockLedgerEntry],
+) -> None:
+    """Reverse only the remaining share of invoice adjustment in every book."""
+    reversal_by_original = {str(row.reversal_of): row for row in reversals}
+    for _allocation, layer, movement, remaining, _consumers in prepared:
+        reversal = reversal_by_original.get(str(movement.id))
+        if reversal is None:
+            continue
+        original = _decimal_value(layer.stock_value_difference)
+        for book_row in database.session.execute(
+            select(StockLedgerBookEntry).filter_by(stock_ledger_entry_id=movement.id)
+        ).scalars():
+            try:
+                amount = quantize_money(
+                    -_decimal_value(book_row.book_amount) * remaining / original,
+                    currency_decimals(book_row.book_currency),
+                )
+            except CurrencyPrecisionError as exc:
+                raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+            database.session.add(
+                StockLedgerBookEntry(
+                    stock_ledger_entry_id=reversal.id,
+                    ledger_id=book_row.ledger_id,
+                    posting_date=reversal.posting_date,
+                    book_currency=book_row.book_currency,
+                    book_amount=amount,
+                    exchange_rate=book_row.exchange_rate,
+                )
+            )
+
+
+def _landed_cost_invoice_consumption_reversal_entries(
+    *,
+    document: PurchaseInvoice,
+    allocation: LandedCostAllocation,
+    consumers: list[tuple[Any, Decimal]],
+    cancellation_date: Any,
+) -> list[GLEntry]:
+    """Reclass later COGS for any signed invoice adjustment consumed after billing."""
+    entries: list[GLEntry] = []
+    inventory_account = warehouse_inventory_account_id(allocation.warehouse, str(document.company))
+    if not inventory_account and consumers:
+        raise _landed_cost_reversal_not_reconstructible()
+    for consumer, share in consumers:
+        source_movements = (
+            database.session.execute(
+                select(StockLedgerEntry).where(
+                    StockLedgerEntry.company == consumer.company,
+                    StockLedgerEntry.item_code == consumer.item_code,
+                    StockLedgerEntry.warehouse == consumer.warehouse,
+                    StockLedgerEntry.voucher_type == consumer.voucher_type,
+                    StockLedgerEntry.voucher_id == consumer.voucher_id,
+                    StockLedgerEntry.posting_date == consumer.posting_date,
+                    StockLedgerEntry.qty_change < 0,
+                    StockLedgerEntry.stock_value_difference == consumer.stock_value_difference,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(source_movements) != 1:
+            raise _landed_cost_reversal_not_reconstructible()
+        stock_book_rows = (
+            database.session.execute(select(StockLedgerBookEntry).filter_by(stock_ledger_entry_id=source_movements[0].id))
+            .scalars()
+            .all()
+        )
+        if not stock_book_rows or _decimal_value(consumer.stock_value_difference) == 0:
+            raise _landed_cost_reversal_not_reconstructible()
+        for stock_book in stock_book_rows:
+            try:
+                book_share = quantize_money(
+                    abs(_decimal_value(stock_book.book_amount)) * share / abs(_decimal_value(consumer.stock_value_difference)),
+                    currency_decimals(stock_book.book_currency),
+                )
+            except CurrencyPrecisionError as exc:
+                raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
+            if book_share == 0:
+                continue
+            entries.extend(
+                _signed_landed_cost_consumer_gl_pair(
+                    consumer=consumer,
+                    ledger_id=str(stock_book.ledger_id),
+                    inventory_account=str(inventory_account),
+                    amount=abs(book_share),
+                    positive_share=share > 0,
+                    company=str(document.company),
+                    voucher_type=_get_voucher_type(document),
+                    voucher_id=document.id,
+                    posting_date=cancellation_date,
+                )
+            )
+    return entries
+
+
+def _signed_landed_cost_consumer_gl_pair(
+    *,
+    consumer: StockValuationLayer,
+    ledger_id: str,
+    inventory_account: str,
+    amount: Decimal,
+    positive_share: bool,
+    company: str,
+    voucher_type: str,
+    voucher_id: str,
+    posting_date: Any,
+) -> list[GLEntry]:
+    """Create book-currency inventory/COGS counterlines for one consumed share."""
+    inventory_templates = (
+        database.session.execute(
+            select(GLEntry).where(
+                GLEntry.company == company,
+                GLEntry.ledger_id == ledger_id,
+                GLEntry.voucher_type == consumer.voucher_type,
+                GLEntry.voucher_id == consumer.voucher_id,
+                GLEntry.account_id == inventory_account,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    inventory_template = next((row for row in inventory_templates if _decimal_value(row.credit) > 0), None)
+    destinations = (
+        database.session.execute(
+            select(GLEntry).where(
+                GLEntry.company == company,
+                GLEntry.ledger_id == ledger_id,
+                GLEntry.voucher_type == consumer.voucher_type,
+                GLEntry.voucher_id == consumer.voucher_id,
+                GLEntry.account_id != inventory_account,
+                GLEntry.debit > 0,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    total_destination_debit = sum((_decimal_value(row.debit) for row in destinations), Decimal("0"))
+    if inventory_template is None or not destinations or total_destination_debit <= 0:
+        raise _landed_cost_reversal_not_reconstructible()
+    output: list[GLEntry] = []
+    remaining = amount
+    for index, destination in enumerate(destinations):
+        destination_amount = (
+            remaining
+            if index == len(destinations) - 1
+            else quantize_money(
+                amount * _decimal_value(destination.debit) / total_destination_debit,
+                currency_decimals(destination.company_currency),
+            )
+        )
+        remaining -= destination_amount
+        inventory_currency_amount = _landed_adjustment_account_amount(inventory_template, destination_amount, "credit")
+        destination_currency_amount = _landed_adjustment_account_amount(destination, destination_amount, "debit")
+        if positive_share:
+            inventory_debit, inventory_credit = destination_amount, Decimal("0")
+            destination_debit, destination_credit = Decimal("0"), destination_amount
+            inventory_debit_account, inventory_credit_account = inventory_currency_amount, Decimal("0")
+            destination_debit_account, destination_credit_account = Decimal("0"), destination_currency_amount
+        else:
+            inventory_debit, inventory_credit = Decimal("0"), destination_amount
+            destination_debit, destination_credit = destination_amount, Decimal("0")
+            inventory_debit_account, inventory_credit_account = Decimal("0"), inventory_currency_amount
+            destination_debit_account, destination_credit_account = destination_currency_amount, Decimal("0")
+        output.extend(
+            [
+                GLEntry(
+                    posting_date=posting_date,
+                    company=company,
+                    ledger_id=ledger_id,
+                    account_id=inventory_template.account_id,
+                    account_code=inventory_template.account_code,
+                    debit=inventory_debit,
+                    credit=inventory_credit,
+                    debit_in_account_currency=inventory_debit_account,
+                    credit_in_account_currency=inventory_credit_account,
+                    account_currency=inventory_template.account_currency,
+                    company_currency=inventory_template.company_currency,
+                    exchange_rate=inventory_template.exchange_rate,
+                    voucher_type=voucher_type,
+                    voucher_id=voucher_id,
+                    is_cancelled=False,
+                ),
+                GLEntry(
+                    posting_date=posting_date,
+                    company=company,
+                    ledger_id=ledger_id,
+                    account_id=destination.account_id,
+                    account_code=destination.account_code,
+                    debit=destination_debit,
+                    credit=destination_credit,
+                    debit_in_account_currency=destination_debit_account,
+                    credit_in_account_currency=destination_credit_account,
+                    account_currency=destination.account_currency,
+                    company_currency=destination.company_currency,
+                    exchange_rate=destination.exchange_rate,
+                    voucher_type=voucher_type,
+                    voucher_id=voucher_id,
+                    is_cancelled=False,
+                ),
+            ]
+        )
+    return output
+
+
+def _landed_adjustment_account_amount(template: GLEntry, amount: Decimal, source_side: str) -> Decimal:
+    """Scale an account-currency counterline from its original posted side."""
+    ledger_amount = _decimal_value(template.debit if source_side == "debit" else template.credit)
+    account_amount = _decimal_value(
+        template.debit_in_account_currency if source_side == "debit" else template.credit_in_account_currency
+    )
+    if ledger_amount <= 0:
+        raise _landed_cost_reversal_not_reconstructible()
+    try:
+        return quantize_money(
+            amount * account_amount / ledger_amount,
+            currency_decimals(str(template.account_currency or template.company_currency)),
+        )
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_(LA_MONEDA_DE_DESTINO_REQUIERE_PRECISION_DECIMAL_)) from exc
 
 
 def _prepare_landed_cost_valuation_reversals(

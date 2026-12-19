@@ -21,6 +21,8 @@ from cacao_accounting.accounting_engine.common.context import (
     TreasuryAccountLineContext,
     TaxRuleContext,
 )
+from cacao_accounting.accounting_engine.common.fiscal import affects_inventory_from_treatment
+from cacao_accounting.accounting_engine.landed_cost.engine import LandedCostEngine
 from cacao_accounting.database import (
     Accounts,
     BankAccount,
@@ -44,6 +46,7 @@ from cacao_accounting.database import (
     PurchaseInvoiceItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    StockValuationLayer,
     SalesInvoice,
     SalesInvoiceItem,
     TAX_TYPES,
@@ -53,7 +56,7 @@ from cacao_accounting.database import (
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_amount_exceeds, quantize_currency_amount
 from cacao_accounting.numbers import money_quantum, quantize_exchange_rate, quantize_money
 from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
-from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line
+from cacao_accounting.warehouse_accounting import inventory_account_id_for_document_line, warehouse_inventory_account_id
 from cacao_accounting.tax_pricing_service import TaxCalculationResult
 from cacao_accounting.tax_rule_service import resolve_item_category_ids
 
@@ -61,6 +64,7 @@ from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
 FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_ = "Falta la cuenta de inventario para una línea de recepción de compra."
+LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG = "La compañía requiere una moneda funcional configurada."
 
 
 class CalculationContextBuilderError(ValueError):
@@ -513,6 +517,23 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
         if bridge_line is not None:
             account_lines.append(bridge_line)
         item_contexts.append(_item_context_from_purchase_receipt_item(item, item_categories.get(str(item.item_code))))
+    preallocated_costs, landed_cost_total = _receipt_landed_cost_costs(document, items)
+    if landed_cost_total > 0:
+        pending_account = _validated_landed_cost_pending_account(defaults, company)
+        receipt_items_by_id = {str(item.id): item for item in items}
+        for landed_cost_allocation in preallocated_costs:
+            item = receipt_items_by_id[str(landed_cost_allocation["item_line_id"])]
+            account_lines.append(
+                _receipt_inventory_line(document, item, company, Decimal(str(landed_cost_allocation["amount"])), "debit")
+            )
+        account_lines.append(
+            AccountLineSpec(
+                account_id=str(pending_account.id),
+                amount=landed_cost_total,
+                side="credit",
+                description=_("Costos de importación pendientes de facturar"),
+            )
+        )
     tax_rules = _document_tax_rules(
         document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
     )
@@ -536,8 +557,300 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
             party_id=document.supplier_id,
             direction="purchase",
             account_lines=account_lines,
+            custom_references={"preallocated_landed_cost_allocations": preallocated_costs},
         ),
     )
+
+
+def _validated_landed_cost_pending_account(defaults: CompanyDefaultAccount | None, company: str) -> Accounts:
+    """Require an active bridge leaf for incurred but unbilled import costs."""
+    account_id = getattr(defaults, "landed_cost_pending_account_id", None)
+    account = database.session.get(Accounts, account_id) if account_id else None
+    if account is None or account.entity != company:
+        raise CalculationContextBuilderError(
+            _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
+        )
+    if not account.active or not account.enabled or account.group or account.account_type != "bridge":
+        raise CalculationContextBuilderError(
+            _("La cuenta de costos de importación pendientes debe ser una cuenta puente activa y de detalle.")
+        )
+    return account
+
+
+def _receipt_landed_cost_costs(
+    document: PurchaseReceipt,
+    receipt_items: list[PurchaseReceiptItem],
+) -> tuple[list[dict[str, Any]], Decimal]:
+    """Resolve the exact part of each confirmed shipment charge received now."""
+    landed_cost_id = getattr(document, "import_landed_cost_id", None)
+    if not landed_cost_id:
+        return [], Decimal("0")
+    landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
+    if (
+        landed_cost is None
+        or landed_cost.docstatus != 1
+        or landed_cost.purchase_order_id != document.purchase_order_id
+        or landed_cost.company != document.company
+        or landed_cost.supplier_id != document.supplier_id
+        or landed_cost.transaction_currency != document.transaction_currency
+    ):
+        raise CalculationContextBuilderError(_("La recepción no coincide con el expediente aprobado de importación."))
+
+    landed_items = list(
+        database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed_cost.id)).scalars().all()
+    )
+    charges = list(
+        database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_cost.id))
+        .scalars()
+        .all()
+    )
+    charges = [charge for charge in charges if _landed_cost_charge_is_capitalizable(charge)]
+    if not landed_items or not charges:
+        return [], Decimal("0")
+    shipment_relations = list(
+        database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == landed_cost.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == landed_cost.id,
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    current_relations = list(
+        database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == landed_cost.id,
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == document.id,
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    previous_receipt_ids = (
+        database.session.execute(
+            select(PurchaseReceipt.id).where(
+                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                PurchaseReceipt.docstatus == 1,
+                PurchaseReceipt.is_return.is_(False),
+                PurchaseReceipt.id != document.id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    previous_relations = []
+    if previous_receipt_ids:
+        previous_relations = list(
+            database.session.execute(
+                select(DocumentRelation).where(
+                    DocumentRelation.source_type == "import_landed_cost",
+                    DocumentRelation.source_id == landed_cost.id,
+                    DocumentRelation.target_type == "purchase_receipt",
+                    DocumentRelation.target_id.in_(previous_receipt_ids),
+                    DocumentRelation.status == "active",
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return _allocate_receipt_shipment_charges(
+        document,
+        receipt_items,
+        landed_cost,
+        landed_items,
+        charges,
+        shipment_relations,
+        current_relations,
+        previous_relations,
+    )
+
+
+def _posted_landed_cost_charge_amounts(
+    landed_cost: ImportLandedCost,
+    charges: list[ImportLandedCostCharge],
+    receipt: PurchaseReceipt,
+) -> dict[str, Decimal]:
+    """Resolve posted supplier invoice amounts in the current receipt currency."""
+    charge_ids = [str(charge.id) for charge in charges]
+    if not charge_ids:
+        return {}
+    rows = database.session.execute(
+        select(PurchaseInvoiceItem, PurchaseInvoice)
+        .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
+        .where(
+            PurchaseInvoice.import_landed_cost_id == landed_cost.id,
+            PurchaseInvoice.docstatus == 1,
+            PurchaseInvoice.is_return.is_(False),
+            PurchaseInvoiceItem.import_landed_cost_charge_id.in_(charge_ids),
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).all()
+    receipt_rate = _document_exchange_rate(receipt)
+    if receipt_rate <= 0:
+        raise CalculationContextBuilderError(_("La recepción requiere una tasa de cambio positiva."))
+    return {
+        str(invoice_item.import_landed_cost_charge_id): quantize_currency_amount(
+            _decimal_value(invoice_item.base_amount) / receipt_rate,
+            receipt.transaction_currency,
+        )
+        for invoice_item, _invoice in rows
+    }
+
+
+def _allocate_receipt_shipment_charges(
+    document: PurchaseReceipt,
+    receipt_items: list[PurchaseReceiptItem],
+    landed_cost: ImportLandedCost,
+    landed_items: list[ImportLandedCostItem],
+    charges: list[ImportLandedCostCharge],
+    shipment_relations: list[DocumentRelation],
+    current_relations: list[DocumentRelation],
+    previous_relations: list[DocumentRelation],
+) -> tuple[list[dict[str, Any]], Decimal]:
+    """Allocate the shipment's final charge shares by cumulative receipt quantity."""
+    relation_by_landed_item = {str(relation.target_item_id): relation for relation in shipment_relations}
+    if any(str(item.id) not in relation_by_landed_item for item in landed_items):
+        raise CalculationContextBuilderError(_("Cada artículo del expediente debe estar vinculado a su orden de compra."))
+    item_categories = resolve_item_category_ids(item.item_code for item in landed_items)
+    planned_items = [
+        ItemContext(
+            line_id=str(item.id),
+            item_id=str(item.item_code),
+            description=item.item_name or item.item_code,
+            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            unit_price=_decimal_value(item.rate),
+            gross_amount=_decimal_value(item.amount),
+            net_amount=_decimal_value(item.amount),
+            item_category=item_categories.get(str(item.item_code)),
+            uom=item.uom or "unit",
+            weight=_decimal_value(item.weight),
+            volume=_decimal_value(item.volume),
+        )
+        for item in landed_items
+    ]
+    actual_invoice_amounts = _posted_landed_cost_charge_amounts(landed_cost, charges, document)
+    charge_inputs = [
+        {
+            "source_rule_id": str(charge.id),
+            "concept": charge.concept,
+            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "tax_type": charge.charge_type,
+            "allocation_method": charge.allocation_method or landed_cost.allocation_method,
+        }
+        for charge in charges
+    ]
+    planned_result = LandedCostEngine().calculate(
+        planned_items,
+        [],
+        capitalizable_charges=charge_inputs,
+        allocation_method=landed_cost.allocation_method,
+        rounding_policy={"precision": _currency_decimals_for_context(document.transaction_currency)},
+    )
+    if planned_result.errors:
+        raise CalculationContextBuilderError("; ".join(planned_result.errors))
+    receipt_ids = {str(item.id) for item in receipt_items}
+    if any(str(relation.target_item_id) not in receipt_ids for relation in current_relations):
+        raise CalculationContextBuilderError(_("La relación del expediente apunta a una línea ajena a la recepción."))
+    if {str(relation.target_item_id) for relation in current_relations} != receipt_ids:
+        raise CalculationContextBuilderError(_("Todas las líneas de la recepción deben pertenecer al expediente."))
+    current_by_landed_item = _relations_by_source_item(current_relations)
+    previous_by_landed_item = _relations_by_source_item(previous_relations)
+    charge_names = {str(charge.id): charge.concept for charge in charges}
+    allocations: list[dict[str, Any]] = []
+    currency = document.transaction_currency
+    for full_allocation in planned_result.allocations:
+        item_id = str(full_allocation.item_line_id)
+        shipment_relation = relation_by_landed_item[item_id]
+        planned_qty = _decimal_value(shipment_relation.qty_in_base_uom)
+        current_rows = current_by_landed_item.get(item_id, [])
+        current_qty = sum((_decimal_value(row.qty_in_base_uom) for row in current_rows), Decimal("0"))
+        previous_qty = sum(
+            (_decimal_value(row.qty_in_base_uom) for row in previous_by_landed_item.get(item_id, [])), Decimal("0")
+        )
+        if planned_qty <= 0 or previous_qty + current_qty > planned_qty:
+            raise CalculationContextBuilderError(_("La cantidad recibida excede la cantidad aprobada en el expediente."))
+        for detail in full_allocation.allocated_costs:
+            charge_id = str(detail.get("source_rule_id") or "")
+            amount = _receipt_charge_tranche(
+                _decimal_value(detail.get("amount")),
+                previous_qty,
+                current_qty,
+                planned_qty,
+                currency,
+            )
+            if amount <= 0:
+                continue
+            allocations.extend(
+                _split_charge_tranche(
+                    amount,
+                    current_rows,
+                    charge_id,
+                    charge_names.get(charge_id, ""),
+                    currency,
+                )
+            )
+    total = sum((_decimal_value(entry["amount"]) for entry in allocations), Decimal("0"))
+    return allocations, total
+
+
+def _relations_by_source_item(relations: list[DocumentRelation]) -> dict[str, list[DocumentRelation]]:
+    """Group landed-cost receipt relations by their expediente item."""
+    grouped: dict[str, list[DocumentRelation]] = {}
+    for relation in relations:
+        grouped.setdefault(str(relation.source_item_id), []).append(relation)
+    return grouped
+
+
+def _receipt_charge_tranche(
+    total_cost: Decimal,
+    previous_qty: Decimal,
+    current_qty: Decimal,
+    planned_qty: Decimal,
+    currency: str,
+) -> Decimal:
+    """Calculate only the incremental currency-rounded share received now."""
+    cumulative = quantize_currency_amount(total_cost * (previous_qty + current_qty) / planned_qty, currency)
+    previous = quantize_currency_amount(total_cost * previous_qty / planned_qty, currency)
+    return cumulative - previous
+
+
+def _split_charge_tranche(
+    amount: Decimal,
+    relations: list[DocumentRelation],
+    charge_id: str,
+    concept: str,
+    currency: str,
+) -> list[dict[str, Any]]:
+    """Split one line's incremental cargo share across receipt rows deterministically."""
+    positive = [relation for relation in relations if _decimal_value(relation.qty_in_base_uom) > 0]
+    if not positive:
+        raise CalculationContextBuilderError(_("El cargo recibido no tiene una línea de recepción vinculada."))
+    total_qty = sum((_decimal_value(relation.qty_in_base_uom) for relation in positive), Decimal("0"))
+    remaining = amount
+    output: list[dict[str, Any]] = []
+    for index, relation in enumerate(sorted(positive, key=lambda row: str(row.target_item_id))):
+        line_amount = (
+            remaining
+            if index == len(positive) - 1
+            else quantize_currency_amount(amount * _decimal_value(relation.qty_in_base_uom) / total_qty, currency)
+        )
+        remaining -= line_amount
+        output.append(
+            {
+                "item_line_id": str(relation.target_item_id),
+                "source_rule_id": charge_id,
+                "concept": concept,
+                "amount": line_amount,
+            }
+        )
+    return output
 
 
 def _invoice_before_receipt_allocated_amounts(document: PurchaseReceipt) -> dict[str, tuple[Decimal, Decimal]]:
@@ -795,9 +1108,595 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
             party_id=document.supplier_id,
             direction="purchase",
             account_lines=account_lines,
-            custom_references={"already_capitalized_components": sorted(already_capitalized)},
+            custom_references={
+                "already_capitalized_components": sorted(already_capitalized),
+                "landed_cost_stock_adjustments": getattr(document, "_landed_cost_stock_adjustments", []),
+            },
         ),
     )
+
+
+def _landed_cost_purchase_invoice_account_lines(
+    document: PurchaseInvoice,
+    invoice_items: list[PurchaseInvoiceItem],
+    company: str,
+) -> list[AccountLineSpec]:
+    """Route a shipment charge invoice through clearing and settle received shares."""
+    landed_cost = database.session.get(ImportLandedCost, document.import_landed_cost_id)
+    if (
+        landed_cost is None
+        or landed_cost.docstatus != 1
+        or not landed_cost.purchase_order_id
+        or landed_cost.company != company
+    ):
+        raise CalculationContextBuilderError(_("La factura debe corresponder a un expediente aprobado de la misma compañía."))
+
+    defaults = _company_defaults(company)
+    charges = list(
+        database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_cost.id))
+        .scalars()
+        .all()
+    )
+    charges_by_id = {str(charge.id): charge for charge in charges}
+    invoice_charge_items: dict[str, PurchaseInvoiceItem] = {}
+    for invoice_item in invoice_items:
+        charge_id = str(getattr(invoice_item, "import_landed_cost_charge_id", "") or "")
+        charge = charges_by_id.get(charge_id)
+        if charge is None or charge.supplier_id != document.supplier_id or charge_id in invoice_charge_items:
+            raise CalculationContextBuilderError(
+                _("Cada línea de esta factura debe corresponder a un cargo único del proveedor.")
+            )
+        invoice_charge_items[charge_id] = invoice_item
+
+    capitalizable_charges = [charge for charge in charges if _landed_cost_charge_is_capitalizable(charge)]
+    capitalizable_invoice_items = {
+        charge_id: item
+        for charge_id, item in invoice_charge_items.items()
+        if _landed_cost_charge_is_capitalizable(charges_by_id[charge_id])
+    }
+    pending_account = _validated_landed_cost_pending_account(defaults, company) if capitalizable_invoice_items else None
+    account_lines: list[AccountLineSpec] = []
+    for charge_id, item in invoice_charge_items.items():
+        charge = charges_by_id[charge_id]
+        if _landed_cost_charge_is_capitalizable(charge):
+            if pending_account is None:
+                raise CalculationContextBuilderError(
+                    _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
+                )
+            account_id = str(pending_account.id)
+            party_id = None
+        else:
+            account_id = str(_validated_landed_cost_charge_account(charge, company).id)
+            party_id = None
+        account_lines.append(
+            AccountLineSpec(
+                account_id=account_id,
+                amount=_line_amount(item),
+                side="debit",
+                description=getattr(item, "description", None) or item.item_name or item.item_code,
+                party_id=party_id,
+            )
+        )
+    adjustment_lines = []
+    if capitalizable_invoice_items:
+        if pending_account is None:
+            raise CalculationContextBuilderError(
+                _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
+            )
+        adjustment_lines = _landed_cost_invoice_adjustment_lines(
+            document=document,
+            landed_cost=landed_cost,
+            invoice_charge_items=capitalizable_invoice_items,
+            charges=capitalizable_charges,
+            pending_account=pending_account,
+            company=company,
+        )
+    account_lines.extend(adjustment_lines)
+    return account_lines
+
+
+def _landed_cost_invoice_adjustment_lines(
+    *,
+    document: PurchaseInvoice,
+    landed_cost: ImportLandedCost,
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    charges: list[ImportLandedCostCharge],
+    pending_account: Accounts,
+    company: str,
+) -> list[AccountLineSpec]:
+    """Reconcile billed charge amounts against estimates already recognized at receipt."""
+    functional_currency = _landed_cost_functional_currency(company)
+    landed_items, relation_by_landed_item = _landed_cost_order_item_relations(landed_cost)
+    planned_items = _landed_cost_planned_item_contexts(landed_items, relation_by_landed_item, functional_currency, landed_cost)
+    actual_by_charge_item = _landed_cost_actual_allocations(
+        landed_cost, planned_items, invoice_charge_items, charges, functional_currency
+    )
+    adjustments, stock_adjustments = _landed_cost_receipt_adjustments(
+        document=document,
+        landed_cost=landed_cost,
+        landed_items=landed_items,
+        relation_by_landed_item=relation_by_landed_item,
+        invoice_charge_items=invoice_charge_items,
+        actual_by_charge_item=actual_by_charge_item,
+        charges=charges,
+        pending_account=pending_account,
+        functional_currency=functional_currency,
+    )
+    setattr(document, "_landed_cost_stock_adjustments", stock_adjustments)
+    return _landed_cost_adjustment_account_lines(document, company, adjustments)
+
+
+def _landed_cost_functional_currency(company: str) -> str:
+    """Return the configured functional currency required for allocation."""
+    from cacao_accounting.document_flow.context import company_currency
+
+    functional_currency = company_currency(company)
+    if not functional_currency:
+        raise CalculationContextBuilderError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
+    return functional_currency
+
+
+def _landed_cost_order_item_relations(
+    landed_cost: ImportLandedCost,
+) -> tuple[list[ImportLandedCostItem], dict[str, DocumentRelation]]:
+    """Load the order-to-shipment item links and reject incomplete provenance."""
+    shipment_relations = list(
+        database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == landed_cost.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == landed_cost.id,
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    relation_by_item = {str(relation.target_item_id): relation for relation in shipment_relations}
+    landed_items = list(
+        database.session.execute(select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed_cost.id)).scalars().all()
+    )
+    if not landed_items or any(str(item.id) not in relation_by_item for item in landed_items):
+        raise CalculationContextBuilderError(_("El expediente no tiene todas sus líneas vinculadas a la orden de compra."))
+    return landed_items, relation_by_item
+
+
+def _landed_cost_actual_allocations(
+    landed_cost: ImportLandedCost,
+    planned_items: list[ItemContext],
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    charges: list[ImportLandedCostCharge],
+    functional_currency: str,
+) -> dict[tuple[str, str], Decimal]:
+    """Allocate actual and estimated charge values over planned shipment items."""
+    charge_inputs = _landed_cost_invoice_charge_inputs(landed_cost, invoice_charge_items, charges)
+    try:
+        result = LandedCostEngine().calculate(
+            planned_items,
+            [],
+            capitalizable_charges=charge_inputs,
+            allocation_method=landed_cost.allocation_method,
+            rounding_policy={"precision": _currency_decimals_for_context(functional_currency)},
+        )
+    except (ValueError, ArithmeticError) as exc:
+        raise CalculationContextBuilderError(str(exc)) from exc
+    if result.errors:
+        raise CalculationContextBuilderError("; ".join(result.errors))
+
+    invoiced_charge_ids = set(invoice_charge_items)
+    amounts: dict[tuple[str, str], Decimal] = {}
+    for allocation in result.allocations:
+        for detail in allocation.allocated_costs:
+            charge_id = str(detail.get("source_rule_id") or "")
+            if charge_id not in invoiced_charge_ids:
+                continue
+            key = (charge_id, str(allocation.item_line_id))
+            amounts[key] = amounts.get(key, Decimal("0")) + _decimal_value(detail.get("amount"))
+    return amounts
+
+
+def _landed_cost_invoice_charge_inputs(
+    landed_cost: ImportLandedCost,
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    charges: list[ImportLandedCostCharge],
+) -> list[dict[str, Any]]:
+    """Build charge inputs with invoiced amounts overriding their estimates."""
+    inputs = []
+    for charge in charges:
+        invoice_item = invoice_charge_items.get(str(charge.id))
+        estimated_amount = _decimal_value(charge.base_amount) or (
+            _decimal_value(charge.amount) * _document_exchange_rate(landed_cost)
+        )
+        amount = _decimal_value(invoice_item.base_amount) if invoice_item is not None else estimated_amount
+        inputs.append(
+            {
+                "source_rule_id": str(charge.id),
+                "concept": charge.concept,
+                "amount": amount,
+                "tax_type": charge.charge_type,
+                "allocation_method": charge.allocation_method or landed_cost.allocation_method,
+            }
+        )
+    return inputs
+
+
+def _landed_cost_receipt_adjustments(
+    *,
+    document: PurchaseInvoice,
+    landed_cost: ImportLandedCost,
+    landed_items: list[ImportLandedCostItem],
+    relation_by_landed_item: dict[str, DocumentRelation],
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    actual_by_charge_item: dict[tuple[str, str], Decimal],
+    charges: list[ImportLandedCostCharge],
+    pending_account: Accounts,
+    functional_currency: str,
+) -> tuple[dict[tuple[str, str, str], Decimal], list[dict[str, Any]]]:
+    """Compare final invoiced charge shares against posted receipt shares."""
+    receipt_rows = _landed_cost_receipt_rows(landed_cost, document.posting_date)
+    charges_by_id = {str(charge.id): charge for charge in charges}
+    adjustments: dict[tuple[str, str, str], Decimal] = {}
+    stock_adjustments: list[dict[str, Any]] = []
+    for landed_item in landed_items:
+        item_adjustments, item_stock_adjustments = _landed_cost_receipt_item_adjustments(
+            document=document,
+            landed_item=landed_item,
+            relation=relation_by_landed_item[str(landed_item.id)],
+            receipt_rows=receipt_rows,
+            invoice_charge_items=invoice_charge_items,
+            actual_by_charge_item=actual_by_charge_item,
+            charges_by_id=charges_by_id,
+            pending_account=pending_account,
+            functional_currency=functional_currency,
+        )
+        for key, amount in item_adjustments.items():
+            adjustments[key] = adjustments.get(key, Decimal("0")) + amount
+        stock_adjustments.extend(item_stock_adjustments)
+    return adjustments, stock_adjustments
+
+
+def _landed_cost_receipt_item_adjustments(
+    *,
+    document: PurchaseInvoice,
+    landed_item: ImportLandedCostItem,
+    relation: DocumentRelation,
+    receipt_rows: list[tuple[Any, Any, DocumentRelation, Any]],
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    actual_by_charge_item: dict[tuple[str, str], Decimal],
+    charges_by_id: dict[str, ImportLandedCostCharge],
+    pending_account: Accounts,
+    functional_currency: str,
+) -> tuple[dict[tuple[str, str, str], Decimal], list[dict[str, Any]]]:
+    """Build stock and clearing adjustments for one planned item."""
+    item_id = str(landed_item.id)
+    item_receipts = [row for row in receipt_rows if row[2].source_item_id == item_id]
+    if not item_receipts:
+        return {}, []
+    planned_qty = _decimal_value(relation.qty_in_base_uom)
+    if planned_qty <= 0:
+        raise CalculationContextBuilderError(_("La cantidad planificada del expediente debe ser mayor que cero."))
+
+    adjustments: dict[tuple[str, str, str], Decimal] = {}
+    stock_adjustments: list[dict[str, Any]] = []
+    previous_qty = Decimal("0")
+    for receipt, receipt_item, receipt_relation, allocation_record in item_receipts:
+        receipt_qty = _decimal_value(receipt_relation.qty_in_base_uom)
+        _append_receipt_charge_deltas(
+            document=document,
+            landed_item_id=item_id,
+            receipt=receipt,
+            receipt_item=receipt_item,
+            allocation_record=allocation_record,
+            receipt_qty=receipt_qty,
+            planned_qty=planned_qty,
+            previous_qty=previous_qty,
+            invoice_charge_items=invoice_charge_items,
+            actual_by_charge_item=actual_by_charge_item,
+            charges_by_id=charges_by_id,
+            pending_account=pending_account,
+            functional_currency=functional_currency,
+            adjustments=adjustments,
+            stock_adjustments=stock_adjustments,
+        )
+        previous_qty += receipt_qty
+    if previous_qty > planned_qty:
+        raise CalculationContextBuilderError(_("La cantidad recibida excede la cantidad aprobada en el expediente."))
+    return adjustments, stock_adjustments
+
+
+def _append_receipt_charge_deltas(
+    *,
+    document: PurchaseInvoice,
+    landed_item_id: str,
+    receipt: Any,
+    receipt_item: Any,
+    allocation_record: Any,
+    receipt_qty: Decimal,
+    planned_qty: Decimal,
+    previous_qty: Decimal,
+    invoice_charge_items: dict[str, PurchaseInvoiceItem],
+    actual_by_charge_item: dict[tuple[str, str], Decimal],
+    charges_by_id: dict[str, ImportLandedCostCharge],
+    pending_account: Accounts,
+    functional_currency: str,
+    adjustments: dict[tuple[str, str, str], Decimal],
+    stock_adjustments: list[dict[str, Any]],
+) -> None:
+    """Apply each billed charge delta to the received item portion."""
+    for charge_id in invoice_charge_items:
+        full_amount = actual_by_charge_item.get((charge_id, landed_item_id), Decimal("0"))
+        actual_tranche = _receipt_charge_tranche(full_amount, previous_qty, receipt_qty, planned_qty, functional_currency)
+        estimated = _allocation_detail_amount(allocation_record, charge_id)
+        estimated_functional = _receipt_amount_in_functional_currency(receipt, estimated, functional_currency)
+        delta = actual_tranche - estimated_functional
+        if not delta:
+            continue
+        _accumulate_landed_cost_adjustment(
+            document=document,
+            receipt=receipt,
+            receipt_item=receipt_item,
+            allocation_record=allocation_record,
+            charge=charges_by_id[charge_id],
+            delta=delta,
+            pending_account=pending_account,
+            adjustments=adjustments,
+            stock_adjustments=stock_adjustments,
+            functional_currency=functional_currency,
+        )
+
+
+def _landed_cost_adjustment_account_lines(
+    document: PurchaseInvoice,
+    company: str,
+    adjustments: dict[tuple[str, str, str], Decimal],
+) -> list[AccountLineSpec]:
+    """Convert functional landed-cost adjustment totals to invoice currency."""
+    transaction_currency = _document_currency(document, company)
+    exchange_rate = _document_exchange_rate(document)
+    if exchange_rate <= 0:
+        raise CalculationContextBuilderError(_("La factura requiere una tasa de cambio positiva."))
+    lines = []
+    for (account_id, side, description), functional_amount in adjustments.items():
+        transaction_amount = quantize_currency_amount(functional_amount / exchange_rate, transaction_currency)
+        if transaction_amount == 0:
+            continue
+        lines.append(
+            AccountLineSpec(
+                account_id=account_id,
+                amount=abs(transaction_amount),
+                side=side,
+                description=description,
+            )
+        )
+    return lines
+
+
+def _landed_cost_planned_item_contexts(
+    landed_items: list[ImportLandedCostItem],
+    relation_by_landed_item: dict[str, DocumentRelation],
+    functional_currency: str,
+    landed_cost: ImportLandedCost,
+) -> list[ItemContext]:
+    """Build functional-currency goods bases for the shipment allocation."""
+    categories = resolve_item_category_ids(item.item_code for item in landed_items)
+    rate = _document_exchange_rate(landed_cost)
+    return [
+        ItemContext(
+            line_id=str(item.id),
+            item_id=str(item.item_code),
+            description=item.item_name or item.item_code,
+            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            unit_price=_decimal_value(item.rate) * rate,
+            gross_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
+            net_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
+            item_category=categories.get(str(item.item_code)),
+            uom=item.uom or "unit",
+            weight=_decimal_value(item.weight),
+            volume=_decimal_value(item.volume),
+        )
+        for item in landed_items
+    ]
+
+
+def _landed_cost_receipt_rows(
+    landed_cost: ImportLandedCost, posting_date: Any
+) -> list[tuple[Any, Any, DocumentRelation, Any]]:
+    """Load posted receipt lines linked to the shipment no later than the invoice date."""
+    receipts = list(
+        database.session.execute(
+            select(PurchaseReceipt).where(
+                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                PurchaseReceipt.docstatus == 1,
+                PurchaseReceipt.is_return.is_(False),
+                PurchaseReceipt.posting_date <= posting_date,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not receipts:
+        return []
+    receipt_by_id = {str(receipt.id): receipt for receipt in receipts}
+    relations = list(
+        database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == landed_cost.id,
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id.in_(receipt_by_id),
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    item_ids = {str(relation.target_item_id) for relation in relations}
+    items = {
+        str(item.id): item
+        for item in database.session.execute(select(PurchaseReceiptItem).where(PurchaseReceiptItem.id.in_(item_ids)))
+        .scalars()
+        .all()
+    }
+    allocations = list(
+        database.session.execute(
+            select(LandedCostAllocation).where(
+                LandedCostAllocation.document_type == "purchase_receipt",
+                LandedCostAllocation.document_id.in_(receipt_by_id),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    allocation_by_line = {str(row.document_line_id): row for row in allocations}
+    return sorted(
+        [
+            (
+                receipt_by_id[str(relation.target_id)],
+                items[str(relation.target_item_id)],
+                relation,
+                allocation_by_line.get(str(relation.target_item_id)),
+            )
+            for relation in relations
+            if str(relation.target_item_id) in items
+        ],
+        key=lambda row: (row[0].posting_date, str(row[0].id), str(row[1].id)),
+    )
+
+
+def _allocation_detail_amount(allocation: Any, charge_id: str) -> Decimal:
+    """Read one charge's transaction-currency value from a receipt allocation."""
+    if allocation is None:
+        return Decimal("0")
+    try:
+        details = json.loads(allocation.allocation_detail_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        raise CalculationContextBuilderError(_("No se puede reconstruir el prorrateo de la recepción."))
+    return sum(
+        (_decimal_value(detail.get("amount")) for detail in details if str(detail.get("source_rule_id") or "") == charge_id),
+        Decimal("0"),
+    )
+
+
+def _receipt_amount_in_functional_currency(receipt: PurchaseReceipt, amount: Decimal, currency: str) -> Decimal:
+    """Convert a receipt allocation using the exchange-rate snapshot on that receipt."""
+    rate = _document_exchange_rate(receipt)
+    if rate <= 0:
+        raise CalculationContextBuilderError(_("La recepción requiere una tasa de cambio positiva."))
+    return quantize_currency_amount(amount * rate, currency)
+
+
+def _accumulate_landed_cost_adjustment(
+    *,
+    document: PurchaseInvoice,
+    receipt: PurchaseReceipt,
+    receipt_item: PurchaseReceiptItem,
+    allocation_record: Any,
+    charge: ImportLandedCostCharge,
+    delta: Decimal,
+    pending_account: Accounts,
+    adjustments: dict[tuple[str, str, str], Decimal],
+    stock_adjustments: list[dict[str, Any]],
+    functional_currency: str,
+) -> None:
+    """Split a final-charge difference between stock on hand and consumed goods."""
+    exchange_rate = _document_exchange_rate(document)
+    if exchange_rate <= 0:
+        raise CalculationContextBuilderError(_("La factura requiere una tasa de cambio positiva."))
+    transaction_currency = _document_currency(document, str(document.company))
+    transaction_delta = quantize_currency_amount(delta / exchange_rate, transaction_currency)
+    delta = quantize_currency_amount(transaction_delta * exchange_rate, functional_currency)
+    layer = (
+        database.session.get(StockValuationLayer, allocation_record.stock_valuation_layer_id) if allocation_record else None
+    )
+    if layer is not None and _decimal_value(layer.stock_value_difference) > 0:
+        from cacao_accounting.contabilidad.posting_service import _landed_cost_consumption
+
+        consumed, _consumers = _landed_cost_consumption(layer)
+        consumed_ratio = min(max(consumed / _decimal_value(layer.stock_value_difference), Decimal("0")), Decimal("1"))
+    else:
+        consumed_ratio = _receipt_item_consumed_quantity_ratio(receipt, receipt_item)
+    consumed_transaction = quantize_currency_amount(transaction_delta * consumed_ratio, transaction_currency)
+    inventory_transaction = transaction_delta - consumed_transaction
+    consumed_delta = quantize_currency_amount(consumed_transaction * exchange_rate, functional_currency)
+    inventory_delta = quantize_currency_amount(inventory_transaction * exchange_rate, functional_currency)
+    if inventory_delta:
+        account_id = warehouse_inventory_account_id(receipt_item.warehouse, str(document.company))
+        if not account_id:
+            raise CalculationContextBuilderError(_(FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_))
+        side = "debit" if inventory_delta > 0 else "credit"
+        key = (str(account_id), side, f"{receipt_item.item_code} - {charge.concept}")
+        adjustments[key] = adjustments.get(key, Decimal("0")) + abs(inventory_delta)
+        stock_adjustments.append(
+            {
+                "receipt_item_id": str(receipt_item.id),
+                "item_code": str(receipt_item.item_code),
+                "warehouse": str(receipt_item.warehouse),
+                "amount": str(inventory_delta),
+                "charge_id": str(charge.id),
+                "concept": charge.concept,
+            }
+        )
+    if consumed_delta:
+        expense_account_id = _item_account_for_line(receipt_item, str(document.company), "expense")
+        if not expense_account_id:
+            raise CalculationContextBuilderError(
+                _("Falta la cuenta de costo del artículo para ajustar unidades ya consumidas.")
+            )
+        side = "debit" if consumed_delta > 0 else "credit"
+        key = (str(expense_account_id), side, f"{receipt_item.item_code} - {charge.concept}")
+        adjustments[key] = adjustments.get(key, Decimal("0")) + abs(consumed_delta)
+    offset_side = "credit" if delta > 0 else "debit"
+    key = (
+        str(pending_account.id),
+        offset_side,
+        f"{receipt_item.item_code} - {charge.concept} - {_('Ajuste de costo facturado')}",
+    )
+    adjustments[key] = adjustments.get(key, Decimal("0")) + abs(delta)
+
+
+def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item: PurchaseReceiptItem) -> Decimal:
+    """Estimate sold quantity share when no positive landed-cost layer was created."""
+    source = (
+        database.session.execute(
+            select(StockValuationLayer).where(
+                StockValuationLayer.company == receipt.company,
+                StockValuationLayer.item_code == receipt_item.item_code,
+                StockValuationLayer.warehouse == receipt_item.warehouse,
+                StockValuationLayer.voucher_type == "purchase_receipt",
+                StockValuationLayer.voucher_id == receipt.id,
+                StockValuationLayer.qty > 0,
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if source is None or _decimal_value(source.qty) <= 0:
+        return Decimal("0")
+    source_id = str(source.id)
+    later = database.session.execute(
+        select(StockValuationLayer).where(
+            StockValuationLayer.company == receipt.company,
+            StockValuationLayer.item_code == receipt_item.item_code,
+            StockValuationLayer.warehouse == receipt_item.warehouse,
+            StockValuationLayer.qty < 0,
+            StockValuationLayer.posting_date >= receipt.posting_date,
+        )
+    ).scalars()
+    consumed_qty = Decimal("0")
+    for layer in later:
+        if str(layer.source_layer_id or "") == source_id:
+            consumed_qty += abs(_decimal_value(layer.qty))
+            continue
+        try:
+            details = json.loads(layer.consumed_layers or "[]")
+        except (TypeError, json.JSONDecodeError):
+            continue
+        consumed_qty += sum(
+            (_decimal_value(detail.get("qty")) for detail in details if str(detail.get("layer_id") or "") == source_id),
+            Decimal("0"),
+        )
+    return min(max(consumed_qty / _decimal_value(source.qty), Decimal("0")), Decimal("1"))
 
 
 def _already_capitalized_component_ids(document: PurchaseInvoice, company: str) -> set[str]:
@@ -1005,9 +1904,15 @@ def _build_landed_cost_tax_rules(
     """Build tax rule contexts from import landed cost charges."""
     tax_rules: list[TaxRuleContext] = []
     for idx, charge in enumerate(charges):
+        treatment = _landed_cost_charge_accounting_treatment(charge)
+        if not affects_inventory_from_treatment(treatment):
+            landed_cost = database.session.get(ImportLandedCost, charge.import_landed_cost_id)
+            if landed_cost is None:
+                raise CalculationContextBuilderError(_("El cargo no pertenece a un expediente de importación vigente."))
+            _validated_landed_cost_charge_account(charge, str(landed_cost.company))
         tax_rules.append(
             TaxRuleContext(
-                rule_id=f"IMPORT-CHARGE-{idx:03}",
+                rule_id=str(charge.id),
                 name=charge.concept,
                 concept=charge.concept,
                 tax_type=charge.charge_type,
@@ -1016,9 +1921,9 @@ def _build_landed_cost_tax_rules(
                 amount=_decimal_value(charge.amount),
                 base_mode="goods",
                 order=idx + 1,
-                accounting_treatment=charge.accounting_treatment or "capitalizable_inventory_cost",
+                accounting_treatment=treatment,
                 recognition_event="import_landed_cost_confirmed",
-                affects_inventory=True,
+                affects_inventory=affects_inventory_from_treatment(treatment),
                 affects_document_total=True,
                 included_in_price=False,
                 allocation_method=charge.allocation_method or allocation_method,
@@ -1026,6 +1931,29 @@ def _build_landed_cost_tax_rules(
             )
         )
     return tax_rules
+
+
+def _landed_cost_charge_accounting_treatment(charge: ImportLandedCostCharge) -> str:
+    """Return a supported accounting treatment for one confirmed charge."""
+    treatment = str(charge.accounting_treatment or "capitalizable_inventory_cost")
+    if treatment not in {"capitalizable_inventory_cost", "separate_tax_account"}:
+        raise CalculationContextBuilderError(_("El tratamiento contable del cargo de importación no es válido."))
+    return treatment
+
+
+def _landed_cost_charge_is_capitalizable(charge: ImportLandedCostCharge) -> bool:
+    """Whether a charge belongs in the received inventory valuation."""
+    return affects_inventory_from_treatment(_landed_cost_charge_accounting_treatment(charge))
+
+
+def _validated_landed_cost_charge_account(charge: ImportLandedCostCharge, company: str) -> Accounts:
+    """Require a same-company leaf account for a separately recognized charge."""
+    account = database.session.get(Accounts, charge.account_id) if charge.account_id else None
+    if account is None or account.entity != company or not account.active or not account.enabled or account.group:
+        raise CalculationContextBuilderError(
+            _("El cargo no capitalizable requiere una cuenta contable activa de detalle de la misma compañía.")
+        )
+    return account
 
 
 def _build_import_landed_cost_context(document: ImportLandedCost, *, include_snapshot: bool = True) -> CalculationContext:
@@ -1049,23 +1977,32 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
     tax_rules = _build_landed_cost_tax_rules(charges, allocation_method)
 
     account_lines: list[AccountLineSpec] = []
-    bridge_account_id = getattr(defaults, "bridge_account_id", None)
+    pending_account_id = (
+        getattr(defaults, "landed_cost_pending_account_id", None)
+        if document.purchase_order_id
+        else getattr(defaults, "bridge_account_id", None)
+    )
     if total_charges_amount > 0:
         # #2384: sin cuenta puente el asiento se "cuadraría" con la cuenta de
         # redondeo y asignaría los cargos a una cuenta incorrecta. Se exige una
         # cuenta existente de la misma compañía antes de construir el GL.
-        bridge_account = database.session.get(Accounts, bridge_account_id) if bridge_account_id else None
-        if bridge_account is None or bridge_account.entity != company:
-            raise CalculationContextBuilderError(_("Falta la cuenta puente configurada para la compañía."))
-        if not bridge_account.active or not bridge_account.enabled or bridge_account.group:
+        pending_account = database.session.get(Accounts, pending_account_id) if pending_account_id else None
+        if pending_account is None or pending_account.entity != company:
+            raise CalculationContextBuilderError(
+                _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
+            )
+        if not pending_account.active or not pending_account.enabled or pending_account.group:
             raise CalculationContextBuilderError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
         account_lines.append(
             AccountLineSpec(
-                account_id=str(bridge_account.id),
+                account_id=str(pending_account.id),
                 amount=total_charges_amount,
                 side="credit",
-                description=_("Cargos de importacion - Cuenta puente"),
-                party_id=document.supplier_id,
+                description=(
+                    _("Costos de importación pendientes de facturar")
+                    if document.purchase_order_id
+                    else _("Cuenta puente compras")
+                ),
             )
         )
 
@@ -1636,6 +2573,8 @@ def _purchase_invoice_account_lines(
     company: str,
 ) -> list[AccountLineSpec]:
     """Resolve the non-tax lines for purchase invoices and credit notes."""
+    if getattr(document, "import_landed_cost_id", None):
+        return _landed_cost_purchase_invoice_account_lines(document, items, company)
     flags = _resolve_purchase_invoice_line_flags(document, company)
     specs: list[AccountLineSpec] = []
     for item in items:

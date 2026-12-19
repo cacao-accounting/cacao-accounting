@@ -46,6 +46,11 @@ DEFAULT_ACCOUNT_DEFINITIONS: tuple[DefaultAccountDefinition, ...] = (
     ),
     DefaultAccountDefinition("bridge_account_id", "Cuenta puente de compras", ("bridge",)),
     DefaultAccountDefinition(
+        "landed_cost_pending_account_id",
+        "Costos de importación pendientes de facturar",
+        ("bridge",),
+    ),
+    DefaultAccountDefinition(
         "purchase_settlement_variance_account_id",
         "Variaciones de liquidación de compras",
         ("purchase_settlement_variance", "expense", "income"),

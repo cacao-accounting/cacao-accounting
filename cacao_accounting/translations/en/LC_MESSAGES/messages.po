@@ -29859,3 +29859,21 @@ msgstr "61-90 days"
 
 msgid "Más de 90 días"
 msgstr "Over 90 days"
+
+msgid "Costos de importación pendientes de facturar"
+msgstr "Import costs pending invoice"
+
+msgid "La factura debe corresponder a un expediente aprobado de la misma compañía."
+msgstr "The invoice must belong to an approved shipment file in the same company."
+
+msgid "La factura de cargos debe estar vinculada a un expediente aprobado de la misma compañía."
+msgstr "The charge invoice must be linked to an approved shipment file in the same company."
+
+msgid "El tratamiento contable del cargo de importación no es válido."
+msgstr "The accounting treatment for the import charge is invalid."
+
+msgid "El cargo no capitalizable requiere una cuenta contable activa de detalle de la misma compañía."
+msgstr "A non-capitalizable charge requires an active detail account in the same company."
+
+msgid "El cargo no pertenece a un expediente de importación vigente."
+msgstr "The charge does not belong to a valid import shipment file."

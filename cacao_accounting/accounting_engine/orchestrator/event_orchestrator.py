@@ -69,6 +69,7 @@ class BusinessEventOrchestrator:
                 capitalizable_fiscal_lines=capitalizable_lines,
                 allocation_method=context.accounting_policy.get("allocation_method", "by_value"),
                 rounding_policy=context.rounding_policy,
+                preallocated_allocations=context.references.get("preallocated_landed_cost_allocations", []),
             )
 
         if self._should_run_settlement(context):

@@ -24,6 +24,7 @@
   {{ form.csrf_token }}
   {% if edit and registro %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
   {% if from_invoice_id %}<input type="hidden" name="from_invoice" value="{{ from_invoice_id }}">{% endif %}
+  {% if from_order_id %}<input type="hidden" name="from_order" value="{{ from_order_id }}">{% endif %}
   <input type="hidden" name="document_type" value="import_landed_cost">
   {{ tf_macros.transaction_form_header(
       _('Costo de Importacion'),
@@ -36,11 +37,12 @@
         {{ form.allocation_method(class="form-select") }}
       </div>
       <div class="col-md-6">
-        {% if invoice_origen %}
+        {% if invoice_origen or order_origen %}
         <div class="alert alert-info">
           <i class="bi bi-info-circle me-1"></i>
-          {{ _('Costos de importacion para factura:') }} {{ invoice_origen.document_no or invoice_origen.id }}
-          ({{ invoice_origen.supplier_name or "" }})
+          {{ _('Costos de importacion para documento:') }}
+          {{ (invoice_origen or order_origen).document_no or (invoice_origen or order_origen).id }}
+          ({{ (invoice_origen or order_origen).supplier_name or "" }})
         </div>
         {% endif %}
       </div>
@@ -51,6 +53,11 @@
   <div class="ca-card p-3 mb-3">
     <h6><i class="bi bi-box-seam me-1"></i> {{ _('Articulos de la Factura') }}</h6>
     {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_invoice&target_type=import_landed_cost&source_id=" ~ from_invoice_id ~ "&company=" ~ invoice_origen.company) }}
+  </div>
+  {% elif from_order_id %}
+  <div class="ca-card p-3 mb-3">
+    <h6><i class="bi bi-box-seam me-1"></i> {{ _('Articulos de la Orden de Compra') }}</h6>
+    {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_order&target_type=import_landed_cost&source_id=" ~ from_order_id ~ "&company=" ~ order_origen.company) }}
   </div>
   {% else %}
   <div class="ca-card p-3 mb-3">
@@ -71,6 +78,9 @@
             <th scope="col">{{ _("Concepto") }}</th>
             <th scope="col">{{ _("Tipo") }}</th>
             <th scope="col">{{ _("Monto") }}</th>
+            <th scope="col">{{ _("Proveedor del cargo") }}</th>
+            <th scope="col">{{ _("Referencia de respaldo") }}</th>
+            <th scope="col">{{ _("Tratamiento contable") }}</th>
             <th scope="col">{{ _("Cuenta") }}</th>
             <th scope="col"></th>
           </tr>
@@ -85,6 +95,18 @@
               </select>
             </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_0" step="0.0001" min="0"></td>
+            <td>{{ tf_macros.smart_select(
+              doctype="party", name="charge_supplier_id_0", label=_("Proveedor del cargo"),
+              filters={"party_type": "supplier", "company": {"selector": "#company"}},
+              filter_sources=["#company"], required_filters=["company"]
+            ) }}</td>
+            <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_0" placeholder="{{ _('Número de documento o referencia') }}"></td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_accounting_treatment_0">
+                <option value="capitalizable_inventory_cost" selected>{{ _('Capitalizable a inventario') }}</option>
+                <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
+              </select>
+            </td>
             <td>
               <label class="visually-hidden">{{ _('Cuenta') }}</label>
               {{ tf_macros.smart_select(
@@ -118,6 +140,16 @@ document.addEventListener('DOMContentLoaded', function() {
     filter_sources=["#company"],
     required_filters=["company"]
   ) | trim | tojson }};
+  const supplierSelectTemplate = {{ tf_macros.smart_select(
+    doctype="party", name="charge_supplier_id___INDEX__", label=_("Proveedor del cargo"),
+    filters={"party_type": "supplier", "company": {"selector": "#company"}},
+    filter_sources=["#company"], required_filters=["company"]
+  ) | trim | tojson }};
+  const accountingTreatmentTemplate = `
+    <select class="form-select form-select-sm" name="charge_accounting_treatment___INDEX__">
+      <option value="capitalizable_inventory_cost" selected>{{ _('Capitalizable a inventario') }}</option>
+      <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
+    </select>`;
   document.getElementById('add-charge-row').addEventListener('click', function() {
     const tbody = document.getElementById('charges-body');
     const tr = document.createElement('tr');
@@ -130,6 +162,9 @@ document.addEventListener('DOMContentLoaded', function() {
         </select>
       </td>
       <td><input type="number" class="form-control form-control-sm" name="charge_amount_${chargeIdx}" step="0.0001" min="0"></td>
+      <td>${supplierSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
+      <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
+      <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><label class="visually-hidden">{{ _('Cuenta') }}</label>${accountSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
     `;

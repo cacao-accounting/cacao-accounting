@@ -86,7 +86,7 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
             document_date=date(2026, 5, 15),
             document_type="import_landed_cost",
             allocation_method="by_value",
-            purchase_invoice_id=invoice.id,
+            purchase_invoice_id=None,
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=1,

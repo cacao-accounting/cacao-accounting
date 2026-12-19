@@ -127,6 +127,12 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
             DocumentAction(CREAR_FACTURA, "purchase_invoice", COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, "from_order"),
             DocumentAction(_ACTION_CREAR_PAGO, "payment_entry", _ENDPOINT_PAGO_NUEVO, "from_purchase_order"),
             DocumentAction(
+                _l("Crear Expediente de Costos de Importación"),
+                "import_landed_cost",
+                "compras.compras_import_landed_cost_nuevo",
+                "from_order",
+            ),
+            DocumentAction(
                 _ACTION_CREAR_NOTA_CREDITO,
                 "purchase_credit_note",
                 COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO,
@@ -346,6 +352,22 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
         detail_arg="landed_cost_id",
         total_field="grand_total",
         filter_fields=("document_no", "company", "supplier_id", "supplier_name", "posting_date", "grand_total", "docstatus"),
+        create_actions=(
+            DocumentAction(
+                _l("Crear Recepción de esta Importación"),
+                "purchase_receipt",
+                COMPRAS_RECEPCION_NUEVO_ENDPOINT,
+                "from_landed_cost",
+                condition="purchase_order",
+            ),
+            DocumentAction(
+                _l("Crear Factura de Costos de Importación"),
+                "purchase_invoice",
+                "compras.compras_import_landed_cost_factura_nueva",
+                "from_landed_cost",
+                condition="purchase_order",
+            ),
+        ),
     ),
     "purchase_credit_note": DocumentType(
         key="purchase_credit_note",
@@ -722,6 +744,7 @@ ALLOWED_FLOWS: dict[tuple[str, str], FlowSpec] = {
     ("supplier_quotation", "purchase_order"): FlowSpec("supplier_quotation", "purchase_order", "order"),
     ("purchase_order", "purchase_order"): FlowSpec("purchase_order", "purchase_order", "reuse"),
     ("purchase_order", "purchase_receipt"): FlowSpec("purchase_order", "purchase_receipt", "receipt"),
+    ("purchase_order", "import_landed_cost"): FlowSpec("purchase_order", "import_landed_cost", "landed_cost"),
     ("purchase_order", "purchase_invoice"): FlowSpec("purchase_order", "purchase_invoice", "billing"),
     ("purchase_order", "payment_entry"): FlowSpec("purchase_order", "payment_entry", "advance"),
     ("purchase_order", "purchase_credit_note"): FlowSpec("purchase_order", "purchase_credit_note", "credit_note"),
@@ -732,6 +755,7 @@ ALLOWED_FLOWS: dict[tuple[str, str], FlowSpec] = {
     ("purchase_receipt", "purchase_debit_note"): FlowSpec("purchase_receipt", "purchase_debit_note", "debit_note"),
     ("purchase_invoice", "purchase_invoice"): FlowSpec("purchase_invoice", "purchase_invoice", "return"),
     ("purchase_invoice", "import_landed_cost"): FlowSpec("purchase_invoice", "import_landed_cost", "landed_cost"),
+    ("import_landed_cost", "purchase_receipt"): FlowSpec("import_landed_cost", "purchase_receipt", "receipt"),
     ("purchase_invoice", "purchase_credit_note"): FlowSpec("purchase_invoice", "purchase_credit_note", "credit_note"),
     ("purchase_invoice", "purchase_debit_note"): FlowSpec("purchase_invoice", "purchase_debit_note", "debit_note"),
     ("purchase_invoice", "payment_entry"): FlowSpec("purchase_invoice", "payment_entry", "payment"),

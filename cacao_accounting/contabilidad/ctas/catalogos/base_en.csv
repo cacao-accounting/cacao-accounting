@@ -76,6 +76,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 21.01.001.001,Accounts Payable to Suppliers,21.01.001,0,Liability,,payable
 21.01.001.002,Goods/Services Received Not Invoiced,21.01.001,0,Liability,,bridge
 21.01.001.003,Fixed Asset Received Not Invoiced,21.01.001,0,Liability,,bridge
+21.01.001.004,Import Costs Pending Invoice,21.01.001,0,Liability,,bridge
 21.02,Accounts Payable to Customers,21,1,Liability,,
 21.02.001,Customer Advances,21.02,0,Liability,,customer_advance
 21.02.002,Credit for Returned Goods/Services,21.02,0,Liability,,

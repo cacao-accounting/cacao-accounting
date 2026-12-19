@@ -122,6 +122,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 21.01,Trade and Other Payables,21,1,Liability,,
 21.01.01,Trade Payables,21.01,0,Liability,,payable
 21.01.02,Goods Received Not Invoiced,21.01,0,Liability,,bridge
+21.01.05,Import Costs Pending Invoice,21.01,0,Liability,,bridge
 21.01.03,Related Party Payables,21.01,0,Liability,,
 21.01.04,Accrued Expenses,21.01,0,Liability,,
 21.01.09,Other Payables,21.01,0,Liability,,

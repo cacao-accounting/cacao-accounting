@@ -100,6 +100,7 @@
       <tr>
         <th scope="col">{{ _("Concepto") }}</th>
         <th scope="col">{{ _("Tipo") }}</th>
+        <th scope="col">{{ _("Tratamiento contable") }}</th>
         <th scope="col">{{ _("Monto") }}</th>
         <th scope="col">{{ _('Cuenta') }}</th>
       </tr>
@@ -109,6 +110,13 @@
       <tr>
         <td>{{ cargo.concept }}</td>
         <td>{{ cargo.charge_type }}</td>
+        <td>
+          {% if cargo.accounting_treatment == 'capitalizable_inventory_cost' %}
+          {{ _('Capitalizable a inventario') }}
+          {% else %}
+          {{ _('Cuenta separada') }}
+          {% endif %}
+        </td>
         <td>{{ cargo.amount }}</td>
         <td>{{ cargo.account_id or "" }}</td>
       </tr>

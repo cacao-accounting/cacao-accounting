@@ -73,6 +73,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 211100,Trade Accounts Payable,211000,0,Liability,,payable
 211200,Goods Received Not Invoiced,211000,0,Liability,,bridge
 211300,Credit Cards Payable,211000,0,Liability,,
+211400,Import Costs Pending Invoice,211000,0,Liability,,bridge
 212000,Accrued Liabilities,210000,1,Liability,,
 212100,Accrued Payroll,212000,0,Liability,,
 212200,Accrued Bonuses and Commissions,212000,0,Liability,,

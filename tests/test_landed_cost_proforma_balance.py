@@ -53,7 +53,7 @@ def _crear_escenario(
             code=f"PUE{sufijo}",
             name="Puente",
             classification="liability",
-            account_type="payable",
+            account_type="bridge",
             active=True,
             enabled=True,
             group=False,
@@ -96,6 +96,7 @@ def _crear_escenario(
             defaults = CompanyDefaultAccount(company="cacao")
             database.session.add(defaults)
         defaults.bridge_account_id = puente.id if con_puente else None
+        defaults.landed_cost_pending_account_id = puente.id if con_puente else None
         if con_redondeo:
             defaults.default_rounding_account_id = redondeo.id
         factura = PurchaseInvoice(
@@ -236,7 +237,7 @@ def test_landed_cost_sin_cuenta_puente_rechaza_aunque_haya_redondeo(entorno_cont
     with env.app.app_context():
         landed = database.session.get(ImportLandedCost, ids["landed_id"])
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
-        assert defaults.bridge_account_id is None
+        assert defaults.landed_cost_pending_account_id is None
         assert defaults.default_rounding_account_id == ids["redondeo_id"]
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         with audit_actor(str(admin.id), "Prueba de costo importado sin puente"):
@@ -280,7 +281,7 @@ def test_landed_cost_rechaza_puente_de_otra_compania(entorno_contable_aislado):
         database.session.add(ajena)
         database.session.flush()
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
-        defaults.bridge_account_id = ajena.id
+        defaults.landed_cost_pending_account_id = ajena.id
         database.session.commit()
 
         landed = database.session.get(ImportLandedCost, ids["landed_id"])

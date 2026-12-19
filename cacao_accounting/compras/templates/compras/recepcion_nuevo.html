@@ -25,6 +25,7 @@
   {{ form.csrf_token }}
   {% if edit and registro %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
   {% if from_order_id %}<input type="hidden" name="from_order" value="{{ from_order_id }}">{% endif %}
+  {% if from_landed_cost_id %}<input type="hidden" name="from_landed_cost" value="{{ from_landed_cost_id }}">{% endif %}
   {% if from_receipt_id %}<input type="hidden" name="from_receipt" value="{{ from_receipt_id }}">{% endif %}
   {% if recepcion_origen %}<input type="hidden" name="is_return" value="1">{% endif %}
   {{ tf_macros.transaction_form_header(_("Editar Recepción de Compra") if edit else _("Recepción de Compra"), cancel_url=url_for('compras.compras_recepcion_lista'), document_version=registro.version if edit else none) }}
@@ -62,7 +63,14 @@
   </div>
 
   {% if from_order_id %}
+  {% if landed_cost_origen %}
+  <div class="alert alert-info">{{ _('Recepción vinculada al expediente de costos de importación:') }} {{ landed_cost_origen.document_no or landed_cost_origen.id }}</div>
+  {% endif %}
+  {% if landed_cost_origen %}
+  {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=import_landed_cost&target_type=purchase_receipt&source_id=" ~ landed_cost_origen.id ~ "&company=" ~ landed_cost_origen.company) }}
+  {% else %}
   {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_order&target_type=purchase_receipt&source_id=" ~ from_order_id ~ "&company=" ~ orden_origen.company) }}
+  {% endif %}
   {% elif from_receipt_id %}
   {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_receipt&target_type=purchase_receipt&source_id=" ~ from_receipt_id ~ "&company=" ~ recepcion_origen.company) }}
   {% else %}
