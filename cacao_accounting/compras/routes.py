@@ -68,6 +68,7 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostChargeClosure,
+    ImportLandedCostChargeTarget,
     Item,
     Party,
     PurchaseInvoice,
@@ -3871,6 +3872,20 @@ def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
     return order
 
 
+def _landed_cost_charge_targets(purchase_order_id: str | None) -> list[dict[str, str]]:
+    """List the order lines a charge can be assigned to directly."""
+    if not purchase_order_id:
+        return []
+    items = (
+        database.session.execute(
+            database.select(PurchaseOrderItem).filter_by(purchase_order_id=purchase_order_id).order_by(PurchaseOrderItem.id)
+        )
+        .scalars()
+        .all()
+    )
+    return [{"value": str(item.id), "label": f"{item.item_code} - {item.item_name or ''}".strip(" -")} for item in items]
+
+
 def _load_landed_cost_new_source(submitted_values):
     """Resolve the purchase order that originates a landed-cost draft."""
     if (submitted_values.get("from_invoice") or "").strip():
@@ -3916,6 +3931,27 @@ def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
     charge_payload = []
     for charge in charges:
         supplier = database.session.get(Party, charge.supplier_id) if charge.supplier_id else None
+        target = database.session.execute(
+            database.select(ImportLandedCostChargeTarget).filter_by(charge_id=charge.id)
+        ).scalar_one_or_none()
+        target_landed_item_id = str(target.import_landed_cost_item_id) if target else None
+        target_source_id = ""
+        if target_landed_item_id and registro.purchase_order_id:
+            target_source_id = (
+                database.session.execute(
+                    database.select(DocumentRelation.source_item_id).where(
+                        DocumentRelation.source_type == "purchase_order",
+                        DocumentRelation.source_id == registro.purchase_order_id,
+                        DocumentRelation.target_type == "import_landed_cost",
+                        DocumentRelation.target_id == registro.id,
+                        DocumentRelation.target_item_id == target_landed_item_id,
+                        DocumentRelation.status == "active",
+                    )
+                )
+                .scalars()
+                .first()
+                or ""
+            )
         charge_payload.append(
             {
                 "concept": charge.concept,
@@ -3926,6 +3962,7 @@ def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
                 "supplier_id": charge.supplier_id or "",
                 "supplier_name": supplier.name if supplier else "",
                 "support_reference": charge.support_reference or "",
+                "target_item_id": target_source_id,
             }
         )
     return transaction_config, charge_payload
@@ -4035,6 +4072,7 @@ def compras_import_landed_cost_nuevo():
         transaction_config=transaction_config,
         landed_cost_accounts=landed_cost_accounts,
         landed_cost_account_labels=landed_cost_account_labels,
+        charge_targets=_landed_cost_charge_targets(from_order_id),
     )
 
 
@@ -4087,6 +4125,7 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
         charges=cargos_payload,
         landed_cost_accounts=landed_cost_accounts,
         landed_cost_account_labels=landed_cost_account_labels,
+        charge_targets=_landed_cost_charge_targets(registro.purchase_order_id),
     )
 
 

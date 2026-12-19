@@ -83,6 +83,7 @@
             <th scope="col">{{ _("Referencia de respaldo") }}</th>
             <th scope="col">{{ _("Tratamiento contable") }}</th>
             <th scope="col">{{ _("Cuenta") }}</th>
+            <th scope="col">{{ _("Asignación") }}</th>
             <th scope="col"></th>
           </tr>
         </thead>
@@ -120,6 +121,14 @@
                   required_filters=["company"]
               ) }}
             </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_target_item_id_0">
+                <option value="">{{ _('General del embarque') }}</option>
+                {% for target in charge_targets %}
+                <option value="{{ target.value }}">{{ target.label }}</option>
+                {% endfor %}
+              </select>
+            </td>
             <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
           </tr>
         </tbody>
@@ -153,6 +162,15 @@ document.addEventListener('DOMContentLoaded', function() {
       <option value="capitalizable_inventory_cost">{{ _('Capitalizable a inventario') }}</option>
       <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
     </select>`;
+  const chargeTargets = {{ charge_targets | tojson }};
+  const chargeTargetOptions = chargeTargets
+    .map((target) => `<option value="${target.value}">${target.label}</option>`)
+    .join("");
+  const chargeTargetTemplate = `
+    <select class="form-select form-select-sm" name="charge_target_item_id___INDEX__">
+      <option value="">{{ _('General del embarque') }}</option>
+      ${chargeTargetOptions}
+    </select>`;
   document.getElementById('add-charge-row').addEventListener('click', function() {
     const tbody = document.getElementById('charges-body');
     const tr = document.createElement('tr');
@@ -169,6 +187,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
       <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><label class="visually-hidden">{{ _('Cuenta') }}</label>${accountSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
+      <td>${chargeTargetTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
     `;
     tbody.appendChild(tr);

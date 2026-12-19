@@ -33,6 +33,7 @@ from cacao_accounting.database import (
     GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeTarget,
     ImportLandedCostChargeClosure,
     ImportLandedCostItem,
     Item,
@@ -1834,3 +1835,101 @@ def test_segundo_cierre_contabiliza_solo_la_factura_tardia(entorno_contable_aisl
         post_charge_closure(second)
         database.session.commit()
         assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+
+def test_cargo_dirigido_no_se_reparte_a_otra_linea_del_mismo_articulo(entorno_contable_aislado):
+    """A specific tariff stays on its order line even when another line has the same item."""
+    from cacao_accounting.accounting_engine.document_builders import _receipt_landed_cost_costs
+    from cacao_accounting.compras.services import _save_import_landed_cost_charge
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        original_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        supplier = database.session.get(Party, landed.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
+        second_order_item = PurchaseOrderItem(
+            purchase_order_id=landed.purchase_order_id,
+            item_code=original_item.item_code,
+            item_name=original_item.item_name,
+            qty=Decimal("10"),
+            qty_in_base_uom=Decimal("10"),
+            uom=original_item.uom,
+            rate=Decimal("10"),
+            amount=Decimal("100"),
+        )
+        database.session.add(second_order_item)
+        database.session.flush()
+        second_landed_item = ImportLandedCostItem(
+            import_landed_cost_id=landed.id,
+            item_code=original_item.item_code,
+            item_name=original_item.item_name,
+            qty=Decimal("10"),
+            uom=original_item.uom,
+            rate=Decimal("10"),
+            amount=Decimal("100"),
+            base_amount=Decimal("100"),
+            warehouse=warehouse.code,
+        )
+        database.session.add(second_landed_item)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=landed.purchase_order_id,
+                source_item_id=second_order_item.id,
+                target_type="import_landed_cost",
+                target_id=landed.id,
+                target_item_id=second_landed_item.id,
+                company="cacao",
+                qty=Decimal("10"),
+                qty_in_base_uom=Decimal("10"),
+                uom=original_item.uom,
+                rate=Decimal("10"),
+                amount=Decimal("100"),
+                relation_type="landed_cost",
+                status="active",
+            )
+        )
+        database.session.flush()
+        _save_import_landed_cost_charge(
+            landed,
+            {
+                "concept": "Arancel específico",
+                "amount": "30",
+                "charge_type": "charge",
+                "accounting_treatment": "capitalizable_inventory_cost",
+                "supplier_id": supplier.id,
+                "support_reference": "DAI-2686",
+                "target_item_id": second_order_item.id,
+            },
+        )
+        targeted = database.session.execute(
+            select(ImportLandedCostCharge).filter_by(concept="Arancel específico")
+        ).scalar_one()
+        target_row = database.session.execute(
+            select(ImportLandedCostChargeTarget).filter_by(charge_id=targeted.id)
+        ).scalar_one()
+        assert target_row.import_landed_cost_item_id == second_landed_item.id
+
+        first_receipt, first_receipt_item = _partial_receipt_for_landed_item(
+            landed, original_item, supplier, warehouse, date(2026, 5, 15), Decimal("10"), Decimal("100")
+        )
+        second_receipt, second_receipt_item = _partial_receipt_for_landed_item(
+            landed, second_landed_item, supplier, warehouse, date(2026, 5, 16), Decimal("10"), Decimal("100")
+        )
+        first_allocations, _first_total = _receipt_landed_cost_costs(first_receipt, [first_receipt_item])
+        second_allocations, _second_total = _receipt_landed_cost_costs(second_receipt, [second_receipt_item])
+
+    target_charge_id = str(targeted.id)
+    assert all(str(row["source_rule_id"]) != target_charge_id for row in first_allocations)
+    assert [
+        (row["item_line_id"], Decimal(str(row["amount"])))
+        for row in second_allocations
+        if str(row["source_rule_id"]) == target_charge_id
+    ] == [(str(second_receipt_item.id), Decimal("30.00"))]
+
+

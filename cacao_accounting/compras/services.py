@@ -43,6 +43,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeTarget,
     ImportLandedCostItem,
     Item,
     Party,
@@ -5025,7 +5026,16 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
     """Guarda los cargos del costo de importacion desde el formulario."""
     cargos_agrupados = _parse_grid_rows_from_form(
         "charge",
-        ["concept", "amount", "charge_type", "accounting_treatment", "account_id", "supplier_id", "support_reference"],
+        [
+            "concept",
+            "amount",
+            "charge_type",
+            "accounting_treatment",
+            "account_id",
+            "supplier_id",
+            "support_reference",
+            "target_item_id",
+        ],
     )
     total = Decimal("0")
     for data in cargos_agrupados.values():
@@ -5053,27 +5063,55 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
 
     supplier_id = data.get("supplier_id") or None
     support_reference = str(data.get("support_reference") or "").strip() or None
+    target_item_id = _resolve_landed_cost_charge_target(registro, data.get("target_item_id"))
     if supplier_id:
         _validated_purchase_supplier(supplier_id, registro.company)
     if registro.purchase_order_id and (not supplier_id or not support_reference):
         raise ValueError(_("Los cargos de una importación requieren proveedor y referencia de respaldo."))
 
     exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-    database.session.add(
-        ImportLandedCostCharge(
-            import_landed_cost_id=registro.id,
-            concept=data["concept"].strip(),
-            charge_type=data.get("charge_type", "charge"),
-            amount=amount,
-            base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
-            allocation_method=None,
-            accounting_treatment=treatment,
-            account_id=account_id,
-            supplier_id=supplier_id,
-            support_reference=support_reference,
-        )
+    charge = ImportLandedCostCharge(
+        import_landed_cost_id=registro.id,
+        concept=data["concept"].strip(),
+        charge_type=data.get("charge_type", "charge"),
+        amount=amount,
+        base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
+        allocation_method=None,
+        accounting_treatment=treatment,
+        account_id=account_id,
+        supplier_id=supplier_id,
+        support_reference=support_reference,
     )
+    database.session.add(charge)
+    database.session.flush()
+    if target_item_id:
+        database.session.add(
+            ImportLandedCostChargeTarget(
+                charge_id=charge.id,
+                import_landed_cost_item_id=target_item_id,
+            )
+        )
     return amount
+
+
+def _resolve_landed_cost_charge_target(registro: ImportLandedCost, source_item_id: Any) -> str | None:
+    """Map an optional order line to its shipment line; reject foreign lines."""
+    source_item_id = str(source_item_id or "").strip()
+    if not source_item_id:
+        return None
+    relation = database.session.execute(
+        database.select(DocumentRelation).where(
+            DocumentRelation.source_type == "purchase_order",
+            DocumentRelation.source_id == registro.purchase_order_id,
+            DocumentRelation.target_type == "import_landed_cost",
+            DocumentRelation.target_id == registro.id,
+            DocumentRelation.source_item_id == source_item_id,
+            DocumentRelation.status == "active",
+        )
+    ).scalar_one_or_none()
+    if relation is None:
+        raise ValueError(_("La línea seleccionada no pertenece a la orden del expediente."))
+    return str(relation.target_item_id)
 
 
 def _validate_import_charge_treatment(treatment: str, account: Accounts | None) -> None:

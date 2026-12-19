@@ -2939,6 +2939,25 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     support_reference = database.Column(database.Text(), nullable=True)
 
 
+class ImportLandedCostChargeTarget(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Asignación opcional de un cargo a una línea concreta del embarque."""
+
+    __tablename__ = "import_landed_cost_charge_target"
+    __table_args__ = (database.UniqueConstraint("charge_id", name="uq_import_landed_cost_charge_target_charge"),)
+    charge_id = database.Column(
+        database.String(26),
+        database.ForeignKey("import_landed_cost_charge.id", ondelete=FK_CASCADE, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    import_landed_cost_item_id = database.Column(
+        database.String(26),
+        database.ForeignKey("import_landed_cost_item.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+
+
 class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[name-defined]
     """Immutable accounting snapshot for the final billing of an import charge."""
 

@@ -35,6 +35,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeTarget,
     ImportLandedCostItem,
     Item,
     ItemAccount,
@@ -736,6 +737,14 @@ def _allocate_receipt_shipment_charges(
         for item in landed_items
     ]
     actual_invoice_amounts = _posted_landed_cost_charge_amounts(landed_cost, charges, document)
+    target_by_charge = {
+        str(row.charge_id): str(row.import_landed_cost_item_id)
+        for row in database.session.execute(
+            select(ImportLandedCostChargeTarget).where(
+                ImportLandedCostChargeTarget.charge_id.in_([charge.id for charge in charges])
+            )
+        ).scalars()
+    }
     charge_inputs = [
         {
             "source_rule_id": str(charge.id),
@@ -745,6 +754,17 @@ def _allocate_receipt_shipment_charges(
             "allocation_method": charge.allocation_method or landed_cost.allocation_method,
         }
         for charge in charges
+        if not target_by_charge.get(str(charge.id))
+    ]
+    targeted_allocations = [
+        {
+            "item_line_id": target_by_charge[str(charge.id)],
+            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "concept": charge.concept,
+            "source_rule_id": str(charge.id),
+        }
+        for charge in charges
+        if target_by_charge.get(str(charge.id))
     ]
     planned_result = LandedCostEngine().calculate(
         planned_items,
@@ -752,6 +772,7 @@ def _allocate_receipt_shipment_charges(
         capitalizable_charges=charge_inputs,
         allocation_method=landed_cost.allocation_method,
         rounding_policy={"precision": _currency_decimals_for_context(document.transaction_currency)},
+        preallocated_allocations=targeted_allocations,
     )
     if planned_result.errors:
         raise CalculationContextBuilderError("; ".join(planned_result.errors))
