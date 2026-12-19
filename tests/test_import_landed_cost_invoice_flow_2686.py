@@ -16,6 +16,7 @@ from sqlalchemy import select
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.accounting_engine.document_builders import _landed_cost_purchase_invoice_account_lines
 from cacao_accounting.compras.services import _validate_invoice_requires_supplier_link
+from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.contabilidad.posting_service import post_purchase_receipt, submit_document
 from cacao_accounting.document_identifiers import IdentifierConfigurationError
 from cacao_accounting.internal_control_service import audit_actor
@@ -27,6 +28,7 @@ from cacao_accounting.database import (
     Currency,
     DeliveryNote,
     DeliveryNoteItem,
+    Entity,
     DocumentRelation,
     GLEntry,
     ImportLandedCost,
@@ -1386,7 +1388,14 @@ def test_pantalla_permite_varias_facturas_parciales_del_mismo_cargo(entorno_cont
         assert sum(item.base_amount for item in items) == Decimal("100.00")
 
 
-def _flujo_cierre_contabilizado(env) -> dict[str, str]:
+def _flujo_cierre_contabilizado(
+    env,
+    *,
+    invoice_amount: Decimal = Decimal("150"),
+    invoice_currency: str = "NIO",
+    invoice_exchange_rate: Decimal = Decimal("1"),
+    sold_qty: Decimal = Decimal("0"),
+) -> dict[str, str]:
     """Post a full receipt and its charge invoice to exercise closure reversal."""
     ids = _crear_flujo(env, con_recepcion=False)
     with env.app.app_context():
@@ -1427,7 +1436,45 @@ def _flujo_cierre_contabilizado(env) -> dict[str, str]:
         with audit_actor(actor.id, actor.name), approved_execution(receipt, actor.id):
             post_purchase_receipt(receipt)
         database.session.commit()
-        invoice_item.amount = invoice_item.rate = invoice_item.base_amount = invoice_item.base_rate = Decimal("150")
+        if sold_qty:
+            from cacao_accounting.contabilidad.posting_service import post_delivery_note
+
+            customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+            delivery = DeliveryNote(
+                company="cacao",
+                posting_date=date(2026, 5, 18),
+                docstatus=1,
+                customer_id=customer.id,
+                customer_name=customer.name,
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+            )
+            database.session.add(delivery)
+            database.session.flush()
+            database.session.add(
+                DeliveryNoteItem(
+                    delivery_note_id=delivery.id,
+                    item_code=landed_item.item_code,
+                    item_name=landed_item.item_name,
+                    qty=sold_qty,
+                    qty_in_base_uom=sold_qty,
+                    uom="UND",
+                    rate=Decimal("10"),
+                    amount=Decimal("10") * sold_qty,
+                    warehouse=warehouse.code,
+                )
+            )
+            database.session.flush()
+            with audit_actor(actor.id, actor.name), approved_execution(delivery, actor.id):
+                post_delivery_note(delivery)
+            database.session.commit()
+        invoice.transaction_currency = invoice_currency
+        invoice.exchange_rate = invoice_exchange_rate
+        invoice_item.amount = invoice_item.rate = invoice_amount
+        invoice_item.base_amount = invoice_item.base_rate = quantize_currency_amount(
+            invoice_amount * invoice_exchange_rate, invoice.base_currency
+        )
         with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
             submit_document(invoice)
         database.session.commit()
@@ -1437,6 +1484,16 @@ def _flujo_cierre_contabilizado(env) -> dict[str, str]:
             "actor_name": actor.name,
             "item_code": landed_item.item_code,
         }
+
+
+def _netted_by_book(account_id: str) -> dict[str, Decimal]:
+    """Return the debit-minus-credit balance of one account per book."""
+    totals: dict[str, Decimal] = {}
+    for row in database.session.execute(select(GLEntry).filter_by(account_id=account_id)).scalars():
+        totals[row.ledger_id] = totals.get(row.ledger_id, Decimal("0")) + (
+            Decimal(str(row.debit or "0")) - Decimal(str(row.credit or "0"))
+        )
+    return totals
 
 
 def _pending_net(account_id: str) -> Decimal:
@@ -1523,3 +1580,140 @@ def test_cierre_con_periodo_cerrado_rechaza_sin_efectos(entorno_contable_aislado
             select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
         ).scalar_one()
         assert Decimal(str(stock.stock_value)) == Decimal("200")
+
+
+def test_cierre_multimoneda_usa_el_importe_funcional_de_la_factura(entorno_contable_aislado):
+    """The closure reconciles invoice base amounts, not the receipt exchange rate."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(
+        env,
+        invoice_amount=Decimal("5"),
+        invoice_currency="USD",
+        invoice_exchange_rate=Decimal("35"),
+    )
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert closure.invoiced_base_amount == Decimal("175")
+        assert closure.recognized_base_amount == Decimal("100")
+        assert closure.adjustment_base_amount == Decimal("75")
+        post_charge_closure(closure)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+
+def test_cierre_rechaza_factura_de_otra_compania(entorno_contable_aislado):
+    """A charge invoice from another company cannot enter the closure snapshot."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        supplier = database.session.get(Party, charge.supplier_id)
+        foreign_company = Entity(
+            code="OTRA2686",
+            name="Otra compañía",
+            company_name="Otra compañía SA",
+            tax_id="T-OTRA-2686",
+            currency="NIO",
+            enabled=True,
+        )
+        database.session.add(foreign_company)
+        database.session.flush()
+        foreign_invoice = PurchaseInvoice(
+            company=foreign_company.code,
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            supplier_invoice_no="FRT-OTRA-2686",
+            import_landed_cost_id=ids["landed_cost_id"],
+            document_type="purchase_invoice",
+            posting_date=FECHA,
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(foreign_invoice)
+        database.session.flush()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=foreign_invoice.id,
+                item_code=ids["service_code"],
+                qty=Decimal("1"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+                base_rate=Decimal("10"),
+                base_amount=Decimal("10"),
+                import_landed_cost_charge_id=charge.id,
+            )
+        )
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="no coincide con la compañía"):
+            prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+
+
+def test_cierre_reintentado_no_duplica_evidencia(entorno_contable_aislado):
+    """Preparing or posting the same closure twice keeps one document and one posting."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        retry = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert retry.id == closure.id
+        post_charge_closure(closure)
+        database.session.commit()
+        gl_count = len(database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all())
+        sle_count = len(database.session.execute(select(StockLedgerEntry).filter_by(voucher_id=closure.id)).scalars().all())
+        assert gl_count and sle_count
+
+        repeated = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert repeated.id == closure.id
+        with pytest.raises(ValueError, match="borrador"):
+            post_charge_closure(repeated)
+        database.session.rollback()
+
+        assert len(database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all()) == gl_count
+        assert (
+            len(database.session.execute(select(StockLedgerEntry).filter_by(voucher_id=closure.id)).scalars().all())
+            == sle_count
+        )
+
+
+def test_anular_cierre_con_costo_consumido(entorno_contable_aislado):
+    """Cancelling a closure also reverses the cost-of-sales share it recognized."""
+    from cacao_accounting.compras.landed_cost_closure import (
+        cancel_charge_closure,
+        post_charge_closure,
+        prepare_charge_closure,
+    )
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env, sold_qty=Decimal("4"))
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        expense_before = _netted_by_book(ids["expense_account_id"])
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(closure)
+        database.session.commit()
+        expense_after = _netted_by_book(ids["expense_account_id"])
+
+        with audit_actor(actor.id, actor.name):
+            cancel_charge_closure(
+                closure,
+                reason="Error de facturación",
+                cancellation_date=date(2026, 5, 25),
+                actor_user_id=actor.id,
+            )
+        database.session.commit()
+        expense_restored = _netted_by_book(ids["expense_account_id"])
+
+    assert {book: amount - expense_before.get(book, Decimal("0")) for book, amount in expense_after.items()} == {
+        book: Decimal("20") for book in expense_after
+    }
+    assert expense_restored == expense_before
