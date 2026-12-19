@@ -123,6 +123,13 @@ def downgrade() -> None:
         if has_new_data:
             raise RuntimeError(f"Cannot downgrade landed-cost migration while {table_name}.{column_name} contains data.")
 
+    landed_cost = sa.table("import_landed_cost", sa.column("purchase_invoice_id"))
+    missing_source = connection.execute(
+        sa.select(sa.literal(1)).select_from(landed_cost).where(landed_cost.c.purchase_invoice_id.is_(None)).limit(1)
+    ).first()
+    if missing_source:
+        raise RuntimeError("Cannot downgrade landed-cost migration while an import shipment has no source invoice.")
+
     with op.batch_alter_table("purchase_invoice") as batch_op:
         batch_op.drop_index("ix_purchase_invoice_import_landed_cost_id")
         batch_op.drop_column("import_landed_cost_id")

@@ -97,6 +97,13 @@ def test_migracion_cuenta_landed_cost_preserva_compania_y_reversa(tmp_path):
         with pytest.raises(RuntimeError, match="import_landed_cost.purchase_order_id contains data"):
             alembic.downgrade("20260809_0001")
         assert database.session.execute(sa.text("SELECT purchase_order_id FROM import_landed_cost")).scalar_one() == "order-1"
+        database.session.execute(landed_cost_table.update().values(purchase_order_id=None))
+        database.session.commit()
+        with pytest.raises(RuntimeError, match="shipment has no source invoice"):
+            alembic.downgrade("20260809_0001")
+        assert {column["name"] for column in sa.inspect(database.engine).get_columns("purchase_receipt")} >= {
+            "import_landed_cost_id"
+        }
         database.session.execute(
             landed_cost_table.update().values(purchase_invoice_id="legacy-invoice", purchase_order_id=None)
         )
