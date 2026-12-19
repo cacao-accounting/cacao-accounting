@@ -1786,3 +1786,51 @@ def test_recepcion_rechaza_expediente_incoherente(entorno_contable_aislado, muta
             receipt.purchase_order_id = None
         with pytest.raises(CalculationContextBuilderError, match=message):
             _receipt_landed_cost_costs(receipt, [receipt_item])
+
+
+def test_segundo_cierre_contabiliza_solo_la_factura_tardia(entorno_contable_aislado):
+    """A late invoice after a closure is posted, and the next closure only adds its delta."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        first = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(first)
+        database.session.commit()
+        assert first.adjustment_base_amount == Decimal("50")
+
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = ids["actor_id"]
+            session["_auth_version"] = actor.auth_version
+            session["_fresh"] = True
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        supplier_id = str(charge.supplier_id)
+        page = client.get(f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice")
+        assert f'value="{ids["charge_id"]}"' in page.get_data(as_text=True)
+        response = client.post(
+            f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+            data={
+                "supplier_id": supplier_id,
+                "supplier_invoice_no": "FRT-LATE-2686",
+                "posting_date": FECHA.isoformat(),
+                "transaction_currency": "NIO",
+                "include_charge": ids["charge_id"],
+                f"item_code_{ids['charge_id']}": ids["service_code"],
+                f"amount_{ids['charge_id']}": "20",
+            },
+        )
+        assert response.status_code == 302
+        late = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="FRT-LATE-2686")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(late, actor.id):
+            submit_document(late)
+        database.session.commit()
+
+        second = prepare_charge_closure(ids["charge_id"], date(2026, 5, 26))
+        assert second.previous_closure_id == first.id
+        assert second.adjustment_base_amount == Decimal("20")
+        post_charge_closure(second)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")

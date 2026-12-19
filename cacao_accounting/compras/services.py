@@ -43,7 +43,6 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
-    ImportLandedCostChargeClosure,
     ImportLandedCostItem,
     Item,
     Party,
@@ -4308,16 +4307,6 @@ def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCos
     )
     total = Decimal("0")
     for charge in charges:
-        closed = database.session.execute(
-            database.select(ImportLandedCostChargeClosure.id)
-            .where(
-                ImportLandedCostChargeClosure.charge_id == charge.id,
-                ImportLandedCostChargeClosure.docstatus == 1,
-            )
-            .limit(1)
-        ).scalar_one_or_none()
-        if closed:
-            raise ValueError(_("El cargo ya tiene su facturación cerrada."))
         item_code = request.form.get(f"item_code_{charge.id}", "").strip()
         item = database.session.execute(
             database.select(Item).where(

@@ -4230,12 +4230,9 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
     if landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
         abort(409, description=_("Se requiere un expediente aprobado y vinculado a una orden para facturar sus cargos."))
     all_charges = _get_import_landed_cost_charges(landed_cost.id)
-    closed_charge_ids = set(
-        database.session.execute(
-            database.select(ImportLandedCostChargeClosure.charge_id).where(ImportLandedCostChargeClosure.docstatus == 1)
-        ).scalars()
-    )
-    pending_charges = [charge for charge in all_charges if charge.supplier_id and str(charge.id) not in closed_charge_ids]
+    # Una factura tardía sigue siendo vinculable después de un cierre: el
+    # siguiente cierre contabiliza únicamente la diferencia adicional.
+    pending_charges = [charge for charge in all_charges if charge.supplier_id]
     suppliers: dict[str, str] = {}
     for charge in pending_charges:
         supplier = database.session.get(Party, charge.supplier_id)
