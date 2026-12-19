@@ -29872,8 +29872,89 @@ msgstr "The charge invoice must be linked to an approved shipment file in the sa
 msgid "El tratamiento contable del cargo de importación no es válido."
 msgstr "The accounting treatment for the import charge is invalid."
 
+msgid "Seleccione el tratamiento contable del cargo de importación."
+msgstr "Select the accounting treatment for the import charge."
+
+msgid "Seleccione tratamiento"
+msgstr "Select treatment"
+
+msgid "Documento de origen"
+msgstr "Source document"
+
+msgid "Seleccione una orden de compra como origen para los costos de importación."
+msgstr "Select a purchase order as the source of the import costs."
+
+msgid "Presupuesto, confirmado y facturado"
+msgstr "Budgeted, confirmed and invoiced"
+
+msgid "Presupuestado"
+msgstr "Budgeted"
+
+msgid "Confirmado"
+msgstr "Confirmed"
+
+msgid "Facturado"
+msgstr "Invoiced"
+
+msgid "La factura del cargo no coincide con la compañía, el expediente o el proveedor."
+msgstr "The charge invoice does not match the company, shipment file or supplier."
+
+msgid "La factura del cargo no tiene una moneda o tasa válida para el cierre."
+msgstr "The charge invoice does not have a valid currency or exchange rate for closing."
+
+msgid "El cargo debe pertenecer a un expediente de importación aprobado."
+msgstr "The charge must belong to an approved import shipment file."
+
+msgid "El cierre del cargo requiere la moneda funcional de la compañía."
+msgstr "Closing the charge requires the company's functional currency."
+
+msgid "El cargo requiere una tasa de cambio válida para el cierre."
+msgstr "The charge requires a valid exchange rate for closing."
+
 msgid "El cargo no capitalizable requiere una cuenta contable activa de detalle de la misma compañía."
 msgstr "A non-capitalizable charge requires an active detail account in the same company."
 
 msgid "El cargo no pertenece a un expediente de importación vigente."
 msgstr "The charge does not belong to a valid import shipment file."
+
+msgid "El cierre requiere recibir la totalidad de la mercancía del expediente."
+msgstr "Closing requires receiving the full merchandise of the shipment file."
+
+msgid "El cierre requiere una recepción contabilizada del expediente."
+msgstr "Closing requires a posted receipt for the shipment file."
+
+msgid "Falta la cuenta de costo del artículo para ajustar unidades ya consumidas."
+msgstr "The item cost account is missing to adjust already consumed units."
+
+msgid "Ajuste de costo facturado"
+msgstr "Invoiced cost adjustment"
+
+msgid "El cierre no pertenece a un expediente de importación válido."
+msgstr "The closure does not belong to a valid import shipment file."
+
+msgid "Solo se puede contabilizar un cierre en borrador."
+msgstr "Only a draft closure can be posted."
+
+msgid "El cierre debe pertenecer a un expediente aprobado de la misma compañía."
+msgstr "The closure must belong to an approved shipment file of the same company."
+
+msgid "El cierre requiere la moneda funcional de la compañía."
+msgstr "The closure requires the company functional currency."
+
+msgid "El costo de importación requiere una orden de compra."
+msgstr "Import costs require a purchase order."
+
+msgid "Cierre de facturación contabilizado correctamente."
+msgstr "Billing closure posted successfully."
+
+msgid "El cargo no tiene nuevas facturas pendientes de cierre."
+msgstr "The charge has no new invoices pending closure."
+
+msgid "El cargo ya tiene su facturación cerrada."
+msgstr "The charge billing is already closed."
+
+msgid "Cierre de facturación"
+msgstr "Billing closure"
+
+msgid "Cerrar facturación"
+msgstr "Close billing"
