@@ -4266,7 +4266,7 @@ def compras_import_landed_cost_submit(landed_cost_id: str):
         database.session.rollback()
         flash_error(exc)
         return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
-    flash(_("Costo de importacion aprobado y contabilizado."), "success")
+    flash(_("Costo de importacion aprobado."), "success")
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
 
 

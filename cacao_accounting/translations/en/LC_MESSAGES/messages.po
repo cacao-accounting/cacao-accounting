@@ -12800,8 +12800,8 @@ msgid "Costo de Importacion"
 msgstr "Import Cost"
 
 #: cacao_accounting/compras/routes.py:3567
-msgid "Costo de importacion aprobado y contabilizado."
-msgstr "Import cost approved and accounted for."
+msgid "Costo de importacion aprobado."
+msgstr "Import cost approved."
 
 #: cacao_accounting/compras/routes.py:3597
 msgid "Solicitud de cancelacion enviada para aprobación."
