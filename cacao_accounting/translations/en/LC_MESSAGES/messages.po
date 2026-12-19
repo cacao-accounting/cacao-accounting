@@ -29958,3 +29958,12 @@ msgstr "Billing closure"
 
 msgid "Cerrar facturación"
 msgstr "Close billing"
+
+msgid "Solo se puede anular un cierre contabilizado."
+msgstr "Only a posted closure can be cancelled."
+
+msgid "Cierre de facturación anulado correctamente."
+msgstr "Billing closure cancelled successfully."
+
+msgid "Anular cierre"
+msgstr "Cancel closure"
