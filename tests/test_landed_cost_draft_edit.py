@@ -119,11 +119,11 @@ def landed_cost_edit_scenario():
                 purchase_invoice_id=factura.id,
                 item_code="ART01",
                 item_name="Articulo importado",
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
                 uom="UND",
                 rate=Decimal("100"),
-                amount=Decimal("100"),
+                amount=Decimal("200"),
             )
         )
         database.session.flush()
@@ -186,7 +186,9 @@ def landed_cost_edit_scenario():
         database.session.commit()
         landed_id = registro.id
         landed_version = registro.version
-    yield app, {"landed": landed_id, "version": landed_version}
+        invoice_id = factura.id
+        invoice_line_id = factura_linea.id
+    yield app, {"landed": landed_id, "version": landed_version, "invoice": invoice_id, "invoice_line": invoice_line_id}
     with app.app_context():
         database.session.remove()
         database.engine.dispose()
@@ -233,9 +235,13 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         "item_uom_0": "UND",
         "item_rate_0": "100",
         "item_amount_0": "200",
+        "item_source_type_0": "purchase_invoice",
+        "item_source_id_0": ids["invoice"],
+        "item_source_item_id_0": ids["invoice_line"],
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "20",
+        "charge_accounting_treatment_0": "capitalizable_inventory_cost",
     }
     response = _client(application).post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
     assert response.status_code == 302
@@ -255,11 +261,24 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         nuevas_ids = {item.id for item in nuevas}
         relaciones_activas = [relation for relation in relaciones if relation.status == "active"]
         relaciones_revertidas = [relation for relation in relaciones if relation.status == "reverted"]
-        assert relaciones_activas
+        assert len(relaciones_activas) == 1
         assert {rel.target_item_id for rel in relaciones_activas} == nuevas_ids
         assert all(rel.target_item_id != anterior_id for rel in relaciones_activas)
         assert any(rel.target_item_id == anterior_id for rel in relaciones_revertidas)
         assert sum(item.qty for item in nuevas) == Decimal("2")
+
+
+def test_edicion_muestra_referencia_original_de_cada_linea(landed_cost_edit_scenario):
+    """The browser receives the source identity needed to preserve provenance."""
+    application, ids = landed_cost_edit_scenario
+    response = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}/edit")
+
+    assert response.status_code == 200
+    lines = _transaction_config(response.get_data(as_text=True))["initialLines"]
+    assert len(lines) == 1
+    assert lines[0]["source_type"] == "purchase_invoice"
+    assert lines[0]["source_id"] == ids["invoice"]
+    assert lines[0]["source_item_id"] == ids["invoice_line"]
 
 
 def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
@@ -278,9 +297,13 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
         "item_uom_0": "UND",
         "item_rate_0": "100",
         "item_amount_0": "200",
+        "item_source_type_0": "purchase_invoice",
+        "item_source_id_0": ids["invoice"],
+        "item_source_item_id_0": ids["invoice_line"],
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "20",
+        "charge_accounting_treatment_0": "capitalizable_inventory_cost",
     }
 
     response = client.post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)

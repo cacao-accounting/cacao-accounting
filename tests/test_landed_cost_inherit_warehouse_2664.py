@@ -16,6 +16,7 @@ from cacao_accounting.database import (
     ImportLandedCostItem,
     Item,
     PurchaseInvoice,
+    PurchaseInvoiceItem,
     Warehouse,
     WarehouseCompanyAccount,
     database,
@@ -80,13 +81,25 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
         )
         database.session.add(invoice)
         database.session.flush()
+        invoice_item = PurchaseInvoiceItem(
+            purchase_invoice_id=invoice.id,
+            item_code=item.code,
+            item_name=item.name,
+            qty=2,
+            qty_in_base_uom=2,
+            uom="UND",
+            rate=10,
+            amount=20,
+        )
+        database.session.add(invoice_item)
+        database.session.flush()
         document = ImportLandedCost(
             company="cacao",
             posting_date=date(2026, 5, 15),
             document_date=date(2026, 5, 15),
             document_type="import_landed_cost",
             allocation_method="by_value",
-            purchase_invoice_id=None,
+            purchase_invoice_id=invoice.id,
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=1,
@@ -102,6 +115,9 @@ def test_linea_landed_cost_hereda_bodega_default_del_item_y_resuelve_inventario(
                 "item_qty_0": "2",
                 "item_uom_0": "UND",
                 "item_rate_0": "10",
+                "item_source_type_0": "purchase_invoice",
+                "item_source_id_0": invoice.id,
+                "item_source_item_id_0": invoice_item.id,
             },
         ):
             _save_import_landed_cost_items(document)

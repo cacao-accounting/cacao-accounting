@@ -3903,6 +3903,7 @@ def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
                 "rate": str(item.rate or ""),
                 "amount": str(item.amount or ""),
                 "warehouse": item.warehouse or "",
+                **get_target_line_source("import_landed_cost", item.id),
             }
             for item in items
         ],

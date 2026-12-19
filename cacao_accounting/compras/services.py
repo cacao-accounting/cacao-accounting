@@ -5339,8 +5339,6 @@ def _apply_import_landed_cost_edit(registro: ImportLandedCost):
         Decimal("0"),
     )
     total_charges = _save_import_landed_cost_charges(registro)
-    if registro.purchase_invoice_id:
-        _link_landed_cost_to_invoice(registro, registro.purchase_invoice_id, company)
     total_charge_base_amount = sum(
         (
             Decimal(str(charge.base_amount or "0"))
