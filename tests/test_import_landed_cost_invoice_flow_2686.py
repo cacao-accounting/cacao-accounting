@@ -1386,6 +1386,22 @@ def test_pantalla_permite_varias_facturas_parciales_del_mismo_cargo(entorno_cont
         assert len(items) == 2
         assert {item.import_landed_cost_charge_id for item in items} == {ids["charge_id"]}
         assert sum(item.base_amount for item in items) == Decimal("100.00")
+        landed_supplier_id = database.session.get(ImportLandedCost, ids["landed_cost_id"]).supplier_id
+
+    response = client.post(
+        f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+        data={
+            "supplier_id": landed_supplier_id,
+            "supplier_invoice_no": "FRT-PART-3",
+            "posting_date": FECHA.isoformat(),
+            "transaction_currency": "NIO",
+            "include_charge": ids["charge_id"],
+            f"item_code_{ids['charge_id']}": ids["service_code"],
+            f"amount_{ids['charge_id']}": "10",
+        },
+    )
+    assert response.status_code == 200
+    assert "solo puede incluir cargos vigentes del proveedor" in response.get_data(as_text=True)
 
 
 def _flujo_cierre_contabilizado(
@@ -1717,3 +1733,56 @@ def test_anular_cierre_con_costo_consumido(entorno_contable_aislado):
         book: Decimal("20") for book in expense_after
     }
     assert expense_restored == expense_before
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("docstatus", "no coincide con el expediente aprobado"),
+        ("supplier", "no coincide con el expediente aprobado"),
+        ("company", "no coincide con el expediente aprobado"),
+        ("order", "no coincide con el expediente aprobado"),
+        ("qty", "excede la cantidad aprobada"),
+    ],
+)
+def test_recepcion_rechaza_expediente_incoherente(entorno_contable_aislado, mutation, message):
+    """A receipt can only capitalize its own approved shipment."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        CalculationContextBuilderError,
+        _receipt_landed_cost_costs,
+    )
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        landed_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        supplier = database.session.get(Party, landed.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
+        qty = Decimal("11") if mutation == "qty" else Decimal("10")
+        receipt, receipt_item = _partial_receipt_for_landed_item(
+            landed, landed_item, supplier, warehouse, date(2026, 5, 15), qty, qty * Decimal("10")
+        )
+        if mutation == "docstatus":
+            landed.docstatus = 0
+        elif mutation == "supplier":
+            receipt.supplier_id = database.session.get(ImportLandedCostCharge, ids["charge_id"]).supplier_id
+        elif mutation == "company":
+            database.session.add(
+                Entity(
+                    code="OTRA2686",
+                    name="Otra",
+                    company_name="Otra SA",
+                    tax_id="T-OTRA-2686",
+                    currency="NIO",
+                    enabled=True,
+                )
+            )
+            database.session.flush()
+            receipt.company = "OTRA2686"
+        elif mutation == "order":
+            receipt.purchase_order_id = None
+        with pytest.raises(CalculationContextBuilderError, match=message):
+            _receipt_landed_cost_costs(receipt, [receipt_item])
