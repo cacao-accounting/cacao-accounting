@@ -2960,6 +2960,11 @@ class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[na
     invoiced_base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
     adjustment_base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
 
+    @property
+    def document_type(self) -> str:
+        """The closure belongs to the import landed cost document family."""
+        return "import_landed_cost"
+
 
 # <---------------------------------------------------------------------------------------------> #
 # Sales — Ventas y Cuentas por Cobrar.

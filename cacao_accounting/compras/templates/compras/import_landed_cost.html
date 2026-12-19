@@ -127,6 +127,13 @@
             {{ cierre.posting_date }} · {{ _('Contabilizado') if cierre.docstatus == 1 else _('Borrador') }} ·
             {{ format_money_with_currency(cierre.adjustment_base_amount, cierre.base_currency) }}
           </div>
+          {% if cierre.docstatus == 1 %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_cancel', landed_cost_id=registro.id, closure_id=cierre.id) }}" class="mt-1">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" class="form-control form-control-sm" name="reason" placeholder="{{ _('Motivo de anulación') }}" required>
+            <button type="submit" class="btn btn-sm btn-outline-danger mt-1">{{ _('Anular cierre') }}</button>
+          </form>
+          {% endif %}
           {% endfor %}
           {% if registro.docstatus == 1 and cargo.supplier_id %}
           <form method="post" action="{{ url_for('compras.compras_import_landed_cost_close_billing', landed_cost_id=registro.id, charge_id=cargo.id) }}">

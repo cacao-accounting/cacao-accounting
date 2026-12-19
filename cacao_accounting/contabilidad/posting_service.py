@@ -38,6 +38,7 @@ from cacao_accounting.database import (
     GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
     Item,
     ItemAccount,
     LandedCostAllocation,
@@ -6238,6 +6239,8 @@ def _cancel_stock_movements_if_needed(
         return adjustments
     if isinstance(document, ImportLandedCost):
         return _cancel_landed_cost_valuations(document, company, voucher_type, voucher_id, cancellation_date)
+    if isinstance(document, ImportLandedCostChargeClosure):
+        return _cancel_import_landed_cost_invoice_adjustments(document, company, cancellation_date)
     if not isinstance(document, (StockEntry, PurchaseReceipt, DeliveryNote)):
         return []
 

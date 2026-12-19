@@ -4174,6 +4174,40 @@ def compras_import_landed_cost_close_billing(landed_cost_id: str, charge_id: str
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
 
 
+@compras.route(
+    "/import-landed-cost/<landed_cost_id>/closure/<closure_id>/cancel",
+    methods=["POST"],
+)
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "anular")
+def compras_import_landed_cost_closure_cancel(landed_cost_id: str, closure_id: str):
+    """Anula un cierre de facturación contabilizado y revierte su evidencia."""
+    from cacao_accounting.compras.landed_cost_closure import cancel_charge_closure
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    closure = database.session.get(ImportLandedCostChargeClosure, closure_id)
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id) if closure else None
+    if registro is None or closure is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "anular")
+    reason = (request.form.get("reason") or "").strip()
+    cancellation_date = _parse_date(request.form.get("posting_date")) or closure.posting_date or date.today()
+    try:
+        cancel_charge_closure(
+            closure,
+            reason=reason,
+            cancellation_date=cancellation_date,
+            actor_user_id=getattr(current_user, "id", None),
+        )
+        database.session.commit()
+        flash(_("Cierre de facturación anulado correctamente."), "success")
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
 @compras.route("/import-landed-cost/<landed_cost_id>/invoice", methods=["GET", "POST"])
 @modulo_activo("purchases")
 @login_required

@@ -338,3 +338,28 @@ def post_charge_closure(
     closure.docstatus = 1
     database.session.flush()
     return closure
+
+
+def cancel_charge_closure(
+    closure: ImportLandedCostChargeClosure,
+    *,
+    reason: str,
+    cancellation_date: date,
+    actor_user_id: str | None = None,
+) -> ImportLandedCostChargeClosure:
+    """Reverse a posted closure through the audited cancellation service."""
+    from cacao_accounting.contabilidad.posting_service import cancel_document
+
+    if closure.docstatus != 1:
+        raise ValueError(_("Solo se puede anular un cierre contabilizado."))
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id)
+    if charge is None:
+        raise ValueError(_("El cierre no pertenece a un expediente de importación válido."))
+    lock_document_flow_document("import_landed_cost", str(charge.import_landed_cost_id))
+    cancel_document(
+        closure,
+        reason=reason,
+        actor_user_id=actor_user_id,
+        cancellation_date=cancellation_date,
+    )
+    return closure
