@@ -23,6 +23,7 @@ from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.database import (
     AccountingPeriod,
     Accounts,
+    CacaoConfig,
     CompanyDefaultAccount,
     CompanyParty,
     Currency,
@@ -1933,3 +1934,36 @@ def test_cargo_dirigido_no_se_reparte_a_otra_linea_del_mismo_articulo(entorno_co
     ] == [(str(second_receipt_item.id), Decimal("30.00"))]
 
 
+def test_cierre_lo_aprueba_un_usuario_distinto(entorno_contable_aislado):
+    """With the independent-approver policy, the preparer cannot post the closure."""
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        env.app.config["MODO_ESCRITORIO"] = False
+        admin = database.session.get(User, ids["actor_id"])
+        database.session.add(CacaoConfig(key="approval_require_different_approver_cacao", value="true"))
+        database.session.commit()
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(admin.id)
+            session["_auth_version"] = admin.auth_version
+            session["_fresh"] = True
+
+    prepared = client.post(
+        f"/buying/import-landed-cost/{ids['landed_cost_id']}/charge/{ids['charge_id']}/closure",
+        data={"posting_date": "2026-05-25"},
+    )
+    assert prepared.status_code == 302
+    with env.app.app_context():
+        closure = database.session.execute(select(ImportLandedCostChargeClosure).filter_by(docstatus=0)).scalar_one()
+        assert str(closure.created_by) == str(admin.id)
+        closure_id = closure.id
+
+    response = client.post(
+        f"/buying/import-landed-cost/{ids['landed_cost_id']}/closure/{closure_id}/approve",
+        follow_redirects=True,
+    )
+
+    assert "usuario distinto" in response.get_data(as_text=True)
+    with env.app.app_context():
+        assert database.session.get(ImportLandedCostChargeClosure, closure_id).docstatus == 0

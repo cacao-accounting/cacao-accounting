@@ -4192,13 +4192,13 @@ def compras_import_landed_cost(landed_cost_id: str):
     )
 
 
-@compras.route("/import-landed-cost/<landed_cost_id>/charge/<charge_id>/close-billing", methods=["POST"])
+@compras.route("/import-landed-cost/<landed_cost_id>/charge/<charge_id>/closure", methods=["POST"])
 @modulo_activo("purchases")
 @login_required
 @verifica_permiso("purchases", "editar")
-def compras_import_landed_cost_close_billing(landed_cost_id: str, charge_id: str):
-    """Prepara y contabiliza el cierre de facturación de un cargo."""
-    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+def compras_import_landed_cost_closure_prepare(landed_cost_id: str, charge_id: str):
+    """Prepara el borrador del cierre de facturación de un cargo."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
 
     registro = database.session.get(ImportLandedCost, landed_cost_id)
     charge = database.session.get(ImportLandedCostCharge, charge_id)
@@ -4209,11 +4209,42 @@ def compras_import_landed_cost_close_billing(landed_cost_id: str, charge_id: str
     try:
         closure = prepare_charge_closure(charge_id, posting_date)
         if closure.docstatus == 0:
-            post_charge_closure(closure)
-            flash(_("Cierre de facturación contabilizado correctamente."), "success")
+            closure.created_by = getattr(current_user, "id", None)
+            flash(_("Cierre preparado; requiere aprobación."), "success")
         else:
             flash(_("El cargo no tiene nuevas facturas pendientes de cierre."), "info")
         database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route("/import-landed-cost/<landed_cost_id>/closure/<closure_id>/approve", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "autorizar")
+def compras_import_landed_cost_closure_approve(landed_cost_id: str, closure_id: str):
+    """Aprueba y contabiliza un cierre preparado por otro usuario si aplica."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    closure = database.session.get(ImportLandedCostChargeClosure, closure_id)
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id) if closure else None
+    if registro is None or closure is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "autorizar")
+    try:
+        if closure.docstatus != 0:
+            raise ValueError(_("Solo se puede aprobar un cierre en borrador."))
+        if ApprovalEngine.requires_different_approver(registro.company) and str(closure.created_by) == str(
+            getattr(current_user, "id", None)
+        ):
+            raise ValueError(_("El cierre debe ser aprobado por un usuario distinto de quien lo preparó."))
+        post_charge_closure(closure)
+        database.session.commit()
+        flash(_("Cierre de facturación contabilizado correctamente."), "success")
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)

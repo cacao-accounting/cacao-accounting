@@ -127,7 +127,12 @@
             {{ cierre.posting_date }} · {{ _('Contabilizado') if cierre.docstatus == 1 else _('Borrador') }} ·
             {{ format_money_with_currency(cierre.adjustment_base_amount, cierre.base_currency) }}
           </div>
-          {% if cierre.docstatus == 1 %}
+          {% if cierre.docstatus == 0 %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_approve', landed_cost_id=registro.id, closure_id=cierre.id) }}" class="mt-1">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm btn-outline-success mt-1">{{ _('Aprobar y contabilizar') }}</button>
+          </form>
+          {% elif cierre.docstatus == 1 %}
           <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_cancel', landed_cost_id=registro.id, closure_id=cierre.id) }}" class="mt-1">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="text" class="form-control form-control-sm" name="reason" placeholder="{{ _('Motivo de anulación') }}" required>
@@ -136,10 +141,10 @@
           {% endif %}
           {% endfor %}
           {% if registro.docstatus == 1 and cargo.supplier_id %}
-          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_close_billing', landed_cost_id=registro.id, charge_id=cargo.id) }}">
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_prepare', landed_cost_id=registro.id, charge_id=cargo.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="date" class="form-control form-control-sm" name="posting_date" value="{{ today }}">
-            <button type="submit" class="btn btn-sm btn-outline-primary mt-1">{{ _('Cerrar facturación') }}</button>
+            <button type="submit" class="btn btn-sm btn-outline-primary mt-1">{{ _('Preparar cierre') }}</button>
           </form>
           {% endif %}
         </td>
