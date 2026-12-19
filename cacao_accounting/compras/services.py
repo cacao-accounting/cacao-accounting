@@ -5031,7 +5031,7 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     account = database.session.get(Accounts, account_id) if account_id else None
     if account_id and (account is None or account.entity != registro.company):
         raise ValueError(_("La cuenta contable indicada no existe para la compañía."))
-    treatment = str(data.get("accounting_treatment") or "capitalizable_inventory_cost")
+    treatment = str(data.get("accounting_treatment") or "")
     _validate_import_charge_treatment(treatment, account)
 
     supplier_id = data.get("supplier_id") or None
@@ -5061,6 +5061,8 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
 
 def _validate_import_charge_treatment(treatment: str, account: Accounts | None) -> None:
     """Require a valid treatment and a detail account for non-capitalized charges."""
+    if not treatment:
+        raise ValueError(_("Seleccione el tratamiento contable del cargo de importación."))
     if treatment not in {"capitalizable_inventory_cost", "separate_tax_account"}:
         raise ValueError(_("El tratamiento contable del cargo de importación no es válido."))
     if treatment == "separate_tax_account" and (account is None or not account.active or not account.enabled or account.group):

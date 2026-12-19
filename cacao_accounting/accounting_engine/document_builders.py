@@ -1935,7 +1935,7 @@ def _build_landed_cost_tax_rules(
 
 def _landed_cost_charge_accounting_treatment(charge: ImportLandedCostCharge) -> str:
     """Return a supported accounting treatment for one confirmed charge."""
-    treatment = str(charge.accounting_treatment or "capitalizable_inventory_cost")
+    treatment = str(charge.accounting_treatment or "")
     if treatment not in {"capitalizable_inventory_cost", "separate_tax_account"}:
         raise CalculationContextBuilderError(_("El tratamiento contable del cargo de importación no es válido."))
     return treatment

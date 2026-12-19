@@ -37,6 +37,7 @@ from cacao_accounting.database import (
     DocumentTransition,
     GLEntry,
     ImportLandedCost,
+    ImportLandedCostCharge,
     ImportLandedCostItem,
     Item,
     ItemAccount,
@@ -1617,6 +1618,9 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar un costo de importacion aprobado."))
+    charges = database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document.id)).scalars()
+    if any(charge.accounting_treatment not in {"capitalizable_inventory_cost", "separate_tax_account"} for charge in charges):
+        raise PostingError(_("El tratamiento contable del cargo de importación no es válido."))
     if getattr(document, "purchase_order_id", None):
         # Los costos del expediente de embarque se reconocen cuando la
         # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,

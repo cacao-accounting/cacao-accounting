@@ -103,7 +103,8 @@
             <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_0" placeholder="{{ _('Número de documento o referencia') }}"></td>
             <td>
               <select class="form-select form-select-sm" name="charge_accounting_treatment_0">
-                <option value="capitalizable_inventory_cost" selected>{{ _('Capitalizable a inventario') }}</option>
+                <option value="" selected disabled>{{ _('Seleccione tratamiento') }}</option>
+                <option value="capitalizable_inventory_cost">{{ _('Capitalizable a inventario') }}</option>
                 <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
               </select>
             </td>
@@ -147,7 +148,8 @@ document.addEventListener('DOMContentLoaded', function() {
   ) | trim | tojson }};
   const accountingTreatmentTemplate = `
     <select class="form-select form-select-sm" name="charge_accounting_treatment___INDEX__">
-      <option value="capitalizable_inventory_cost" selected>{{ _('Capitalizable a inventario') }}</option>
+      <option value="" selected disabled>{{ _('Seleccione tratamiento') }}</option>
+      <option value="capitalizable_inventory_cost">{{ _('Capitalizable a inventario') }}</option>
       <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
     </select>`;
   document.getElementById('add-charge-row').addEventListener('click', function() {

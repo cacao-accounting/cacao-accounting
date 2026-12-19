@@ -25,6 +25,9 @@ from cacao_accounting.database import (
     Book,
     CompanyDefaultAccount,
     CompanyParty,
+    Currency,
+    DeliveryNote,
+    DeliveryNoteItem,
     DocumentRelation,
     GLEntry,
     ImportLandedCost,
@@ -614,6 +617,78 @@ def test_impuesto_recuperable_separado_no_se_capitaliza_en_recepcion_ni_en_puent
         (ids["expense_account_id"], "debit", Decimal("120"))
     ]
     assert bin_row.stock_value == Decimal("50")
+
+
+def test_cargo_nuevo_exige_clasificar_si_capitaliza_inventario(entorno_contable_aislado):
+    """An unclassified charge cannot silently increase the received stock value."""
+    from cacao_accounting.compras.services import _save_import_landed_cost_charge
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed_cost = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        assert landed_cost is not None and charge is not None
+
+        with pytest.raises(ValueError, match="Seleccione el tratamiento contable"):
+            _save_import_landed_cost_charge(
+                landed_cost,
+                {
+                    "concept": "Cargo de demora no clasificado",
+                    "amount": "25",
+                    "charge_type": "charge",
+                    "supplier_id": str(charge.supplier_id),
+                    "support_reference": "DEM-2686",
+                },
+            )
+
+        saved_charges = (
+            database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_cost.id))
+            .scalars()
+            .all()
+        )
+
+    assert len(saved_charges) == 1
+
+
+def test_cargo_sin_clasificar_no_se_trata_como_inventario(entorno_contable_aislado):
+    """A legacy unclassified charge cannot be silently capitalized during posting."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        CalculationContextBuilderError,
+        _landed_cost_charge_is_capitalizable,
+    )
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        assert charge is not None
+        charge.accounting_treatment = ""
+        with pytest.raises(CalculationContextBuilderError, match="tratamiento contable"):
+            _landed_cost_charge_is_capitalizable(charge)
+
+
+def test_expediente_no_confirma_un_cargo_sin_clasificar(entorno_contable_aislado):
+    """Approving an order shipment with an unclassified charge leaves no evidence."""
+    from cacao_accounting.contabilidad.posting_service import PostingError
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        assert landed is not None and charge is not None
+        landed.docstatus = 0
+        charge.accounting_treatment = ""
+        database.session.commit()
+
+        with audit_actor(actor.id, actor.name), approved_execution(landed, actor.id):
+            with pytest.raises(PostingError, match="tratamiento contable"):
+                submit_document(landed)
+        database.session.rollback()
+        assert database.session.get(ImportLandedCost, ids["landed_cost_id"]).docstatus == 0
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=landed.id)).scalars().all() == []
 
 
 def test_factura_final_ajusta_existencia_vendida_y_deja_resto_en_puente(entorno_contable_aislado):

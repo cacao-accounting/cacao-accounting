@@ -3924,7 +3924,7 @@ def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
                 "concept": charge.concept,
                 "amount": str(charge.amount or ""),
                 "charge_type": charge.charge_type or "",
-                "accounting_treatment": charge.accounting_treatment or "capitalizable_inventory_cost",
+                "accounting_treatment": charge.accounting_treatment or "",
                 "account_id": charge.account_id or "",
                 "supplier_id": charge.supplier_id or "",
                 "supplier_name": supplier.name if supplier else "",
