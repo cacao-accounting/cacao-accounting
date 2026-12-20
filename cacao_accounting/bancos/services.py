@@ -2122,14 +2122,17 @@ def _post_locked_petty_cash_reconciliation_adjustment(
         journal = create_journal_draft(payload, user_id=actor_id or "", commit=False)
         submit_journal(journal.id, commit=False, user_id=actor_id or "")
         # Reserva condicional: solo el primer escritor publica el ajuste.
-        resultado = database.session.execute(
-            database.update(PettyCashReconciliation)
-            .where(
-                PettyCashReconciliation.id == reconciliation.id,
-                PettyCashReconciliation.adjustment_journal_id.is_(None),
+        from cacao_accounting.internal_control_service import petty_cash_reconciliation_adjustment
+
+        with petty_cash_reconciliation_adjustment(reconciliation, str(journal.id), str(account.id)):
+            resultado = database.session.execute(
+                database.update(PettyCashReconciliation)
+                .where(
+                    PettyCashReconciliation.id == reconciliation.id,
+                    PettyCashReconciliation.adjustment_journal_id.is_(None),
+                )
+                .values(adjustment_account_id=account.id, adjustment_journal_id=str(journal.id))
             )
-            .values(adjustment_account_id=account.id, adjustment_journal_id=str(journal.id))
-        )
         actualizado = int(getattr(resultado, "rowcount", 0) or 0)
         if actualizado != 1:
             database.session.rollback()

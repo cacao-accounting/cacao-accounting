@@ -64,6 +64,9 @@ _PETTY_CASH_REPLENISHMENT_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
 _PETTY_CASH_REPLENISHMENT_SETTLEMENT: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_replenishment_settlement", default=frozenset()
 )
+_PETTY_CASH_RECONCILIATION_ADJUSTMENT: ContextVar[tuple[str, str, str] | None] = ContextVar(
+    "icfr_petty_cash_reconciliation_adjustment", default=None
+)
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
 )
@@ -342,6 +345,54 @@ def petty_cash_replenishment_settlement(replenishment: Any) -> Iterator[None]:
         yield
     finally:
         _PETTY_CASH_REPLENISHMENT_SETTLEMENT.reset(token)
+
+
+@contextmanager
+def petty_cash_reconciliation_adjustment(reconciliation: Any, journal_id: str, account_id: str) -> Iterator[None]:
+    """Authorize the one-time journal and account links for a posted reconciliation."""
+    from cacao_accounting.database import PettyCashReconciliation
+
+    if (
+        not isinstance(reconciliation, PettyCashReconciliation)
+        or not inspect(reconciliation).persistent
+        or reconciliation.docstatus != 1
+        or reconciliation.status != "conciliado"
+        or reconciliation.adjustment_journal_id
+        or not journal_id
+        or not account_id
+    ):
+        raise ValueError("A petty cash adjustment transition requires an unadjusted posted reconciliation")
+    if _PETTY_CASH_RECONCILIATION_ADJUSTMENT.get() is not None:
+        raise ValueError("A petty cash adjustment transition is already active")
+    token = _PETTY_CASH_RECONCILIATION_ADJUSTMENT.set((str(reconciliation.id), str(journal_id), str(account_id)))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_RECONCILIATION_ADJUSTMENT.reset(token)
+
+
+def _petty_cash_reconciliation_adjustment_statement_authorized(clause: Any, parameters: dict[str, Any]) -> bool:
+    """Match one conditional Core update to the exact active adjustment scope."""
+    scope = _PETTY_CASH_RECONCILIATION_ADJUSTMENT.get()
+    if scope is None or getattr(getattr(clause, "table", None), "name", None) != "petty_cash_reconciliation":
+        return False
+    reconciliation_id, journal_id, account_id = scope
+    values = _statement_values_for_parameters(clause, parameters, clause.table)
+    if set(values) != {"adjustment_account_id", "adjustment_journal_id"}:
+        return False
+    if str(values.get("adjustment_journal_id") or "") != journal_id:
+        return False
+    if str(values.get("adjustment_account_id") or "") != account_id:
+        return False
+    if _equality_target_values(clause, "id", parameters) != {reconciliation_id}:
+        return False
+    return any(
+        isinstance(criterion, BinaryExpression)
+        and getattr(criterion.left, "key", None) == "adjustment_journal_id"
+        and criterion.operator is operators.is_
+        and (getattr(criterion.right, "__visit_name__", None) == "null" or _bound_value(criterion.right, parameters) is None)
+        for criterion in getattr(clause, "_where_criteria", ())
+    )
 
 
 def _is_authorized_petty_cash_replenishment_settlement(target: Any, changed: set[str]) -> bool:
@@ -1954,6 +2005,12 @@ def _parameter_sets(multiparams: Any, params: Any) -> list[dict[str, Any]]:
 def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
     """Apply posted-parent checks to direct Core updates and deletes."""
     table = clause.table
+    if isinstance(clause, Update) and table.name == "petty_cash_reconciliation":
+        parameter_sets = _parameter_sets(multiparams, params)
+        if parameter_sets and all(
+            _petty_cash_reconciliation_adjustment_statement_authorized(clause, row) for row in parameter_sets
+        ):
+            return
     if _require_sourcing_scope(connection, clause, multiparams, params):
         return
     _reject_open_item_original_amount(table, clause, multiparams, params)
@@ -2233,11 +2290,25 @@ def _bulk_posted_predicate(table: Any, parents: dict[str, Any]) -> Any:
     return or_(*predicates) if predicates else None
 
 
+def _is_authorized_petty_cash_adjustment_bulk_update(state: Any) -> bool:
+    """Check whether a bulk update matches the active one-time adjustment scope."""
+    statement = state.statement
+    table = getattr(statement, "table", None)
+    return bool(
+        state.is_update
+        and table is not None
+        and table.name == "petty_cash_reconciliation"
+        and _petty_cash_reconciliation_adjustment_statement_authorized(statement, state.parameters or {})
+    )
+
+
 def _guard_financial_bulk(state: Any) -> None:
     """Check persisted parents before allowing a bulk financial document write."""
     statement = state.statement
     table = getattr(statement, "table", None)
     if table is None:
+        return
+    if _is_authorized_petty_cash_adjustment_bulk_update(state):
         return
     if table.name in SOURCING_LINK_TABLES and _require_sourcing_scope(
         state.session.connection(), statement, None, state.parameters or {}

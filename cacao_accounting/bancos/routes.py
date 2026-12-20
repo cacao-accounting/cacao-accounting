@@ -1803,6 +1803,7 @@ def caja_chica_gasto_lista():
             PettyCashExpense.expense_account_code,
             PettyCashExpense.company,
         ),
+        database.select(PettyCashExpense).order_by(PettyCashExpense.posting_date.desc(), PettyCashExpense.id.desc()),
     )
     fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in consulta.items if registro.petty_cash_id})
     titulo = _("Listado de Gastos de Caja Chica") + " - " + APPNAME
