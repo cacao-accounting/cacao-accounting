@@ -203,12 +203,15 @@ def persist_document_fiscal_snapshot(
         category_subtotals=category_subtotals,
     )
     canonical_lines = _fiscal_result_line_payloads(result, lines_payload)
+    gross_subtotal = subtotal
+    if any(line.included_in_price for line in result.tax_lines):
+        subtotal = result.net_goods_total
     summary_payload["subtotal"] = str(subtotal)
     summary_payload["document_tax_total"] = str(result.document_tax_total)
     summary_payload["capitalizable_tax_total"] = str(result.capitalizable_tax_total)
     summary_payload["separate_tax_total"] = str(result.separate_tax_total)
     summary_payload["withholding_total"] = str(result.withholding_total)
-    summary_payload["grand_total"] = str(subtotal + fiscal_document_payable_delta(result))
+    summary_payload["grand_total"] = str(gross_subtotal + fiscal_document_payable_delta(result))
     _delete_document_fiscal_snapshot(document_type=document_type, document_id=document_id)
     summary_row = _build_document_tax_summary(
         company=company,

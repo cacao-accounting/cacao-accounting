@@ -228,11 +228,12 @@ def _template_rule_from_item(
         include_concepts = ["goods"] + [key for key, sign in prior_concepts.items() if sign > 0]
         exclude_concepts = [key for key, sign in prior_concepts.items() if sign < 0]
     calculation_method = _template_item_method(tax)
+    rule_type = _template_item_rule_type(tax, template_item)
     return TaxRuleContext(
         rule_id=str(tax.id),
         name=str(tax.name or tax.id),
         concept=concept,
-        tax_type=_template_item_rule_type(tax, template_item),
+        tax_type=rule_type,
         calculation_method=calculation_method,
         rate=Decimal(str(tax.rate or 0)),
         amount=Decimal(str(tax.rate or 0)) if calculation_method == "fixed" else Decimal("0"),
@@ -244,7 +245,7 @@ def _template_rule_from_item(
         accounting_treatment=("capitalizable_inventory_cost" if tax.is_capitalizable else "separate_tax_account"),
         recognition_event=event_type,
         affects_inventory=bool(tax.is_capitalizable),
-        affects_document_total=not bool(template_item.is_inclusive),
+        affects_document_total=not bool(template_item.is_inclusive) or rule_type != "withholding",
         included_in_price=bool(template_item.is_inclusive),
         merge_strategy="append",
         level="transaction",

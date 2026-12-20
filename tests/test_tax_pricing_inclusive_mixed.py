@@ -238,7 +238,7 @@ def test_fiscal_engine_mixed_taxes_use_shared_inclusive_base_and_reconstructed_n
     assert amounts == {"included-10": Decimal("10.00"), "included-20": Decimal("20.00"), "additive-10": Decimal("10.00")}
     assert bases == {"included-10": Decimal("130"), "included-20": Decimal("130"), "additive-10": Decimal("100")}
     assert result.net_goods_total == Decimal("100")
-    assert result.document_tax_total == Decimal("10.00")
+    assert result.document_tax_total == Decimal("40.00")
 
     reordered_rules = [replace(rules[1], order=10), replace(rules[0], order=20), rules[2]]
     reordered_result = FiscalEngine().calculate(replace(context, tax_rules=reordered_rules))

@@ -335,7 +335,10 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         }
         for line in result.tax_lines
     ]
-    grand_total = subtotal + fiscal_document_payable_delta(result)
+    gross_subtotal = subtotal
+    if any(line.included_in_price for line in result.tax_lines):
+        subtotal = result.net_goods_total
+    grand_total = gross_subtotal + fiscal_document_payable_delta(result)
     return {
         "profile": {
             "document_type": profile.document_type,
