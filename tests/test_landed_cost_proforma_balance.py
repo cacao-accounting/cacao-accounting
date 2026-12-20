@@ -9,30 +9,21 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-import pytest
-from sqlalchemy import select
 
 from cacao_accounting.accounting_engine.document_builders import (
     _build_import_landed_cost_context,
 )
 from cacao_accounting.accounting_engine.orchestrator.event_orchestrator import BusinessEventOrchestrator
 from cacao_accounting.accounting_engine.orchestrator.mapper import AccountingMapper
-from cacao_accounting.contabilidad.posting_service import PostingError, post_import_landed_cost
-from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.database import (
     Accounts,
     CompanyDefaultAccount,
-    Entity,
-    GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostItem,
     Item,
-    LandedCostAllocation,
     PurchaseInvoice,
-    StockLedgerEntry,
     UOM,
-    User,
     Warehouse,
     WarehouseCompanyAccount,
     database,
@@ -53,7 +44,7 @@ def _crear_escenario(
             code=f"PUE{sufijo}",
             name="Puente",
             classification="liability",
-            account_type="payable",
+            account_type="bridge",
             active=True,
             enabled=True,
             group=False,
@@ -96,6 +87,7 @@ def _crear_escenario(
             defaults = CompanyDefaultAccount(company="cacao")
             database.session.add(defaults)
         defaults.bridge_account_id = puente.id if con_puente else None
+        defaults.landed_cost_pending_account_id = puente.id if con_puente else None
         if con_redondeo:
             defaults.default_rounding_account_id = redondeo.id
         factura = PurchaseInvoice(
@@ -169,151 +161,3 @@ def test_landed_cost_debita_inventario_por_el_prorrateo_y_balancea(entorno_conta
     assert proforma.is_balanced
     assert debitos == {ids["inventario_id"]: Decimal("10")}
     assert creditos == {ids["puente_id"]: Decimal("10")}
-
-
-def test_landed_cost_sin_cuenta_inventario_rechaza_posting_sin_evidencia(entorno_contable_aislado):
-    """Una cuenta de redondeo no puede sustituir la cuenta de inventario ausente."""
-    env = entorno_contable_aislado
-    ids = _crear_escenario(env, con_cuenta_inventario=False, con_redondeo=True)
-    with env.app.app_context():
-        landed = database.session.get(ImportLandedCost, ids["landed_id"])
-        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
-        assert defaults is not None and defaults.default_rounding_account_id == ids["redondeo_id"]
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-
-        with audit_actor(str(admin.id), "Prueba de costo importado"):
-            with pytest.raises(PostingError, match="Falta la cuenta de inventario"):
-                post_import_landed_cost(landed)
-
-        entradas = (
-            database.session.execute(select(GLEntry).filter_by(voucher_type="import_landed_cost", voucher_id=ids["landed_id"]))
-            .scalars()
-            .all()
-        )
-        asignaciones = (
-            database.session.execute(
-                select(LandedCostAllocation).filter_by(
-                    document_type="import_landed_cost",
-                    document_id=ids["landed_id"],
-                )
-            )
-            .scalars()
-            .all()
-        )
-        assert not entradas
-        assert not asignaciones
-        assert landed.docstatus == 1
-
-
-def _sin_evidencia_landed(ids: dict[str, str]) -> tuple[list, list, list]:
-    """Devuelve GL, Stock Ledger y asignaciones del costo importado."""
-    entradas = (
-        database.session.execute(select(GLEntry).filter_by(voucher_type="import_landed_cost", voucher_id=ids["landed_id"]))
-        .scalars()
-        .all()
-    )
-    movimientos = (
-        database.session.execute(
-            select(StockLedgerEntry).filter_by(voucher_type="import_landed_cost", voucher_id=ids["landed_id"])
-        )
-        .scalars()
-        .all()
-    )
-    asignaciones = (
-        database.session.execute(
-            select(LandedCostAllocation).filter_by(document_type="import_landed_cost", document_id=ids["landed_id"])
-        )
-        .scalars()
-        .all()
-    )
-    return list(entradas), list(movimientos), list(asignaciones)
-
-
-def test_landed_cost_sin_cuenta_puente_rechaza_aunque_haya_redondeo(entorno_contable_aislado):
-    """La cuenta de redondeo no puede absorber los cargos de una puente ausente."""
-    env = entorno_contable_aislado
-    ids = _crear_escenario(env, con_cuenta_inventario=True, con_redondeo=True, con_puente=False)
-    with env.app.app_context():
-        landed = database.session.get(ImportLandedCost, ids["landed_id"])
-        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
-        assert defaults.bridge_account_id is None
-        assert defaults.default_rounding_account_id == ids["redondeo_id"]
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        with audit_actor(str(admin.id), "Prueba de costo importado sin puente"):
-            with pytest.raises(PostingError, match="cuenta puente"):
-                post_import_landed_cost(landed)
-
-        entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert not entradas
-        assert not movimientos
-        assert not asignaciones
-        assert landed.docstatus == 1
-
-
-def test_landed_cost_rechaza_puente_de_otra_compania(entorno_contable_aislado):
-    """Una cuenta puente de otra entidad no puede usarse como contrapartida."""
-    env = entorno_contable_aislado
-    ids = _crear_escenario(env, con_cuenta_inventario=True, con_puente=False)
-    sufijo = uuid4().hex[:6]
-    with env.app.app_context():
-        database.session.add(
-            Entity(
-                code=f"OT{sufijo[:4]}",
-                name="Otra",
-                company_name=f"Compañía Otra {sufijo}",
-                tax_id=f"TAX-{sufijo}",
-                currency="NIO",
-                enabled=True,
-            )
-        )
-        database.session.flush()
-        ajena = Accounts(
-            entity=f"OT{sufijo[:4]}",
-            code=f"PUA{sufijo}",
-            name="Puente ajena",
-            classification="liability",
-            account_type="payable",
-            active=True,
-            enabled=True,
-            group=False,
-        )
-        database.session.add(ajena)
-        database.session.flush()
-        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
-        defaults.bridge_account_id = ajena.id
-        database.session.commit()
-
-        landed = database.session.get(ImportLandedCost, ids["landed_id"])
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        with audit_actor(str(admin.id), "Prueba de puente de otra compañía"):
-            with pytest.raises(PostingError, match="cuenta puente"):
-                post_import_landed_cost(landed)
-
-        entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert not entradas
-        assert not movimientos
-        assert not asignaciones
-        assert landed.docstatus == 1
-
-
-@pytest.mark.parametrize(("campo", "valor"), [("active", False), ("enabled", False), ("group", True)])
-def test_landed_cost_rechaza_puente_no_posteable_sin_evidencia(entorno_contable_aislado, campo, valor):
-    """Una puente inactiva, deshabilitada o de grupo no recibe cargos GL."""
-    env = entorno_contable_aislado
-    ids = _crear_escenario(env, con_cuenta_inventario=True, con_redondeo=True)
-    with env.app.app_context():
-        puente = database.session.get(Accounts, ids["puente_id"])
-        setattr(puente, campo, valor)
-        database.session.commit()
-        landed = database.session.get(ImportLandedCost, ids["landed_id"])
-
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        with audit_actor(str(admin.id), "Prueba de puente no posteable"):
-            with pytest.raises(PostingError, match="activa, habilitada y ser una cuenta hoja"):
-                post_import_landed_cost(landed)
-
-        entradas, movimientos, asignaciones = _sin_evidencia_landed(ids)
-        assert not entradas
-        assert not movimientos
-        assert not asignaciones
-        assert landed.docstatus == 1

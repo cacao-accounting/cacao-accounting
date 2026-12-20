@@ -508,6 +508,20 @@ def configuracion_valuacion_inventario():
     )
 
 
+def _tax_account_labels(taxes: list[Tax]) -> dict[str, str]:
+    """Build readable chart-of-account labels for the tax list."""
+    account_ids = {tax.account_id for tax in taxes if tax.account_id}
+    if not account_ids:
+        return {}
+    account_rows = database.session.execute(
+        database.select(Accounts.id, Accounts.code, Accounts.name).where(Accounts.id.in_(account_ids))
+    ).all()
+    return {
+        account_id: f"{code} - {name}" if code and name else name or code or account_id
+        for account_id, code, name in account_rows
+    }
+
+
 @admin.route("/settings/taxes", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -553,7 +567,12 @@ def lista_impuestos():
         flash(_("Impuesto o cargo creado correctamente."), "success")
         return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
     taxes = database.session.execute(database.select(Tax).order_by(Tax.name)).scalars().all()
-    return render_template("admin/taxes.html", taxes=taxes, titulo=_("Impuestos y Cargos"))
+    return render_template(
+        "admin/taxes.html",
+        taxes=taxes,
+        account_labels=_tax_account_labels(taxes),
+        titulo=_("Impuestos y Cargos"),
+    )
 
 
 @admin.route("/settings/tax-templates", methods=["GET", "POST"])
@@ -730,6 +749,7 @@ def _tax_rule_form_state(rule: Any, form: Any) -> SimpleNamespace:
     )
 
 
+@admin.route("/tax-rules", methods=["GET", "POST"])
 @admin.route("/settings/tax-rules", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -740,7 +760,7 @@ def lista_reglas_fiscales():
     editing_rule = get_tax_rule(editing_rule_id) if editing_rule_id else None
     if request.method == "POST":
         try:
-            rule = create_tax_rule(request.form)
+            create_tax_rule(request.form)
             database.session.commit()
         except TaxRuleServiceError as exc:
             database.session.rollback()
@@ -748,9 +768,33 @@ def lista_reglas_fiscales():
             editing_rule = _tax_rule_form_state(editing_rule, request.form)
         else:
             flash(_("Regla fiscal creada correctamente."), "success")
-            return redirect(url_for("admin.lista_reglas_fiscales", edit=rule.id))
+            return redirect(url_for("admin.lista_reglas_fiscales"))
+    search_name = request.args.get("name", "").strip()
+    search_concept = request.args.get("concept", "").strip()
     rules = list_tax_rules()
-    return render_template("admin/tax_rules.html", rules=rules, editing_rule=editing_rule)
+    if search_name:
+        rules = [rule for rule in rules if search_name.casefold() in (rule.name or "").casefold()]
+    if search_concept:
+        rules = [rule for rule in rules if search_concept.casefold() in (rule.concept or "").casefold()]
+    company_codes = {rule.company for rule in rules if rule.company}
+    company_currencies = {}
+    if company_codes:
+        entities = database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes))).scalars().all()
+        company_currencies = {entity.code: entity.currency or "" for entity in entities}
+    rule_currencies = {rule.id: rule.currency or company_currencies.get(rule.company, "") for rule in rules}
+    accounts = database.session.execute(database.select(Accounts).order_by(Accounts.entity, Accounts.code)).scalars().all()
+    account_labels = {str(account.id): f"{account.code} - {account.name}" for account in accounts}
+    return render_template(
+        "admin/tax_rules.html",
+        rules=rules,
+        editing_rule=editing_rule,
+        show_form=bool(editing_rule or request.args.get("new") == "1" or request.method == "POST"),
+        search_name=search_name,
+        search_concept=search_concept,
+        rule_currencies=rule_currencies,
+        accounts=accounts,
+        account_labels=account_labels,
+    )
 
 
 def _party_group_type_change_blocked(group: PartyGroup, submitted_type: str) -> bool:
@@ -1048,7 +1092,17 @@ def editar_regla_fiscal(rule_id: str):
             flash(_("Regla fiscal actualizada correctamente."), "success")
             return redirect(url_for("admin.editar_regla_fiscal", rule_id=rule.id))
     rules = list_tax_rules()
-    return render_template("admin/tax_rules.html", rules=rules, editing_rule=form_state or rule)
+    accounts = database.session.execute(database.select(Accounts).order_by(Accounts.entity, Accounts.code)).scalars().all()
+    account_labels = {str(account.id): f"{account.code} - {account.name}" for account in accounts}
+    return render_template(
+        "admin/tax_rules.html",
+        rules=rules,
+        editing_rule=form_state or rule,
+        show_form=True,
+        rule_currencies={listed_rule.id: listed_rule.currency or "" for listed_rule in rules},
+        accounts=accounts,
+        account_labels=account_labels,
+    )
 
 
 @admin.route("/settings/tax-rules/<rule_id>/deactivate", methods=["POST"])

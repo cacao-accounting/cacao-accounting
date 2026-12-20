@@ -318,7 +318,7 @@ def bancos_pago_lista():
 @login_required
 def bancos_conciliacion_facturas_pagos():
     """Interfaz dedicada para aplicar pagos existentes contra facturas."""
-    from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
+    from cacao_accounting.company_context import get_active_company
 
     http_status = 200
     if request.method == "POST":
@@ -349,11 +349,20 @@ def bancos_conciliacion_facturas_pagos():
             database.session.rollback()
             raise
 
+    companies = _reconciliation_companies()
+    company_labels = dict(companies)
+    preferred_company = get_active_company(request.args.get("company"))
+    initial_company = preferred_company if preferred_company in company_labels else ""
+    if not initial_company and companies:
+        initial_company = companies[0][0]
+
     return (
         render_template(
             "bancos/conciliacion_facturas_pagos.html",
             titulo=_("Conciliación Facturas/Pagos") + " - " + APPNAME,
-            companies=obtener_lista_entidades_por_id_razonsocial(),
+            companies=companies,
+            initial_company=initial_company,
+            initial_company_label=company_labels.get(initial_company, ""),
         ),
         http_status,
     )
@@ -549,10 +558,12 @@ def bancos_conciliacion_bancaria():
         )
         transactions = database.session.execute(query.order_by(BankTransaction.posting_date)).scalars().all()
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
+    transaction_currencies = _bank_transaction_currency_map(transactions)
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
+        transaction_currencies=transaction_currencies,
         suggestions=suggestions,
         company=company,
         companies=companies,
@@ -567,6 +578,17 @@ def _reconciliation_companies() -> list[tuple[str, str]]:
     if scope is not None:
         query = query.where(Entity.code.in_(scope))
     return [(fila[0], fila[1] or fila[0]) for fila in database.session.execute(query).all()]
+
+
+def _bank_transaction_currency_map(transactions: list[BankTransaction]) -> dict[str, str | None]:
+    """Return the configured currency for each transaction's bank account."""
+    account_ids = {transaction.bank_account_id for transaction in transactions if transaction.bank_account_id}
+    if not account_ids:
+        return {}
+    rows = database.session.execute(
+        database.select(BankAccount.id, BankAccount.currency).where(BankAccount.id.in_(account_ids))
+    ).all()
+    return dict(rows)
 
 
 @bancos.route("/bank-reconciliation/<bank_account_id>")
@@ -588,10 +610,12 @@ def bancos_conciliacion_bancaria_cuenta(bank_account_id: str):
         .all()
     )
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
+    transaction_currencies = _bank_transaction_currency_map(transactions)
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
+        transaction_currencies=transaction_currencies,
         suggestions=suggestions,
         company=bank_account.company,
         companies=_reconciliation_companies(),
@@ -834,7 +858,16 @@ def bancos_nota_debito_nueva():
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
     if request.method == "POST":
-        return bancos_pago_nuevo()
+        response = _create_payment_from_request()
+        if response is not None:
+            return response
+        return render_template(
+            "bancos/nota_nueva.html",
+            titulo=_("Nueva Nota de Débito Bancario") + " - " + APPNAME,
+            payment_type="debit_note",
+            companies=obtener_lista_entidades_por_id_razonsocial(),
+            draft_payload=_transfer_draft_payload(),
+        )
 
     return render_template(
         "bancos/nota_nueva.html",
@@ -852,7 +885,16 @@ def bancos_nota_credito_nueva():
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
     if request.method == "POST":
-        return bancos_pago_nuevo()
+        response = _create_payment_from_request()
+        if response is not None:
+            return response
+        return render_template(
+            "bancos/nota_nueva.html",
+            titulo=_("Nueva Nota de Crédito Bancario") + " - " + APPNAME,
+            payment_type="credit_note",
+            companies=obtener_lista_entidades_por_id_razonsocial(),
+            draft_payload=_transfer_draft_payload(),
+        )
 
     return render_template(
         "bancos/nota_nueva.html",
@@ -1314,9 +1356,10 @@ def caja_chica_lista():
     vales_abiertos = {pc.id: petty_cash_open_vouchers_total(pc) for pc in registros}
     esperados = {pc.id: (saldos[pc.id] - vales_abiertos[pc.id] if saldos[pc.id] is not None else None) for pc in registros}
     pendientes = {pc.id: petty_cash_pending_replenishment_total(pc) for pc in registros}
-    responsables = {
-        pc.custodian_id: (database.session.get(User, pc.custodian_id).name if pc.custodian_id else None) for pc in registros
-    }
+    responsables = {}
+    for pc in registros:
+        custodian = database.session.get(User, pc.custodian_id) if pc.custodian_id else None
+        responsables[pc.custodian_id] = (custodian.name or custodian.user) if custodian else None
     titulo = _("Listado de Cajas Chicas") + " - " + APPNAME
     return render_template(
         "bancos/caja_chica_lista.html",
@@ -1436,15 +1479,30 @@ def caja_chica_editar(pc_id):
     formulario = FormularioCajaChica(
         name=registro.name,
         company=registro.company,
+        account_id=registro.account_id,
         currency=registro.currency,
+        custodian_id=registro.custodian_id,
+        float_amount=str(registro.float_amount or 0),
+        overdraft_limit=str(registro.overdraft_limit or 0),
+        notes=registro.notes,
     )
     formulario.company.choices = [(code, code) for code in _cash_company_codes()]
     formulario.currency.choices = [("", "")] + obtener_lista_monedas()
     usuarios = [
         (str(u.id), u.name or u.user) for u in database.session.execute(database.select(User).filter_by(active=True)).scalars()
     ]
+    cuenta = database.session.get(Accounts, registro.account_id) if registro.account_id else None
+    responsable = database.session.get(User, registro.custodian_id) if registro.custodian_id else None
     titulo = _("Editar Caja Chica") + " - " + APPNAME
-    return render_template(BANCOS_CAJA_CHICA_NUEVO_HTML, form=formulario, registro=registro, usuarios=usuarios, titulo=titulo)
+    return render_template(
+        BANCOS_CAJA_CHICA_NUEVO_HTML,
+        form=formulario,
+        registro=registro,
+        usuarios=usuarios,
+        cuenta=cuenta,
+        responsable=responsable,
+        titulo=titulo,
+    )
 
 
 @bancos.route("/petty-cash/<pc_id>/default", methods=["POST"])
@@ -1666,7 +1724,7 @@ def caja_chica_vale_editar(v_id):
 
     formulario.delivered_to.data = voucher.delivered_to
     formulario.concept.data = voucher.concept
-    formulario.amount.data = str(voucher.amount)
+    formulario.amount.data = f"{voucher.amount or 0:.2f}"
     formulario.comments.data = voucher.comments
     return render_template(
         BANCOS_CAJA_CHICA_VALE_NUEVO_HTML,
@@ -1823,7 +1881,7 @@ def _prefill_expense_form_from_voucher(formulario, voucher) -> None:
     formulario.voucher_id.data = voucher.id
     formulario.beneficiary.data = voucher.delivered_to
     formulario.concept.data = voucher.concept
-    formulario.amount.data = str(voucher.amount)
+    formulario.amount.data = f"{voucher.amount or 0:.2f}"
     formulario.cost_center_code.data = voucher.cost_center_code
     formulario.unit_code.data = voucher.unit_code
     formulario.project_code.data = voucher.project_code

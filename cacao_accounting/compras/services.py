@@ -7,7 +7,7 @@ import json
 
 from datetime import date
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from logging import getLogger
 
@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm.exc import StaleDataError
 
 from cacao_accounting.exceptions import flash_error
+from cacao_accounting.accounting_engine.common.fiscal import affects_inventory_from_treatment
 from cacao_accounting.numbers import coerce_decimal, quantize_base_rate, quantize_exchange_rate, quantize_scale
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.cache import invalidate_cache
@@ -42,8 +43,11 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
+    ImportLandedCostChargeTarget,
     ImportLandedCostItem,
     Item,
+    LandedCostAllocation,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -183,6 +187,10 @@ DOCUMENT_REQUIRES_LINE_MSG = _l("El documento requiere al menos una línea.")
 
 SOLICITUD_CANCELACION_PENDIENTE_MSG = _l("Solicitud de cancelación enviada para aprobación (Pendiente de Cancelación).")
 
+_IDEMPOTENCY_KEY_LENGTH_ERROR = _l("La clave de idempotencia debe contener entre 1 y 128 caracteres.")
+_IDEMPOTENCY_KEY_REUSE_ERROR = _l("La clave de idempotencia ya se usó con datos distintos.")
+_IDEMPOTENCY_CREATED_PREFIX = "created|"
+
 
 COMPRAS_FACTURA_COMPRA_DEVOLUCION_LISTA_HTML = "compras/factura_compra_devolucion_lista.html"
 
@@ -268,6 +276,207 @@ def _landed_cost_snapshot(form: Any = None, source: Any = None) -> str | None:
         if amount < 0:
             raise ValueError(_("Los landed costs estimados no pueden ser negativos."))
     return json.dumps(charges, ensure_ascii=False, separators=(",", ":"))
+
+
+def parse_landed_cost_estimates(raw: str | None) -> list[dict[str, str]]:
+    """Read informational estimates without trusting historical JSON content."""
+    if not raw:
+        return []
+    try:
+        rows = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(rows, list):
+        return []
+    estimates = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("concept"):
+            continue
+        estimate: dict[str, Any] = {
+            "concept": str(row["concept"]),
+            "amount": str(row.get("amount", "0")),
+            "currency": str(row.get("currency") or ""),
+        }
+        if row.get("discarded"):
+            estimate["discarded"] = True
+            estimate["reason"] = str(row.get("discard_reason") or "")
+        estimates.append(estimate)
+    return estimates
+
+
+def compare_landed_cost_amounts(
+    estimates: list[dict[str, str]],
+    charges: list[ImportLandedCostCharge],
+    invoices: Sequence[tuple[PurchaseInvoiceItem, PurchaseInvoice, ImportLandedCostCharge]],
+    currency: str,
+    *,
+    confirmed: bool,
+) -> list[dict[str, Any]]:
+    """Compare informational budgets with confirmed and invoiced amounts by currency."""
+    totals: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(concept: str, currency_code: str, field: str, amount: Any) -> None:
+        try:
+            value = Decimal(str(amount))
+        except (InvalidOperation, ValueError, TypeError):
+            return
+        if not value.is_finite():
+            return
+        key = (concept.strip().casefold(), currency_code)
+        row = totals.setdefault(
+            key,
+            {
+                "concept": concept.strip(),
+                "currency": currency_code,
+                "budget": Decimal("0"),
+                "confirmed": Decimal("0"),
+                "billed": Decimal("0"),
+            },
+        )
+        row[field] += value
+
+    for estimate in estimates:
+        if estimate.get("discarded"):
+            continue
+        add(estimate["concept"], estimate["currency"] or currency, "budget", estimate["amount"])
+    if confirmed:
+        for charge in charges:
+            add(charge.concept, currency, "confirmed", charge.amount)
+    for item, invoice, charge in invoices:
+        add(charge.concept, invoice.transaction_currency or currency, "billed", item.amount)
+    return list(totals.values())
+
+
+def discard_landed_cost_estimate(order: PurchaseOrder, index: int, reason: str) -> None:
+    """Mark one informational estimate as discarded while keeping its original values."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError(_("Indique el motivo para descartar el estimado."))
+    try:
+        rows = json.loads(order.landed_cost_estimates_json or "[]")
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(_("Los estimados de la orden no se pueden leer.")) from exc
+    if not isinstance(rows, list) or index < 0 or index >= len(rows) or not isinstance(rows[index], dict):
+        raise ValueError(_("El estimado indicado no existe."))
+    before = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    rows[index]["discarded"] = True
+    rows[index]["discard_reason"] = reason
+    order.landed_cost_estimates_json = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    log_update(
+        order,
+        before={"landed_cost_estimates_json": before},
+        after={"landed_cost_estimates_json": order.landed_cost_estimates_json},
+    )
+
+
+def _landed_cost_allocation_details(allocation: LandedCostAllocation) -> list[dict[str, Any]]:
+    """Read one allocation's audit details without trusting historical JSON."""
+    try:
+        details = json.loads(allocation.allocation_detail_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(details, list):
+        return []
+    return [detail for detail in details if isinstance(detail, dict)]
+
+
+def _landed_cost_allocation_entries(allocation) -> list[tuple[str, Decimal, str]]:
+    """Extract the funded charge details stored in one landed-cost allocation."""
+    entries = []
+    for detail in _landed_cost_allocation_details(allocation):
+        charge_id = str(detail.get("source_rule_id") or "")
+        amount = Decimal(str(detail.get("amount") or "0"))
+        if charge_id and amount:
+            entries.append((charge_id, amount, f"{detail.get('concept') or charge_id}: {amount}"))
+    return entries
+
+
+def _landed_cost_receipt_applied_row(allocation, receipt, applied_by_charge: dict[str, Decimal]) -> dict[str, Any]:
+    """Build one applied-cost row for a posted receipt and update charge totals."""
+    rate = Decimal(str(receipt.exchange_rate or "1"))
+    entries = _landed_cost_allocation_entries(allocation)
+    for charge_id, amount, _label in entries:
+        applied_by_charge[charge_id] = applied_by_charge.get(charge_id, Decimal("0")) + amount * rate
+    return {
+        "origin": _("Prorrateo original"),
+        "reference": receipt.document_no or receipt.id,
+        "target_kind": "purchase_receipt",
+        "target_id": str(receipt.id),
+        "posting_date": receipt.posting_date,
+        "item_code": allocation.item_code,
+        "warehouse": allocation.warehouse,
+        "amount": Decimal(str(allocation.allocated_amount or "0")),
+        "currency": receipt.transaction_currency or "",
+        "breakdown": "; ".join(label for _charge_id, _amount, label in entries),
+    }
+
+
+def _landed_cost_adjustment_applied_row(allocation, closure) -> dict[str, Any]:
+    """Build one applied-cost row for a posted closure adjustment."""
+    entries = _landed_cost_allocation_entries(allocation)
+    return {
+        "origin": _("Ajuste posterior"),
+        "reference": closure.document_no or closure.id,
+        "target_kind": "charge_closure",
+        "target_id": str(closure.id),
+        "posting_date": allocation.posting_date,
+        "item_code": allocation.item_code,
+        "warehouse": allocation.warehouse,
+        "amount": sum((amount for _charge_id, amount, _label in entries), Decimal("0")),
+        "currency": closure.base_currency or "",
+        "breakdown": "; ".join(label for _charge_id, _amount, label in entries),
+    }
+
+
+def _landed_cost_charge_summary_row(charge: ImportLandedCostCharge, applied_by_charge: dict[str, Decimal]) -> dict[str, Any]:
+    """Build one confirmed-versus-applied summary row for a charge."""
+    confirmed = Decimal(str(charge.base_amount if charge.base_amount is not None else charge.amount or "0"))
+    applied = applied_by_charge.get(str(charge.id), Decimal("0"))
+    return {
+        "concept": charge.concept,
+        "confirmed": confirmed,
+        "applied": applied,
+        "pending": max(confirmed - applied, Decimal("0")),
+    }
+
+
+def landed_cost_applied_summary(
+    landed_cost_id: str,
+    company: str,
+    charges: Sequence[ImportLandedCostCharge],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Summarize receipt shares, later adjustments and the pending future share per charge."""
+    from cacao_accounting.contabilidad.posting_service import LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE
+
+    receipt_rows = database.session.execute(
+        database.select(LandedCostAllocation, PurchaseReceipt)
+        .join(PurchaseReceipt, PurchaseReceipt.id == LandedCostAllocation.document_id)
+        .where(
+            LandedCostAllocation.company == company,
+            LandedCostAllocation.document_type == "purchase_receipt",
+            PurchaseReceipt.import_landed_cost_id == landed_cost_id,
+            PurchaseReceipt.company == company,
+        )
+        .order_by(PurchaseReceipt.posting_date, PurchaseReceipt.id, LandedCostAllocation.id)
+    ).all()
+    adjustment_rows = database.session.execute(
+        database.select(LandedCostAllocation, ImportLandedCostChargeClosure)
+        .join(ImportLandedCostChargeClosure, ImportLandedCostChargeClosure.id == LandedCostAllocation.document_id)
+        .join(ImportLandedCostCharge, ImportLandedCostCharge.id == ImportLandedCostChargeClosure.charge_id)
+        .where(
+            LandedCostAllocation.company == company,
+            LandedCostAllocation.document_type == LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+            ImportLandedCostCharge.import_landed_cost_id == landed_cost_id,
+        )
+        .order_by(LandedCostAllocation.posting_date, LandedCostAllocation.id)
+    ).all()
+    applied_by_charge: dict[str, Decimal] = {}
+    applied_rows = [
+        _landed_cost_receipt_applied_row(allocation, receipt, applied_by_charge) for allocation, receipt in receipt_rows
+    ]
+    applied_rows.extend(_landed_cost_adjustment_applied_row(allocation, closure) for allocation, closure in adjustment_rows)
+    summary = [_landed_cost_charge_summary_row(charge, applied_by_charge) for charge in charges]
+    return applied_rows, summary
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -964,7 +1173,7 @@ def _create_line_relation(
         "purchase_order": {"purchase_request", "purchase_quotation", "supplier_quotation"},
         "purchase_quotation": {"purchase_request"},
         "supplier_quotation": {"purchase_request", "purchase_quotation"},
-        "purchase_receipt": {"purchase_order", "purchase_receipt"},
+        "purchase_receipt": {"purchase_order", "purchase_receipt", "import_landed_cost"},
         "purchase_invoice": {"purchase_order", "purchase_receipt", "purchase_invoice"},
     }
     if source_type not in allowed_source_types.get(target_type, set()):
@@ -975,6 +1184,7 @@ def _create_line_relation(
         "supplier_quotation": SupplierQuotation,
         "purchase_receipt": PurchaseReceipt,
         "purchase_invoice": PurchaseInvoice,
+        "import_landed_cost": ImportLandedCost,
     }
     source_models = {
         "purchase_request": (PurchaseRequest, PurchaseRequestItem, "purchase_request_id"),
@@ -983,6 +1193,7 @@ def _create_line_relation(
         "purchase_order": (PurchaseOrder, PurchaseOrderItem, "purchase_order_id"),
         "purchase_receipt": (PurchaseReceipt, PurchaseReceiptItem, "purchase_receipt_id"),
         "purchase_invoice": (PurchaseInvoice, PurchaseInvoiceItem, "purchase_invoice_id"),
+        "import_landed_cost": (ImportLandedCost, ImportLandedCostItem, "import_landed_cost_id"),
     }
     target = database.session.get(target_models[target_type], target_id)
     source_model, source_item_model, source_parent_field = source_models[source_type]
@@ -1028,6 +1239,32 @@ def _create_line_relation(
         rate=rate,
         amount=relation_amount,
     )
+    if target_type == "purchase_receipt" and source_type == "import_landed_cost":
+        upstream = database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == source.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == source.id,
+                DocumentRelation.target_item_id == source_item_id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        if upstream is None or not upstream.source_item_id:
+            raise DocumentFlowError(_("La línea del expediente no está vinculada a la orden de compra."), 409)
+        create_document_relation(
+            source_type="purchase_order",
+            source_id=source.purchase_order_id,
+            source_item_id=upstream.source_item_id,
+            target_type="purchase_receipt",
+            target_id=target_id,
+            target_item_id=target_item_id,
+            qty=relation_qty,
+            uom=uom,
+            qty_in_base_uom=relation_qty_in_base_uom,
+            rate=rate,
+            amount=relation_amount,
+        )
 
 
 def _create_purchase_request_relation_from_supplier_quotation(
@@ -1312,6 +1549,37 @@ def _active_invoice_items(invoice_id: str) -> list[PurchaseInvoiceItem]:
     )
 
 
+def _purchase_invoice_line_warehouse(
+    index: int,
+    item_code: str,
+    values: Mapping[str, Any] | None,
+) -> str | None:
+    """Resolve a purchase invoice line warehouse, inheriting receipt provenance."""
+    form = _purchase_form(values)
+    if form.get(f"source_type_{index}") != "purchase_receipt":
+        warehouse_code = str(form.get(f"warehouse_{index}") or "").strip() or None
+        if warehouse_code:
+            from cacao_accounting.database import Warehouse
+
+            selected_warehouse = database.session.execute(
+                database.select(Warehouse).filter_by(code=warehouse_code, company=form.get("company"))
+            ).scalar_one_or_none()
+            if selected_warehouse is None or not selected_warehouse.is_active:
+                raise DocumentFlowError(_("La bodega seleccionada no pertenece a la compañía o está inactiva."), 400)
+        return warehouse_code
+    receipt_id = form.get(f"source_id_{index}")
+    receipt_item_id = form.get(f"source_item_id_{index}")
+    receipt_item = database.session.get(PurchaseReceiptItem, receipt_item_id) if receipt_item_id else None
+    if (
+        receipt_item is None
+        or receipt_item.purchase_receipt_id != receipt_id
+        or receipt_item.item_code != item_code
+        or receipt_item.is_superseded
+    ):
+        return None
+    return receipt_item.warehouse
+
+
 def _purchase_receipt_source_rate(
     index: int,
     receipt: PurchaseReceipt | None,
@@ -1496,6 +1764,7 @@ def _save_purchase_invoice_items(
                 uom=uom,
                 rate=rate,
                 amount=amount,
+                warehouse=_purchase_invoice_line_warehouse(i, item_code, form),
                 batch_id=form.get(f"batch_id_{i}") or None,
                 serial_no=form.get(f"serial_no_{i}") or None,
             )
@@ -2483,8 +2752,13 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
     supplier_id = form.get("supplier_id") or None
     from_receipt = form.get("from_receipt") or None
     from_order = form.get("from_order") or None
+    from_landed_cost_id = form.get("from_landed_cost") or None
+    landed_cost_source = _load_landed_cost_receipt_source(from_landed_cost_id, from_receipt, from_order)
+    if landed_cost_source is not None:
+        from_order = landed_cost_source.purchase_order_id
     source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
     company, transaction_currency = _validate_purchase_flow_header(source, form_data=form)
+    _validate_landed_cost_receipt_source(landed_cost_source, source, company, transaction_currency)
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
 
     base_currency = company_functional_currency(company)
@@ -2503,6 +2777,7 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
         company=company,
         posting_date=posting_date,
         purchase_order_id=getattr(source, "purchase_order_id", None) if from_receipt else from_order,
+        import_landed_cost_id=landed_cost_source.id if landed_cost_source is not None else None,
         remarks=form.get("remarks"),
         transaction_currency=transaction_currency,
         base_currency=base_currency,
@@ -2524,8 +2799,128 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
     if receipt.purchase_order_id and not receipt.is_return:
         receipt_items = _active_receipt_items(receipt.id)
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
+    if landed_cost_source is not None and not receipt.is_return:
+        _link_receipt_lines_to_landed_cost(receipt, landed_cost_source)
     _set_purchase_receipt_totals(receipt, total)
     return receipt
+
+
+def _link_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
+    """Relaciona cada línea de la recepción con su línea del expediente.
+
+    Una recepción creada desde la OC hereda el expediente único aprobado, pero
+    sus líneas nacen vinculadas solo a la orden. El motor de costos exige que
+    cada línea pertenezca también al expediente para aplicar los cargos. La
+    función es idempotente: la ruta desde el expediente ya crea estas
+    relaciones y no se duplican.
+    """
+    from cacao_accounting.document_flow import create_document_relation
+
+    for receipt_item in _active_receipt_items(receipt.id):
+        exists = database.session.execute(
+            database.select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == landed_cost.id,
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        if exists:
+            continue
+        order_item_id = database.session.execute(
+            database.select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        landed_item_id = None
+        if order_item_id:
+            landed_item_id = database.session.execute(
+                database.select(DocumentRelation.target_item_id).where(
+                    DocumentRelation.source_type == "purchase_order",
+                    DocumentRelation.source_item_id == order_item_id,
+                    DocumentRelation.target_type == "import_landed_cost",
+                    DocumentRelation.target_id == landed_cost.id,
+                    DocumentRelation.status == "active",
+                )
+            ).scalar_one_or_none()
+        if landed_item_id is None:
+            raise ValueError(_("La línea de la recepción no pertenece al expediente."))
+        create_document_relation(
+            source_type="import_landed_cost",
+            source_id=landed_cost.id,
+            source_item_id=landed_item_id,
+            target_type="purchase_receipt",
+            target_id=receipt.id,
+            target_item_id=receipt_item.id,
+            qty=receipt_item.qty,
+            uom=receipt_item.uom,
+            rate=receipt_item.rate,
+            amount=receipt_item.amount,
+        )
+
+
+def _unique_approved_landed_cost_id(purchase_order_id: str) -> str | None:
+    """Return the order's only approved shipment, or None when ambiguous.
+
+    A purchase order may have several shipments, so the receipt created from
+    the order can only inherit the expediente automatically when there is
+    exactly one approved candidate. With zero or many, the receipt must be
+    created from the expediente screen, which carries the explicit selection.
+    """
+    ids = (
+        database.session.execute(
+            database.select(ImportLandedCost.id).where(
+                ImportLandedCost.purchase_order_id == purchase_order_id,
+                ImportLandedCost.docstatus == 1,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ids[0] if len(ids) == 1 else None
+
+
+def _load_landed_cost_receipt_source(
+    landed_cost_id: str | None,
+    from_receipt: str | None,
+    from_order: str | None,
+) -> ImportLandedCost | None:
+    """Validate and load an approved shipment expediente selected for receipt."""
+    if not landed_cost_id and from_order and not from_receipt:
+        landed_cost_id = _unique_approved_landed_cost_id(from_order)
+    if not landed_cost_id:
+        return None
+    landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
+    if landed_cost is None:
+        raise ValueError(_("El expediente de costos de importación indicado no existe."))
+    if from_receipt or landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
+        raise ValueError(_("El expediente aprobado de una orden debe ser la fuente de la recepción."))
+    if from_order and from_order != landed_cost.purchase_order_id:
+        raise ValueError(_("El expediente no pertenece a la orden de compra indicada."))
+    return landed_cost
+
+
+def _validate_landed_cost_receipt_source(
+    landed_cost: ImportLandedCost | None,
+    source: Any,
+    company: str,
+    transaction_currency: str,
+) -> None:
+    """Keep the receipt and its approved shipment in the same S2P context."""
+    if landed_cost is None:
+        return
+    if (
+        landed_cost.company != company
+        or landed_cost.supplier_id != getattr(source, "supplier_id", None)
+        or landed_cost.transaction_currency != transaction_currency
+    ):
+        raise ValueError(_("La recepción y el expediente deben compartir compañía, proveedor y moneda."))
 
 
 def _handle_purchase_receipt_edit_post(registro):
@@ -2629,6 +3024,7 @@ def _validate_purchase_source_link(document: Any, source_type: str, source_id: s
         "supplier_quotation": SupplierQuotation,
         "purchase_order": PurchaseOrder,
         "purchase_receipt": PurchaseReceipt,
+        "purchase_invoice": PurchaseInvoice,
     }
     source_model = source_models.get(source_type)
     source = database.session.get(source_model, source_id) if source_model else None
@@ -2831,6 +3227,10 @@ def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
     target_type = PURCHASE_INVOICE
     if invoice:
         invoice_items = _active_invoice_items(invoice_id)
+        if invoice.document_type in {"purchase_credit_note", "purchase_debit_note"}:
+            # Financial adjustments reverse an invoice balance; they do not
+            # consume receipt/order quantities or require a receipt line link.
+            return
         if invoice.purchase_receipt_id:
             _validate_purchase_source_link(invoice, "purchase_receipt", invoice.purchase_receipt_id, invoice_items)
         elif invoice.purchase_order_id:
@@ -2886,6 +3286,35 @@ def _validate_invoice_requires_supplier_link(invoice_id: str) -> None:
     """
     invoice = database.session.get(PurchaseInvoice, invoice_id)
     if not invoice or not invoice.supplier_id:
+        return
+    if invoice.import_landed_cost_id:
+        landed_cost = database.session.get(ImportLandedCost, invoice.import_landed_cost_id)
+        if (
+            landed_cost is None
+            or landed_cost.docstatus != 1
+            or not landed_cost.purchase_order_id
+            or landed_cost.company != invoice.company
+        ):
+            raise ValueError(_("La factura de cargos debe estar vinculada a un expediente aprobado de la misma compañía."))
+        invoice_items = _active_invoice_items(invoice.id)
+        charge_ids = [str(item.import_landed_cost_charge_id or "") for item in invoice_items]
+        charges = (
+            database.session.execute(
+                database.select(ImportLandedCostCharge).where(
+                    ImportLandedCostCharge.import_landed_cost_id == landed_cost.id,
+                    ImportLandedCostCharge.id.in_(charge_ids),
+                    ImportLandedCostCharge.supplier_id == invoice.supplier_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not invoice_items or len(charges) != len(invoice_items) or len(set(charge_ids)) != len(charge_ids):
+            raise ValueError(_("Cada línea de la factura debe corresponder a un cargo único del expediente."))
+        return
+    if invoice.document_type in {"purchase_credit_note", "purchase_debit_note"} and invoice.reversal_of:
+        # A financial note reverses its source invoice; that invoice already
+        # carries the receipt/order link required by the supplier policy.
         return
     target_type = PURCHASE_INVOICE
     cp = database.session.execute(
@@ -3009,6 +3438,9 @@ def _purchase_invoice_transaction_config(
         "enableBatchSerial": True,
         "items": items,
         "uoms": uoms,
+        "warehouses": _purchase_invoice_warehouses(company_id),
+        "showLineWarehouse": True,
+        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True}],
         "availableSourceTypes": [
             {"value": "purchase_order", "label": _(LABEL_ORDEN_COMPRA)},
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},
@@ -3019,6 +3451,20 @@ def _purchase_invoice_transaction_config(
             "posting_date": str(date.today()),
         },
     }
+
+
+def _purchase_invoice_warehouses(company_id: str | None) -> list[dict[str, str]]:
+    """Return active warehouses available to the purchase invoice company."""
+    from cacao_accounting.database import Warehouse
+
+    if not company_id:
+        return []
+    return [
+        {"code": warehouse.code, "name": warehouse.name}
+        for (warehouse,) in database.session.execute(
+            database.select(Warehouse).filter_by(company=company_id, is_active=True).order_by(Warehouse.name)
+        ).all()
+    ]
 
 
 def _compute_base_amounts(amount: Decimal, exchange_rate: Decimal | None, base_currency: str) -> tuple[Decimal, Decimal]:
@@ -3221,8 +3667,16 @@ def _validate_supplier_invoice_flags(
     purchase_order_id: str | None,
     purchase_receipt_id: str | None,
     document_type: str | None = None,
+    import_landed_cost_id: str | None = None,
 ) -> None:
-    """S2P-08: Valida flags del proveedor antes de crear/aprobar factura."""
+    """S2P-08: Valida flags del proveedor antes de crear/aprobar factura.
+
+    Una factura de cargos de un expediente aprobado se controla contra el
+    propio expediente (vínculos, importes y duplicados), no contra el matching
+    de mercancía: un servicio de flete no tiene recepción de compra asociada.
+    """
+    if import_landed_cost_id:
+        return
     if not supplier_id or not company:
         return
     from cacao_accounting.database import CompanyParty
@@ -3513,11 +3967,31 @@ def _persist_purchase_reversal_relation(invoice: PurchaseInvoice) -> None:
         _update_purchase_reversal_relation(relation, invoice, amount)
         return
 
+    amount = _applied_purchase_credit_amount(invoice, amount)
     new_relation = _new_purchase_reversal_relation(invoice, target_type, amount)
     new_relation.revision = next_relation_revision(new_relation)
     database.session.add(new_relation)
     database.session.flush()
     _refresh_purchase_reversal_source(invoice)
+
+
+def _applied_purchase_credit_amount(invoice: PurchaseInvoice, amount: Decimal) -> Decimal:
+    """Limita lo aplicado contra la factura origen a su saldo aún abierto.
+
+    Una nota de crédito puede emitirse por el valor comercial completo de la
+    factura aunque ya existan pagos aplicados (el proveedor puede deber un
+    reembolso). Sin embargo, la aplicación documental solo puede consumir el
+    saldo que sigue abierto en la factura: el excedente debe permanecer como
+    crédito abierto de la nota para no desaparecer de los reportes AR/AP.
+    """
+    if invoice.document_type != "purchase_credit_note":
+        return amount
+    source = database.session.get(PurchaseInvoice, invoice.reversal_of)
+    if source is None:
+        return amount
+    from cacao_accounting.document_flow.payment import compute_outstanding_amount
+
+    return min(amount, compute_outstanding_amount(source))
 
 
 def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
@@ -3532,7 +4006,8 @@ def _refresh_purchase_reversal_source(invoice: PurchaseInvoice) -> None:
 
 def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: PurchaseInvoice, amount: Decimal) -> None:
     """Keep prior figures immutable and append a new relation revision."""
-    if relation.status == "active" and relation.qty == Decimal("1") and relation.amount == amount:
+    is_credit = relation.target_type == "purchase_credit_note"
+    if relation.status == "active" and relation.qty == Decimal("1") and relation.amount == amount and not is_credit:
         _refresh_purchase_reversal_source(invoice)
         return
     if relation.status == "active":
@@ -3543,6 +4018,9 @@ def _update_purchase_reversal_relation(relation: DocumentRelation, invoice: Purc
             relation.reversed_at = utcnow()
             relation.reversal_reason = "reversal_document_revised"
             database.session.flush()
+    # La revisión anterior ya no está activa: el saldo disponible se recalcula
+    # y el excedente de la nota permanece abierto en ella.
+    amount = _applied_purchase_credit_amount(invoice, amount)
     replacement = _new_purchase_reversal_relation(invoice, relation.target_type, amount)
     replacement.revision = next_relation_revision(replacement)
     database.session.add(replacement)
@@ -4000,6 +4478,126 @@ def _create_purchase_invoice_from_request():
     return None
 
 
+def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCost):
+    """Create a regular supplier invoice linked to the confirmed shipment charges."""
+    supplier_id = request.form.get("supplier_id", "").strip()
+    supplier_invoice_no = request.form.get("supplier_invoice_no", "").strip()
+    posting_date = _parse_date(request.form.get("posting_date"))
+    transaction_currency = request.form.get("transaction_currency", "").strip()
+    selected_charge_ids = set(request.form.getlist("include_charge"))
+    if landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
+        raise ValueError(_("Se requiere un expediente aprobado y vinculado a una orden para facturar los cargos."))
+    if not supplier_id or not supplier_invoice_no or not posting_date or not transaction_currency:
+        raise ValueError(_("Proveedor, número de factura, fecha y moneda son obligatorios."))
+    if not selected_charge_ids:
+        raise ValueError(_("Seleccione al menos un cargo para esta factura."))
+    exige_acceso_compania("purchases", landed_cost.company, "crear")
+    supplier = _validated_purchase_supplier(supplier_id, landed_cost.company)
+    _validate_duplicate_supplier_invoice(supplier_id, supplier_invoice_no)
+    currency = database.session.execute(database.select(Currency).filter_by(code=transaction_currency)).scalar_one_or_none()
+    if currency is None or currency.active is False:
+        raise ValueError(_("La moneda de la factura no existe o no está activa."))
+    _validate_supplier_company_membership(supplier_id, landed_cost.company)
+    lock_document_flow_document("import_landed_cost", landed_cost.id)
+    charges = list(
+        database.session.execute(
+            database.select(ImportLandedCostCharge)
+            .where(
+                ImportLandedCostCharge.id.in_(selected_charge_ids),
+                ImportLandedCostCharge.import_landed_cost_id == landed_cost.id,
+                ImportLandedCostCharge.supplier_id == supplier_id,
+            )
+            .with_for_update()
+        )
+        .scalars()
+        .all()
+    )
+    if {str(charge.id) for charge in charges} != selected_charge_ids:
+        raise ValueError(_("La factura solo puede incluir cargos vigentes del proveedor seleccionado."))
+    exchange_rate = _purchase_exchange_rate(landed_cost.company, posting_date, transaction_currency)
+    base_currency = company_currency(landed_cost.company)
+    if not base_currency:
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
+    tax_template_id = _resolve_purchase_tax_template(
+        company=landed_cost.company,
+        supplier_id=supplier_id,
+        explicit_template_id=None,
+        transaction_currency=transaction_currency,
+    )
+    invoice = PurchaseInvoice(
+        supplier_id=supplier_id,
+        supplier_name=supplier.name if supplier else None,
+        supplier_invoice_no=supplier_invoice_no,
+        company=landed_cost.company,
+        posting_date=posting_date,
+        document_type="purchase_invoice",
+        import_landed_cost_id=landed_cost.id,
+        tax_template_id=tax_template_id,
+        transaction_currency=transaction_currency,
+        base_currency=base_currency,
+        exchange_rate=exchange_rate,
+        remarks=request.form.get("remarks"),
+        docstatus=0,
+    )
+    _copy_logistics(invoice, landed_cost, request.form)
+    database.session.add(invoice)
+    database.session.flush()
+    assign_document_identifier(
+        document=invoice,
+        entity_type="purchase_invoice",
+        posting_date_raw=posting_date,
+        naming_series_id=request.form.get("naming_series") or None,
+    )
+    total = Decimal("0")
+    for charge in charges:
+        item_code = request.form.get(f"item_code_{charge.id}", "").strip()
+        item = database.session.execute(
+            database.select(Item).where(
+                Item.code == item_code,
+                Item.is_active.is_(True),
+                Item.is_purchase_item.is_(True),
+                Item.item_type == "service",
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            raise ValueError(_("Cada cargo requiere un servicio de compra activo del catálogo."))
+        amount = coerce_decimal(
+            request.form.get(f"amount_{charge.id}", ""),
+            field_name=_("importe facturado"),
+            non_negative=True,
+        )
+        amount = quantize_currency_amount(amount, transaction_currency)
+        if amount <= 0:
+            raise ValueError(_("El importe facturado debe ser mayor que cero."))
+        base_amount = quantize_currency_amount(amount * exchange_rate, base_currency)
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name=item.name,
+                description=charge.concept,
+                qty=Decimal("1"),
+                uom=item.default_uom,
+                rate=amount,
+                amount=amount,
+                base_rate=quantize_base_rate(amount * exchange_rate),
+                base_amount=base_amount,
+                import_landed_cost_charge_id=charge.id,
+            )
+        )
+        total += amount
+    context = {
+        "from_order": None,
+        "from_receipt": None,
+        "reversal_of": None,
+        "document_type": "purchase_invoice",
+    }
+    _finalize_purchase_invoice(invoice, total, context)
+    database.session.commit()
+    flash(_("Factura de costos de importación creada correctamente."), "success")
+    return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice.id))
+
+
 def create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
     """Create an S2P supplier invoice draft from structured MCP input.
 
@@ -4025,7 +4623,7 @@ def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     if not isinstance(payload, Mapping):
         raise ValueError(_("Los datos de la factura deben ser un objeto."))
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
 
     user_id = str(getattr(current_user, "id", "") or "")
     if not user_id or not getattr(current_user, "is_authenticated", False):
@@ -4057,10 +4655,10 @@ def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     idempotency_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:41]
     config_key = f"mcp_i_{idempotency_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_purchase_invoice(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
 
     values: dict[str, Any] = {
         "company": company,
@@ -4093,7 +4691,7 @@ def _create_purchase_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempo
         factura.modified_by = user_id
         _total_qty, total = _save_purchase_invoice_items(factura.id, values, allow_partial_source_quantity=True)
         _validate_purchase_invoice_source(factura, _active_invoice_items(factura.id))
-        set_config_value(config_key, f"created|{factura.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{factura.id}|{fingerprint}")
         with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
             _finalize_purchase_invoice(
                 factura,
@@ -4177,7 +4775,7 @@ def _existing_mcp_purchase_invoice(reservation: str, fingerprint: str) -> dict[s
     """Return a prior invoice only for the same idempotent request payload."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     invoice = database.session.get(PurchaseInvoice, parts[1])
     if invoice is None:
         raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
@@ -4203,7 +4801,7 @@ def _create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     if not isinstance(payload, Mapping):
         raise ValueError(_("Los datos de la recepción deben ser un objeto."))
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     user_id = str(getattr(current_user, "id", "") or "")
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
@@ -4225,10 +4823,10 @@ def _create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_r_i_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_purchase_receipt(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
 
     values: dict[str, Any] = {
         "company": company,
@@ -4252,7 +4850,7 @@ def _create_purchase_receipt_draft_via_mcp(payload: Mapping[str, Any], *, idempo
             receipt,
             comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}",
         )
-        set_config_value(config_key, f"created|{receipt.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{receipt.id}|{fingerprint}")
         database.session.flush()
         database.session.commit()
     return _mcp_purchase_receipt_result(receipt)
@@ -4307,7 +4905,7 @@ def _existing_mcp_purchase_receipt(reservation: str, fingerprint: str) -> dict[s
     """Return the prior receipt only when request payload and actor match."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     receipt = database.session.get(PurchaseReceipt, parts[1])
     if receipt is None:
         raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
@@ -4369,6 +4967,7 @@ def _handle_purchase_invoice_edit_post(registro):
             purchase_order_id,
             purchase_receipt_id,
             getattr(registro, "document_type", None),
+            import_landed_cost_id=getattr(registro, "import_landed_cost_id", None),
         )
         _validate_duplicate_supplier_invoice(
             registro.supplier_id,
@@ -4501,6 +5100,34 @@ def _validated_landed_cost_item_uom(raw_uom: str | None) -> str | None:
     return uom
 
 
+def _landed_cost_item_warehouse(
+    registro: ImportLandedCost,
+    data: dict[str, Any],
+    item: Item,
+) -> str | None:
+    """Resuelve la bodega efectiva de una línea de costo de importación.
+
+    La grilla conserva la bodega heredada de la orden de compra aunque la
+    columna no sea visible; cuando el navegador no la envía, se hereda de la
+    línea de la orden relacionada y, en su defecto, del artículo.
+    """
+    explicit = str(data.get("warehouse") or "").strip()
+    if explicit:
+        return explicit
+    source_item_id = str(data.get("source_item_id") or "").strip()
+    source_type = str(data.get("source_type") or "").strip().lower()
+    if source_type == "purchase_order" and source_item_id:
+        source_item = database.session.get(PurchaseOrderItem, source_item_id)
+        if (
+            source_item is not None
+            and source_item.purchase_order_id == registro.purchase_order_id
+            and source_item.item_code == item.code
+            and source_item.warehouse
+        ):
+            return source_item.warehouse
+    return item.default_warehouse_id or None
+
+
 def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
     """Guarda las lineas de items del costo de importacion desde el formulario."""
     items_agrupados = _parse_grid_rows_from_form(
@@ -4513,6 +5140,9 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
             "rate",
             "amount",
             "warehouse",
+            "source_type",
+            "source_id",
+            "source_item_id",
             "weight_uom",
             "weight",
             "volume_uom",
@@ -4523,47 +5153,93 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
     weight_uoms: set[str] = set()
     volume_uoms: set[str] = set()
     for data in items_agrupados.values():
-        item_code = data.get("item_code", "").strip()
-        if not item_code:
+        if not data.get("item_code", "").strip():
             continue
-        qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True, max_fractional_digits=9)
-        rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True, max_fractional_digits=8)
-        item = _validate_import_landed_cost_item(item_code, qty, rate)
-        uom = _validated_landed_cost_item_uom(data.get("uom"))
-        weight, weight_uom = _landed_cost_dimension(data, item, "weight")
-        volume, volume_uom = _landed_cost_dimension(data, item, "volume")
+        amount, weight, weight_uom, volume, volume_uom = _save_import_landed_cost_item(registro, data)
+        total += amount
         if weight > 0:
             weight_uoms.add(weight_uom)
         if volume > 0:
             volume_uoms.add(volume_uom)
-        amount = quantize_currency_amount(qty * rate, registro.transaction_currency)
-        exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_rate = quantize_base_rate(rate * exchange_rate)
-        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
-        total += amount
-        database.session.add(
-            ImportLandedCostItem(
-                import_landed_cost_id=registro.id,
-                item_code=item_code,
-                item_name=data.get("item_name", ""),
-                qty=qty,
-                uom=uom,
-                rate=rate,
-                amount=amount,
-                base_rate=base_rate,
-                base_amount=base_amount,
-                warehouse=data.get("warehouse") or None,
-                weight=weight,
-                weight_uom=weight_uom or None,
-                volume=volume,
-                volume_uom=volume_uom or None,
-            )
-        )
     if len(weight_uoms) > 1:
         raise ValueError(_("Todas las líneas deben usar la misma unidad de peso."))
     if len(volume_uoms) > 1:
         raise ValueError(_("Todas las líneas deben usar la misma unidad de volumen."))
     return total
+
+
+def _save_import_landed_cost_item(
+    registro: ImportLandedCost,
+    data: dict[str, Any],
+) -> tuple[Decimal, Decimal, str, Decimal, str]:
+    """Validate and persist one import shipment item and its source link."""
+    item_code = data.get("item_code", "").strip()
+    qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True, max_fractional_digits=9)
+    rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True, max_fractional_digits=8)
+    item = _validate_import_landed_cost_item(item_code, qty, rate)
+    uom = _validated_landed_cost_item_uom(data.get("uom"))
+    weight, weight_uom = _landed_cost_dimension(data, item, "weight")
+    volume, volume_uom = _landed_cost_dimension(data, item, "volume")
+    amount = quantize_currency_amount(qty * rate, registro.transaction_currency)
+    exchange_rate = Decimal(str(registro.exchange_rate or "1"))
+    landed_cost_item = ImportLandedCostItem(
+        import_landed_cost_id=registro.id,
+        item_code=item_code,
+        item_name=data.get("item_name", ""),
+        qty=qty,
+        uom=uom,
+        rate=rate,
+        amount=amount,
+        base_rate=quantize_base_rate(rate * exchange_rate),
+        base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
+        warehouse=_landed_cost_item_warehouse(registro, data, item),
+        weight=weight,
+        weight_uom=weight_uom or None,
+        volume=volume,
+        volume_uom=volume_uom or None,
+    )
+    database.session.add(landed_cost_item)
+    database.session.flush()
+    _link_landed_cost_item_source(registro, landed_cost_item, data, qty, uom, rate, amount)
+    return amount, weight, weight_uom, volume, volume_uom
+
+
+def _link_landed_cost_item_source(
+    registro: ImportLandedCost,
+    landed_cost_item: ImportLandedCostItem,
+    data: dict[str, Any],
+    qty: Decimal,
+    uom: str,
+    rate: Decimal,
+    amount: Decimal,
+) -> None:
+    """Persist the source document relation for an imported item line."""
+    source_type = str(data.get("source_type") or "").strip()
+    source_id = str(data.get("source_id") or "").strip()
+    source_item_id = str(data.get("source_item_id") or "").strip()
+    if not source_type and not source_id and not source_item_id:
+        if registro.purchase_invoice_id or registro.purchase_order_id:
+            raise ValueError(_("Cada línea debe estar vinculada al documento origen seleccionado."))
+        return
+    expected_sources = {"purchase_order": registro.purchase_order_id}
+    if not source_type or not source_id or not source_item_id:
+        raise ValueError(_("Cada línea del documento origen debe conservar su referencia."))
+    if expected_sources.get(source_type) != source_id:
+        raise ValueError(_("La línea debe pertenecer al documento origen del expediente."))
+    from cacao_accounting.document_flow import create_document_relation
+
+    create_document_relation(
+        source_type=source_type,
+        source_id=source_id,
+        source_item_id=source_item_id,
+        target_type="import_landed_cost",
+        target_id=registro.id,
+        target_item_id=landed_cost_item.id,
+        qty=qty,
+        uom=uom,
+        rate=rate,
+        amount=amount,
+    )
 
 
 def _landed_cost_dimension(
@@ -4591,86 +5267,133 @@ def _landed_cost_dimension(
 
 def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
     """Guarda los cargos del costo de importacion desde el formulario."""
-    cargos_agrupados = _parse_grid_rows_from_form("charge", ["concept", "amount", "charge_type", "account_id"])
+    cargos_agrupados = _parse_grid_rows_from_form(
+        "charge",
+        [
+            "concept",
+            "amount",
+            "charge_type",
+            "accounting_treatment",
+            "account_id",
+            "supplier_id",
+            "support_reference",
+            "target_item_id",
+        ],
+    )
     total = Decimal("0")
     for data in cargos_agrupados.values():
-        concept = data.get("concept", "").strip()
-        if not concept:
+        if not data.get("concept", "").strip():
             continue
-        amount = coerce_decimal(
-            data.get("amount", "0"),
-            field_name=_("importe del cargo de importación"),
-            non_negative=True,
-        )
-        if amount <= 0:
-            raise ValueError(_("El monto debe ser mayor que cero."))
-        amount = quantize_currency_amount(amount, registro.transaction_currency)
-        if amount <= 0:
-            raise ValueError(_("El monto debe ser mayor que cero después de aplicar la precisión de la moneda."))
-        account_id = data.get("account_id") or None
-        if account_id:
-            account = database.session.get(Accounts, account_id)
-            if account is None or account.entity != registro.company:
-                raise ValueError(_("La cuenta contable indicada no existe para la compañía."))
-        exchange_rate = Decimal(str(registro.exchange_rate or "1"))
-        base_amount = quantize_currency_amount(amount * exchange_rate, registro.base_currency)
-        total += amount
-        database.session.add(
-            ImportLandedCostCharge(
-                import_landed_cost_id=registro.id,
-                concept=concept,
-                charge_type=data.get("charge_type", "charge"),
-                amount=amount,
-                base_amount=base_amount,
-                allocation_method=None,
-                account_id=account_id,
-            )
-        )
+        total += _save_import_landed_cost_charge(registro, data)
     return total
 
 
-def _link_landed_cost_to_invoice(
-    registro: ImportLandedCost,
-    from_invoice_id: str,
-    company: str,
-) -> None:
-    """Crea relaciones documentales entre la factura de compra y el costo de importacion."""
-    del company
-    from cacao_accounting.document_flow import create_document_relation
+def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, Any]) -> Decimal:
+    """Validate and persist one supplier charge in the import shipment."""
+    amount = coerce_decimal(data.get("amount", "0"), field_name=_("importe del cargo de importación"), non_negative=True)
+    if amount <= 0:
+        raise ValueError(_("El monto debe ser mayor que cero."))
+    amount = quantize_currency_amount(amount, registro.transaction_currency)
+    if amount <= 0:
+        raise ValueError(_("El monto debe ser mayor que cero después de aplicar la precisión de la moneda."))
 
-    invoice_items = _active_invoice_items(from_invoice_id)
-    for item in invoice_items:
-        our_item = (
-            database.session.execute(
-                database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=registro.id, item_code=item.item_code)
+    account_id = data.get("account_id") or None
+    account = database.session.get(Accounts, account_id) if account_id else None
+    if account_id and (account is None or account.entity != registro.company):
+        raise ValueError(_("La cuenta contable indicada no existe para la compañía."))
+    treatment = str(data.get("accounting_treatment") or "")
+    _validate_import_charge_treatment(treatment, account)
+
+    supplier_id = data.get("supplier_id") or None
+    support_reference = str(data.get("support_reference") or "").strip() or None
+    target_item_id = _resolve_landed_cost_charge_target(registro, data.get("target_item_id"))
+    if supplier_id:
+        _validated_purchase_supplier(supplier_id, registro.company)
+    if registro.purchase_order_id and (not supplier_id or not support_reference):
+        raise ValueError(_("Los cargos de una importación requieren proveedor y referencia de respaldo."))
+
+    exchange_rate = Decimal(str(registro.exchange_rate or "1"))
+    charge = ImportLandedCostCharge(
+        import_landed_cost_id=registro.id,
+        concept=data["concept"].strip(),
+        charge_type=data.get("charge_type", "charge"),
+        amount=amount,
+        base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
+        allocation_method=None,
+        accounting_treatment=treatment,
+        account_id=account_id,
+        supplier_id=supplier_id,
+        support_reference=support_reference,
+    )
+    database.session.add(charge)
+    database.session.flush()
+    if target_item_id:
+        database.session.add(
+            ImportLandedCostChargeTarget(
+                charge_id=charge.id,
+                import_landed_cost_item_id=target_item_id,
             )
-            .scalars()
-            .first()
         )
-        if our_item:
-            create_document_relation(
-                source_type="purchase_invoice",
-                source_id=from_invoice_id,
-                source_item_id=item.id,
-                target_type="import_landed_cost",
-                target_id=registro.id,
-                target_item_id=our_item.id,
-                qty=item.qty,
-            )
+    return amount
+
+
+def _resolve_landed_cost_charge_target(registro: ImportLandedCost, source_item_id: Any) -> str | None:
+    """Map an optional order line to its shipment line; reject foreign lines."""
+    source_item_id = str(source_item_id or "").strip()
+    if not source_item_id:
+        return None
+    relation = database.session.execute(
+        database.select(DocumentRelation).where(
+            DocumentRelation.source_type == "purchase_order",
+            DocumentRelation.source_id == registro.purchase_order_id,
+            DocumentRelation.target_type == "import_landed_cost",
+            DocumentRelation.target_id == registro.id,
+            DocumentRelation.source_item_id == source_item_id,
+            DocumentRelation.status == "active",
+        )
+    ).scalar_one_or_none()
+    if relation is None:
+        raise ValueError(_("La línea seleccionada no pertenece a la orden del expediente."))
+    return str(relation.target_item_id)
+
+
+def _validate_import_charge_treatment(treatment: str, account: Accounts | None) -> None:
+    """Require a valid treatment and a detail account for non-capitalized charges."""
+    if not treatment:
+        raise ValueError(_("Seleccione el tratamiento contable del cargo de importación."))
+    if treatment not in {"capitalizable_inventory_cost", "separate_tax_account"}:
+        raise ValueError(_("El tratamiento contable del cargo de importación no es válido."))
+    if treatment == "separate_tax_account" and (account is None or not account.active or not account.enabled or account.group):
+        raise ValueError(_("El cargo no capitalizable requiere una cuenta contable activa de detalle de la misma compañía."))
+
+
+def _capitalizable_landed_cost_charge_total(landed_cost_id: str) -> Decimal:
+    """Return only charges that belong in the inventory value of a shipment."""
+    charges = database.session.execute(
+        database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_cost_id)
+    ).scalars()
+    return sum(
+        (
+            Decimal(str(charge.amount or "0"))
+            for charge in charges
+            if affects_inventory_from_treatment(charge.accounting_treatment)
+        ),
+        Decimal("0"),
+    )
 
 
 def _landed_cost_currency_context(
-    source_invoice: PurchaseInvoice | None,
+    source_document: Any | None,
     company: str,
     posting_date: date,
 ) -> tuple[str | None, str | None, Decimal]:
     """Resolve the transaction currency and functional rate for landed costs."""
     base_currency = company_currency(company)
-    transaction_currency = effective_currency(source_invoice) if source_invoice else base_currency
+    transaction_currency = effective_currency(source_document) if source_document else base_currency
     if transaction_currency == base_currency:
         return transaction_currency, base_currency, Decimal("1")
 
-    source_rate = getattr(source_invoice, "exchange_rate", None) if source_invoice else None
+    source_rate = getattr(source_document, "exchange_rate", None) if source_document else None
     exchange_rate = Decimal(str(source_rate)) if source_rate is not None else Decimal("0")
     if exchange_rate <= 0:
         exchange_rate = _purchase_exchange_rate(company, posting_date, transaction_currency)
@@ -4683,15 +5406,15 @@ def _create_import_landed_cost_from_request():
 
     company = request.form.get("company", "").strip()
     posting_date = _parse_date(request.form.get("posting_date"))
-    from_invoice_id = request.form.get("from_invoice", "").strip()
+    from_order_id = request.form.get("from_order", "").strip()
     allocation_method = request.form.get("allocation_method", "by_value")
     remarks = request.form.get("remarks", "").strip()
 
     if not company or not posting_date:
         flash(_("Compañía y fecha son obligatorios."), "danger")
         return None
-    if not from_invoice_id:
-        raise ValueError(_("Seleccione una factura de compra como origen para los costos de importacion."))
+    if not from_order_id:
+        raise ValueError(_("El costo de importación requiere una orden de compra."))
     try:
         allocation_method = validate_allocation_method(allocation_method)
     except ValueError as exc:
@@ -4700,21 +5423,14 @@ def _create_import_landed_cost_from_request():
 
     exige_acceso_compania("purchases", company, "crear")
 
-    if from_invoice_id:
-        source_invoice = database.session.get(PurchaseInvoice, from_invoice_id)
-        if not source_invoice:
-            flash(_("La factura de compra seleccionada no existe."), "danger")
-            return None
-        if source_invoice.company != company:
-            flash(_("La factura de compra no pertenece a la compañía indicada."), "danger")
-            return None
-        if getattr(source_invoice, "docstatus", 0) != 1:
-            flash(_("La factura de compra debe estar aprobada para capitalizar costos."), "danger")
-            return None
+    source_document = _approved_landed_cost_source(company, from_order_id)
+    if source_document is None:
+        return None
 
-    supplier_id, supplier_name = _resolve_supplier_from_invoice(from_invoice_id)
+    supplier_id = getattr(source_document, "supplier_id", None)
+    supplier_name = getattr(source_document, "supplier_name", None)
     transaction_currency, base_currency, exchange_rate = _landed_cost_currency_context(
-        source_invoice if from_invoice_id else None,
+        source_document,
         company,
         posting_date,
     )
@@ -4725,7 +5441,7 @@ def _create_import_landed_cost_from_request():
         document_date=posting_date,
         document_type=IMPORT_LANDED_COST,
         allocation_method=allocation_method,
-        purchase_invoice_id=from_invoice_id,
+        purchase_order_id=from_order_id,
         supplier_id=supplier_id,
         supplier_name=supplier_name,
         remarks=remarks,
@@ -4769,11 +5485,8 @@ def _create_import_landed_cost_from_request():
     )
     registro.total_base_amount = total_item_base_amount + total_charge_base_amount
     registro.total_charges_amount = total_charges
-    registro.total_inventory_value = total_item_amount + total_charges
+    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro.id)
     registro.grand_total = total_item_amount + total_charges
-
-    if from_invoice_id:
-        _link_landed_cost_to_invoice(registro, from_invoice_id, company)
 
     # #1751: el evento de creación se registra antes del commit para que
     # quede persistido junto con el documento; log_create solo agrega al
@@ -4782,6 +5495,21 @@ def _create_import_landed_cost_from_request():
     database.session.commit()
     flash(_("Costo de importacion creado exitosamente."), "success")
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+def _approved_landed_cost_source(company: str, order_id: str) -> PurchaseOrder | None:
+    """Load the approved purchase order that originates a shipment."""
+    source = database.session.get(PurchaseOrder, order_id)
+    if source is None:
+        flash(_("La orden de compra seleccionada no existe."), "danger")
+        return None
+    if source.company != company:
+        flash(_("La orden de compra no pertenece a la compañía indicada."), "danger")
+        return None
+    if source.docstatus != 1:
+        flash(_("La orden de compra debe estar aprobada para asociar costos de importación."), "danger")
+        return None
+    return source
 
 
 def _update_import_landed_cost_from_request(registro: ImportLandedCost):
@@ -4864,8 +5592,6 @@ def _apply_import_landed_cost_edit(registro: ImportLandedCost):
         Decimal("0"),
     )
     total_charges = _save_import_landed_cost_charges(registro)
-    if registro.purchase_invoice_id:
-        _link_landed_cost_to_invoice(registro, registro.purchase_invoice_id, company)
     total_charge_base_amount = sum(
         (
             Decimal(str(charge.base_amount or "0"))
@@ -4877,7 +5603,7 @@ def _apply_import_landed_cost_edit(registro: ImportLandedCost):
     )
     registro.total_base_amount = total_item_base_amount + total_charge_base_amount
     registro.total_charges_amount = total_charges
-    registro.total_inventory_value = total_item_amount + total_charges
+    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro.id)
     registro.grand_total = total_item_amount + total_charges
 
     log_update(
@@ -5055,7 +5781,7 @@ def _create_purchase_request_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     posting_date_text = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
     currency = _required_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
@@ -5074,10 +5800,10 @@ def _create_purchase_request_draft_via_mcp(payload: Mapping[str, Any], *, idempo
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_pr_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_purchase_request(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
 
     posting_date = _parse_date(posting_date_text)
     if posting_date is None:
@@ -5108,7 +5834,7 @@ def _create_purchase_request_draft_via_mcp(payload: Mapping[str, Any], *, idempo
         total_qty, total = _save_purchase_request_items(request_document.id, form_values)
         _set_purchase_document_totals(request_document, total)
         log_create(request_document, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
-        set_config_value(config_key, f"created|{request_document.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{request_document.id}|{fingerprint}")
         database.session.commit()
     return _mcp_purchase_request_result(request_document, total_qty)
 
@@ -5162,7 +5888,7 @@ def _existing_mcp_purchase_request(reservation: str, fingerprint: str) -> dict[s
     """Return a previous request only for an identical idempotent retry."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     document = database.session.get(PurchaseRequest, parts[1])
     if document is None:
         raise ValueError(_("La solicitud de compra asociada a la clave ya no existe."))
@@ -5191,10 +5917,10 @@ def _create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempote
     """Validate, save, and audit a purchase-order draft without submitting it."""
     context = _prepare_mcp_purchase_order(payload, idempotency_key)
     reservation = context["reservation"]
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_purchase_order(reservation, context["fingerprint"])
     if reservation != f"pending|{context['fingerprint']}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     order, base_currency, exchange_rate = _create_mcp_purchase_order(context)
     total_qty, total = _add_mcp_purchase_order_lines(order, context, base_currency, exchange_rate)
     return _finalize_mcp_purchase_order(order, context, base_currency, exchange_rate, total_qty, total)
@@ -5213,7 +5939,7 @@ def _prepare_mcp_purchase_order(payload: Mapping[str, Any], idempotency_key: str
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     supplier_id = _required_mcp_text(payload.get("supplier_id"), "supplier_id", maximum=26)
     posting_date = _required_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
@@ -5358,7 +6084,7 @@ def _finalize_mcp_purchase_order(
     order.exchange_rate = exchange_rate
     order.base_total = quantize_currency_amount(total * exchange_rate, base_currency)
     order.base_grand_total = order.base_total
-    set_config_value(str(context["config_key"]), f"created|{order.id}|{context['fingerprint']}")
+    set_config_value(str(context["config_key"]), f"{_IDEMPOTENCY_CREATED_PREFIX}{order.id}|{context['fingerprint']}")
     user_id = str(context["user_id"])
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
         log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={context['key_digest']}")
@@ -5387,7 +6113,7 @@ def _existing_mcp_purchase_order(reservation: str, fingerprint: str) -> dict[str
     """Return an earlier purchase order only for the same idempotent payload."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     order = database.session.get(PurchaseOrder, parts[1])
     if order is None:
         raise ValueError(_("La orden de compra asociada a la clave de idempotencia ya no existe."))

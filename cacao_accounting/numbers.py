@@ -84,6 +84,16 @@ def quantize_exchange_rate(rate: Decimal) -> Decimal:
     return quantized
 
 
+def format_decimal_plain(value: Decimal) -> str:
+    """Presenta un decimal sin notaci\u00f3n cient\u00edfica ni ceros fraccionarios finales."""
+    if value.is_zero():
+        return "0"
+    formatted = format(value, "f")
+    if "." not in formatted:
+        return formatted
+    return formatted.rstrip("0").rstrip(".")
+
+
 def coerce_decimal(
     value: Any,
     field_name: str,

@@ -73,7 +73,7 @@ def test_periodo_sin_anio_fiscal_no_resuelve(entorno_contable_aislado):
                 "transaction_currency": "NIO",
                 "lines": [
                     {"order": 1, "account": "1101", "debit": "100", "credit": ""},
-                    {"order": 2, "account": "1102", "debit": "", "credit": "100"},
+                    {"order": 2, "account": "4101", "debit": "", "credit": "100"},
                 ],
             },
             user_id=_actor_id(),

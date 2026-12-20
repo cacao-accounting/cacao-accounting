@@ -115,6 +115,8 @@ def source_qty_in_base_uom(item: Any) -> Decimal:
     """Devuelve la cantidad base canonica de una linea origen."""
     base_qty = getattr(item, "qty_in_base_uom", None)
     if base_qty is None:
+        base_qty = _converted_source_qty(item)
+    if base_qty is None:
         raise _document_flow_error(
             _("La línea %(item)s no tiene cantidad en la UOM base del artículo.") % {"item": getattr(item, "id", "")},
             409,
@@ -123,6 +125,30 @@ def source_qty_in_base_uom(item: Any) -> Decimal:
     if not quantity.is_finite():
         raise _document_flow_error(_("La cantidad en la UOM base debe ser finita."), 409)
     return quantity
+
+
+def _converted_source_qty(item: Any) -> Decimal | None:
+    """Convierte a UOM base las líneas que solo guardan cantidad y unidad.
+
+    Las líneas de costo de importación no almacenan una cantidad base propia;
+    su cantidad se expresa en la UOM adquirida y se convierte contra la UOM
+    predeterminada del artículo.
+    """
+    qty = getattr(item, "qty", None)
+    uom = getattr(item, "uom", None)
+    item_code = getattr(item, "item_code", None)
+    if qty is None or not uom or not item_code:
+        return None
+    from cacao_accounting.database import Item, database
+    from cacao_accounting.inventario.service import InventoryServiceError, convert_item_qty
+
+    record = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    if record is None:
+        return None
+    try:
+        return convert_item_qty(item_code, decimal_or_zero(qty), uom, record.default_uom)
+    except InventoryServiceError:
+        return None
 
 
 def _quantity_in_source_uom(item: Any, base_quantity: Decimal) -> Decimal:

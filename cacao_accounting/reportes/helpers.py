@@ -117,15 +117,18 @@ _COLUMN_LABELS = {
     "credit": "Haber",
     "running_balance": "Saldo final",
     "currency": "Moneda",
+    "functional_currency": "Moneda funcional",
     "ledger": "Libro",
     "company": "Compañía",
     "opening_balance": "Saldo inicial",
     "ending_balance": "Saldo final",
+    "functional_ending_balance": "Saldo en moneda funcional",
     "cost_center": "Centro de costo",
     "unit": "Unidad",
     "project": "Proyecto",
     "party_type": "Tipo de tercero",
     "party_id": "Tercero",
+    "party_reference_id": "Referencia del tercero",
     "customer_id": "Cliente",
     "customer_name": "Nombre del cliente",
     "qty": "Cantidad",
@@ -191,6 +194,10 @@ _COLUMN_LABELS = {
     "outstanding_amount": "Saldo pendiente",
     "days": "Días",
     "bucket": "Tramo",
+    "0_30": "0-30 días",
+    "31_60": "31-60 días",
+    "61_90": "61-90 días",
+    "over_90": "Más de 90 días",
     "total": "Total general",
     "remarks": "Observaciones",
 }
@@ -200,6 +207,7 @@ _MONEY_COLUMNS = {
     "difference",
     "opening_balance",
     "ending_balance",
+    "functional_ending_balance",
     "running_balance",
     "amount",
     "assets",
@@ -222,6 +230,10 @@ _MONEY_COLUMNS = {
     "paid_amount",
     "outstanding_amount",
     "total",
+    "0_30",
+    "31_60",
+    "61_90",
+    "over_90",
     "value_change",
     "stock_value",
     "remaining_stock_value",
@@ -1615,15 +1627,35 @@ def _render_operational_framework(
         return export_response
     totals_raw = getattr(report, "totals", {})
     ledger_currency = getattr(report, "ledger_currency", None)
+    company = str(filter_state.get("company") or resolve_required_company(request.args.get("company"), "accounting"))
+    display_currency = (
+        ledger_currency
+        or database.session.execute(database.select(Entity.currency).filter_by(code=company)).scalar_one_or_none()
+    )
     _, columns, page, page_size, total_rows, page_rows = _operational_page_window(report)
     display_headers = {column: _column_label(column, ledger_currency) for column in columns}
     display_rows = [
-        {column: _format_cell(column, row.values.get(column), ledger_currency) for column in columns} for row in page_rows
+        {
+            column: (
+                row.values.get(column)
+                if column in _MONEY_COLUMNS and isinstance(row.values.get(column), (int, float, Decimal))
+                else _format_cell(column, row.values.get(column), ledger_currency)
+            )
+            for column in columns
+        }
+        for row in page_rows
     ]
     drill_down_urls = [
         {column: _build_voucher_url(row.values) for column in ("document_no", "voucher_id")} for row in page_rows
     ]
-    totals = {key: _format_cell(key, value, ledger_currency) for key, value in totals_raw.items()}
+    totals = {
+        key: (
+            value
+            if key in _MONEY_COLUMNS and isinstance(value, (int, float, Decimal))
+            else _format_cell(key, value, ledger_currency)
+        )
+        for key, value in totals_raw.items()
+    }
     query = request.args.to_dict()
 
     def _page_url(target_page: int) -> str:
@@ -1633,7 +1665,6 @@ def _render_operational_framework(
         return str(url_for(endpoint, **query))  # type: ignore[arg-type]
 
     total_pages = max((total_rows + page_size - 1) // page_size, 1)
-    company = str(filter_state.get("company") or resolve_required_company(request.args.get("company"), "accounting"))
     period_picker = _period_picker_payload(
         company,
         str(filter_state.get("accounting_period_from") or ""),
@@ -1658,6 +1689,8 @@ def _render_operational_framework(
         filter_state=filter_state,
         context_summary=context_summary,
         right_align_columns=_RIGHT_ALIGN_COLUMNS,
+        money_columns=_MONEY_COLUMNS,
+        display_currency=display_currency,
         module_home_url=url_for(module_home_endpoint),
         module_home_label=module_home_label,
         periods=period_picker["periods"],

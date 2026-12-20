@@ -316,3 +316,45 @@ def test_rechazo_conserva_los_datos_del_formulario(app, transferencia, authentic
     assert re.search(r'initialValue:\s*"CUENTA-INEXISTENTE"', html)
     assert re.search(r'"reference_no":\s*"' + re.escape(referencia) + '"', html)
     assert _conteos_evidencia_pago(app) == antes
+
+
+def test_formularios_bancarios_exponen_fecha_y_monto_para_el_post(app, transferencia, authenticated_client):
+    """Los campos visibles de fecha e importe se envían incluso sin resolver JSON."""
+    client = authenticated_client("admin")
+    for ruta in ("/cash_management/payment/transfer/new", "/cash_management/payment/debit-note/new"):
+        response = client.get(ruta)
+        assert response.status_code == 200
+        html = response.get_data(as_text=True)
+        assert re.search(r'<input[^>]*name="posting_date"', html), ruta
+        assert re.search(r'<input[^>]*name="paid_amount"', html), ruta
+
+
+def test_nota_debito_rechazada_conserva_formulario_nota_y_payload(app, transferencia, authenticated_client):
+    """Un error de la nota rehidrata la nota con fecha, importe y referencia."""
+    import json
+
+    antes = _conteos_evidencia_pago(app)
+    payload = {
+        "payment_type": "debit_note",
+        "company": "cacao",
+        "bank_account_id": transferencia["origen"],
+        "posting_date": "2026-05-15",
+        "paid_amount": "100",
+        "currency": "NIO",
+        "mode_of_payment": "transfer",
+        "reference_no": "ND-RETOMA-2663",
+        "paid_to_account_id": "CUENTA-INEXISTENTE",
+    }
+    response = authenticated_client("admin").post(
+        "/cash_management/payment/debit-note/new",
+        data={"payment_payload": json.dumps(payload)},
+    )
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "bankNoteForm" in html
+    assert "paymentEntryForm" not in html
+    assert re.search(r'"posting_date"\s*:\s*"2026-05-15"', html)
+    assert re.search(r'"paid_amount"\s*:\s*"100"', html)
+    assert re.search(r'"reference_no"\s*:\s*"ND-RETOMA-2663"', html)
+    assert _conteos_evidencia_pago(app) == antes

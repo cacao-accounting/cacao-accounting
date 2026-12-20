@@ -33,6 +33,8 @@
         name: "company",
         minChars: 1,
         preload: true,
+        initialValue: {{ ((registro.company if registro else form.company.data) or '')|tojson|forceescape }},
+        initialLabel: {{ ((registro.company if registro else form.company.data) or '')|tojson|forceescape }},
         messages: {
           placeholder: {{ _('Buscar compañía')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -43,7 +45,7 @@
           error: {{ _('No se pudieron cargar las opciones')|tojson }}
         }
       })'>
-        <input type="hidden" id="company" name="company" x-model="selectedValue" value="{{ form.company.data or '' }}">
+        <input type="hidden" id="company" name="company" x-model="selectedValue" value="{{ (registro.company if registro else form.company.data) or '' }}">
         <input class="form-control form-control-sm ca-smart-select-input" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder" required>
         <div class="ca-smart-select-menu" x-show="open" x-cloak>
           <template x-for="option in options" :key="option.value">
@@ -66,6 +68,8 @@
         minChars: 1,
         filters: { company: { selector: "#company" }, account_type: "petty_cash", is_active: true },
         filterSources: ["#company"],
+        initialValue: {{ ((registro.account_id if registro else form.account_id.data) or '')|tojson|forceescape }},
+        initialLabel: {{ ((cuenta.code ~ ' - ' ~ cuenta.name) if cuenta else '')|tojson|forceescape }},
         messages: {
           placeholder: {{ _('Buscar cuenta contable de tipo Caja Chica')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -76,7 +80,7 @@
           error: {{ _('No se pudieron cargar las opciones')|tojson }}
         }
       })'>
-        <input type="hidden" name="account_id" x-model="selectedValue">
+        <input type="hidden" name="account_id" x-model="selectedValue" value="{{ (registro.account_id if registro else form.account_id.data) or '' }}">
         <input class="form-control form-control-sm ca-smart-select-input" id="account_id" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder">
         <div class="ca-smart-select-menu" x-show="open" x-cloak>
           <template x-for="option in options" :key="option.value">
@@ -94,6 +98,8 @@
         name: "currency",
         minChars: 1,
         preload: true,
+        initialValue: {{ ((registro.currency if registro else form.currency.data) or '')|tojson|forceescape }},
+        initialLabel: {{ ((registro.currency if registro else form.currency.data) or '')|tojson|forceescape }},
         messages: {
           placeholder: {{ _('Buscar moneda')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -104,7 +110,7 @@
           error: {{ _('No se pudieron cargar las opciones')|tojson }}
         }
       })'>
-        <input type="hidden" name="currency" x-model="selectedValue" value="{{ form.currency.data or '' }}">
+        <input type="hidden" name="currency" x-model="selectedValue" value="{{ (registro.currency if registro else form.currency.data) or '' }}">
         <input class="form-control form-control-sm ca-smart-select-input" id="currency" type="text" x-model="search" @input="onInput" @focus="onFocus" @blur="closeSoon" :placeholder="messages.placeholder">
         <div class="ca-smart-select-menu" x-show="open" x-cloak>
           <template x-for="option in options" :key="option.value">
@@ -123,7 +129,7 @@
         minChars: 1,
         preload: true,
         initialValue: {{ (registro.custodian_id if registro else form.custodian_id.data or '')|tojson|forceescape }},
-        initialLabel: "",
+        initialLabel: {{ ((responsable.name or responsable.user) if responsable else '')|tojson|forceescape }},
         messages: {
           placeholder: {{ _('Buscar responsable')|tojson }},
           loading: {{ _('Cargando...')|tojson }},
@@ -149,14 +155,14 @@
       <label class="form-label" for="float_amount">{{ _('Fondo autorizado') }}</label>
       <div class="input-group input-group-sm">
         <span class="input-group-text"><i class="bi bi-cash"></i></span>
-        <input class="form-control" type="number" step="0.01" min="0" name="float_amount" id="float_amount" value="{{ registro.float_amount if registro else form.float_amount.data or '0' }}">
+        <input class="form-control" type="number" step="0.01" min="0" name="float_amount" id="float_amount" value="{{ '%.2f'|format(registro.float_amount or 0) if registro else form.float_amount.data or '0' }}">
       </div>
     </div>
     <div class="col-md-6">
       <label class="form-label" for="overdraft_limit">{{ _('Límite de sobregiro') }}</label>
       <div class="input-group input-group-sm">
         <span class="input-group-text"><i class="bi bi-exclamation-triangle"></i></span>
-        <input class="form-control" type="number" step="0.01" min="0" name="overdraft_limit" id="overdraft_limit" value="{{ registro.overdraft_limit if registro else form.overdraft_limit.data or '0' }}">
+        <input class="form-control" type="number" step="0.01" min="0" name="overdraft_limit" id="overdraft_limit" value="{{ '%.2f'|format(registro.overdraft_limit or 0) if registro else form.overdraft_limit.data or '0' }}">
       </div>
       <div class="form-text">{{ _('Máximo autorizado por debajo del efectivo disponible. Cero bloquea sobregiros.') }}</div>
     </div>

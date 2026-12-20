@@ -122,6 +122,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 21.01,Acreedores Comerciales y Otras Cuentas por Pagar,21,1,Liability,,
 21.01.01,Cuentas por Pagar Comerciales,21.01,0,Liability,,payable
 21.01.02,Bienes Recibidos No Facturados,21.01,0,Liability,,bridge
+21.01.05,Costos de importación pendientes de facturar,21.01,0,Liability,,bridge
 21.01.03,Cuentas por Pagar a Partes Relacionadas,21.01,0,Liability,,
 21.01.04,Gastos Acumulados por Pagar,21.01,0,Liability,,
 21.01.09,Otras Cuentas por Pagar,21.01,0,Liability,,

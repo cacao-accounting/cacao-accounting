@@ -51,7 +51,7 @@
         <td>{{ item.beneficiary or '-' }}</td>
         <td>{{ item.concept }}</td>
         <td>{{ item.expense_account_code or '-' }}</td>
-        <td>{{ item.amount }}</td>
+        <td>{{ format_money_with_currency(item.amount, item.transaction_currency) }}</td>
         <td>{{ item.transaction_currency or '-' }}</td>
         <td>
           {% if item.docstatus == 1 %}

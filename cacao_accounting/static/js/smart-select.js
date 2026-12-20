@@ -556,7 +556,7 @@
           if (!root || typeof root.addEventListener !== 'function' || this._optionPointerHandler) return;
           this._optionPointerHandler = (event) => {
             const target = event.target;
-            if (target?.closest && target.closest('.ca-smart-select-option')) {
+            if (target?.closest?.('.ca-smart-select-option')) {
               event.preventDefault();
             }
           };

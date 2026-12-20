@@ -204,7 +204,14 @@ permisos(modulo=id_modulo("imports"), usuario=usuario.id) %}
               {% for row in preview.sample_rows %}
               <tr>
                 {% for val in row %}
-                <td>{{ val }}</td>
+                <td>
+                  {% set column_name = preview.columns[loop.index0] %}
+                  {% if batch.record_type == "bank_statement" and column_name == "bank_account_id" %}
+                  {{ bank_account_labels.get(val|string, val) }}
+                  {% else %}
+                  {{ val }}
+                  {% endif %}
+                </td>
                 {% endfor %}
               </tr>
               {% endfor %}

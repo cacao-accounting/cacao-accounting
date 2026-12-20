@@ -15,9 +15,10 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
 
-from cacao_accounting.contabilidad.posting_service import post_import_landed_cost
+from cacao_accounting.contabilidad.posting_service import PostingError, post_import_landed_cost
 from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.database import (
     Accounts,
@@ -199,8 +200,8 @@ def _saldo_ledger(app, item_code: str, bodega: str) -> Decimal:
         ).scalar_one()
 
 
-def test_el_ajuste_de_landed_cost_se_registra_en_el_ledger(entorno_contable_aislado):
-    """El posting del documento persiste el ajuste en el Stock Ledger."""
+def test_el_expediente_de_factura_no_capitaliza_sin_orden(entorno_contable_aislado):
+    """La característica de landed cost exige una orden y no mueve el inventario."""
     app = entorno_contable_aislado.app
     datos = _escenario(app)
 
@@ -208,46 +209,25 @@ def test_el_ajuste_de_landed_cost_se_registra_en_el_ledger(entorno_contable_aisl
         documento = database.session.get(ImportLandedCost, datos["documento"])
         actor = database.session.get(User, datos["usuario"])
         with audit_actor(str(actor.id), "Prueba de posting landed cost"):
-            post_import_landed_cost(documento)
-        database.session.commit()
+            with pytest.raises(PostingError, match="orden de compra"):
+                post_import_landed_cost(documento)
+        database.session.rollback()
 
         bin_row = database.session.execute(
             select(StockBin).filter_by(item_code=datos["item_code"], warehouse=datos["bodega"])
         ).scalar_one()
-        assert bin_row.stock_value == Decimal("110")
+        assert bin_row.stock_value == Decimal("100")
         movimientos = (
             database.session.execute(
                 select(StockLedgerEntry).where(
                     StockLedgerEntry.company == "cacao",
                     StockLedgerEntry.item_code == datos["item_code"],
                     StockLedgerEntry.warehouse == datos["bodega"],
-                    StockLedgerEntry.qty_change == Decimal("0"),
                     StockLedgerEntry.voucher_type == "import_landed_cost",
-                    StockLedgerEntry.voucher_id == datos["documento"],
                 )
             )
             .scalars()
             .all()
         )
-        assert len(movimientos) == 1
-        ajuste = movimientos[0]
-        assert (
-            ajuste.qty_after_transaction,
-            ajuste.valuation_rate,
-            ajuste.stock_value_difference,
-            ajuste.stock_value,
-            ajuste.is_cancelled,
-            ajuste.is_reversal,
-        ) == (Decimal("10"), Decimal("11"), Decimal("10"), Decimal("110"), False, False)
-        libros = (
-            database.session.execute(
-                select(StockLedgerBookEntry).where(StockLedgerBookEntry.stock_ledger_entry_id == ajuste.id)
-            )
-            .scalars()
-            .all()
-        )
-        libros_activos = database.session.execute(select(Book).filter_by(entity="cacao", status="activo")).scalars().all()
-        assert {libro.ledger_id: (libro.book_currency, libro.book_amount, libro.exchange_rate) for libro in libros} == {
-            libro.id: (libro.currency, Decimal("10"), Decimal("1")) for libro in libros_activos
-        }
-    assert _saldo_ledger(app, datos["item_code"], datos["bodega"]) == Decimal("110")
+        assert movimientos == []
+    assert _saldo_ledger(app, datos["item_code"], datos["bodega"]) == Decimal("100")

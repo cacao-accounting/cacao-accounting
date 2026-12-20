@@ -753,12 +753,16 @@ def _cash_account_balances(
     if not account_ids:
         return {}, {}
     ledger_id = primary_ledger_id(company)
-    account_amount = func.sum(
-        func.coalesce(GLEntry.debit_in_account_currency, GLEntry.debit)
-        - func.coalesce(GLEntry.credit_in_account_currency, GLEntry.credit)
-    )
+    # El agregado se inlinea porque func.sum es dinámico para SQLAlchemy y
+    # Pylint lo interpreta como una función sin retorno (E1111).
     query = (
-        database.session.query(GLEntry.account_id, account_amount)
+        database.session.query(
+            GLEntry.account_id,
+            func.sum(
+                func.coalesce(GLEntry.debit_in_account_currency, GLEntry.debit)
+                - func.coalesce(GLEntry.credit_in_account_currency, GLEntry.credit)
+            ),
+        )
         .filter(GLEntry.account_id.in_(account_ids), GLEntry.company == company)
         .group_by(GLEntry.account_id)
     )

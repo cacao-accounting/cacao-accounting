@@ -473,6 +473,7 @@ def build_document_flow_tree(
 def _get_create_actions(doctype: str, document_id: str) -> list[dict[str, Any]]:
     """Devuelve las acciones disponibles para crear documentos derivados."""
     from cacao_accounting.document_flow.tracing import (
+        _action_is_applicable,
         _create_action_payload,
         _is_create_actions_enabled,
     )
@@ -483,7 +484,11 @@ def _get_create_actions(doctype: str, document_id: str) -> list[dict[str, Any]]:
     document = get_document(doctype, document_id)
     if not _is_create_actions_enabled(document):
         return []
-    return [_create_action_payload(action, document_id) for action in spec.create_actions if action.enabled]
+    return [
+        _create_action_payload(action, document_id)
+        for action in spec.create_actions
+        if action.enabled and _action_is_applicable(action, document)
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -49,6 +49,7 @@ from cacao_accounting.document_identifiers import (
 )
 from cacao_accounting.fiscal_persistence_service import load_document_fiscal_lines
 from cacao_accounting.bancos.reconciliation_service import (
+    BankReconciliationError,
     BankReconciliationMatch,
     BankReconciliationRequest,
     reconcile_bank_items,
@@ -1271,10 +1272,10 @@ def test_2586_cheque_anulacion_reemplazo_y_no_reutilizacion(
         assert invoice is not None and invoice.outstanding_amount == Decimal("0")
 
 
-def test_2582_comision_bancaria_combined_y_separada(
+def test_2582_rechaza_comision_en_debito_bancario_combinado(
     entorno_contable_sqlite_persistente,
 ):
-    """#2582: 1000 supplier plus 15 fee, combined 1015, no supplier commission."""
+    """#2582: a combined debit is not reconciled as a 1000 payment plus 15 fee."""
     app = entorno_contable_sqlite_persistente.app
     suffix = uuid4().hex[:8].upper()
     seed = _seed_ap(app, suffix)
@@ -1328,7 +1329,7 @@ def test_2582_comision_bancaria_combined_y_separada(
             is_reconciled=False,
         )
         database.session.add(combined)
-        database.session.flush()
+        database.session.commit()
 
         reconciliation = reconcile_bank_items(
             BankReconciliationRequest(
@@ -1345,19 +1346,20 @@ def test_2582_comision_bancaria_combined_y_separada(
             ),
             actor_id=str(database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id),
         )
-        _post_bank_difference_adjustment(
-            reconciliation.id,
-            combined,
-            Decimal("15"),
-            user_id=str(database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id),
-        )
-        database.session.commit()
+        with pytest.raises(BankReconciliationError):
+            _post_bank_difference_adjustment(
+                reconciliation.id,
+                combined,
+                Decimal("15"),
+                user_id=str(database.session.execute(database.select(User).filter_by(user="admin")).scalar_one().id),
+            )
+        database.session.rollback()
         database.session.expire_all()
 
         combined = database.session.execute(
             database.select(BankTransaction).filter_by(reference_number=f"COMBINED-{suffix}")
         ).scalar_one()
-        assert combined.is_reconciled is True
+        assert combined.is_reconciled is False
 
         ap_entries = (
             database.session.execute(
@@ -1371,3 +1373,4 @@ def test_2582_comision_bancaria_combined_y_separada(
             .all()
         )
         assert ap_entries
+        assert invoice.outstanding_amount == Decimal("0")

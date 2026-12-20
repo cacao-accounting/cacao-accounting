@@ -21,6 +21,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.document_flow.service import create_document_relation
 from cacao_accounting.database import (
     CacaoConfig,
+    CompanyParty,
     Currency,
     DocumentRelation,
     Entity,
@@ -28,8 +29,8 @@ from cacao_accounting.database import (
     ImportLandedCostCharge,
     ImportLandedCostItem,
     Party,
-    PurchaseInvoice,
-    PurchaseInvoiceItem,
+    PurchaseOrder,
+    PurchaseOrderItem,
     Item,
     Modules,
     UOM,
@@ -104,26 +105,32 @@ def landed_cost_edit_scenario():
         proveedor = Party(code="PRV01", name="Proveedor import", is_supplier=True, is_active=True)
         database.session.add(proveedor)
         database.session.flush()
-        factura = PurchaseInvoice(
+        database.session.add(CompanyParty(company="cacao", party_id=proveedor.id))
+        database.session.flush()
+        supplier_id = proveedor.id
+        orden = PurchaseOrder(
             company="cacao",
             posting_date=FECHA,
             docstatus=1,
-            document_no="CMP-1752",
+            document_no="PO-1752",
             supplier_id=proveedor.id,
             supplier_name=proveedor.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
         )
-        database.session.add(factura)
+        database.session.add(orden)
         database.session.flush()
         database.session.add(
-            PurchaseInvoiceItem(
-                purchase_invoice_id=factura.id,
+            PurchaseOrderItem(
+                purchase_order_id=orden.id,
                 item_code="ART01",
                 item_name="Articulo importado",
-                qty=Decimal("1"),
-                qty_in_base_uom=Decimal("1"),
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
                 uom="UND",
                 rate=Decimal("100"),
-                amount=Decimal("100"),
+                amount=Decimal("200"),
             )
         )
         database.session.flush()
@@ -133,7 +140,7 @@ def landed_cost_edit_scenario():
             document_date=FECHA,
             document_type="import_landed_cost",
             allocation_method="by_value",
-            purchase_invoice_id=factura.id,
+            purchase_order_id=orden.id,
             supplier_id=proveedor.id,
             supplier_name="Proveedor import",
             transaction_currency="NIO",
@@ -161,19 +168,22 @@ def landed_cost_edit_scenario():
                 concept="Flete",
                 amount=Decimal("10"),
                 charge_type="charge",
+                accounting_treatment="capitalizable_inventory_cost",
+                supplier_id=supplier_id,
+                support_reference="SOPORTE-1752",
             )
         )
         database.session.flush()
-        factura_linea = database.session.execute(
-            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=factura.id)
+        orden_linea = database.session.execute(
+            database.select(PurchaseOrderItem).filter_by(purchase_order_id=orden.id)
         ).scalar_one()
         landed_linea = database.session.execute(
             database.select(ImportLandedCostItem).filter_by(import_landed_cost_id=registro.id)
         ).scalar_one()
         create_document_relation(
-            source_type="purchase_invoice",
-            source_id=factura.id,
-            source_item_id=factura_linea.id,
+            source_type="purchase_order",
+            source_id=orden.id,
+            source_item_id=orden_linea.id,
             target_type="import_landed_cost",
             target_id=registro.id,
             target_item_id=landed_linea.id,
@@ -186,7 +196,15 @@ def landed_cost_edit_scenario():
         database.session.commit()
         landed_id = registro.id
         landed_version = registro.version
-    yield app, {"landed": landed_id, "version": landed_version}
+        order_id = orden.id
+        order_line_id = orden_linea.id
+    yield app, {
+        "landed": landed_id,
+        "version": landed_version,
+        "order": order_id,
+        "order_line": order_line_id,
+        "supplier": supplier_id,
+    }
     with app.app_context():
         database.session.remove()
         database.engine.dispose()
@@ -199,6 +217,87 @@ def _client(application):
         session["_user_id"] = "admin"
         session["_fresh"] = True
     return client
+
+
+def test_nuevo_expediente_solo_ofrece_orden_de_compra(landed_cost_edit_scenario):
+    """Opening the new form directly offers the only supported source."""
+    application, _ids = landed_cost_edit_scenario
+    response = _client(application).get("/buying/import-landed-cost/new")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'name="from_order"' in html
+    assert 'name="from_invoice"' not in html
+    assert 'name="from_receipt"' not in html
+    assert _transaction_config(html)["initialHeader"]["currency"] == "NIO"
+
+
+def test_orden_muestra_estimados_concepto_y_moneda(landed_cost_edit_scenario):
+    """The order detail presents informative estimates without exposing JSON."""
+    application, _ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = PurchaseOrder(
+            company="cacao",
+            posting_date=FECHA,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+            landed_cost_estimates_json='[{"concept":"Flete marítimo","amount":"120.50","currency":"NIO"}]',
+        )
+        database.session.add(order)
+        database.session.commit()
+        order_id = order.id
+
+    response = _client(application).get(f"/buying/purchase-order/{order_id}")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "Flete marítimo" in html
+    assert "NIO 120.50" in html
+    assert "&quot;concept&quot;" not in html
+
+
+def test_detalle_compara_presupuesto_sin_confirmar_borrador(landed_cost_edit_scenario):
+    """A draft displays its budget without treating draft charges as confirmed."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        order.landed_cost_estimates_json = '[{"concept":"Flete","amount":"80","currency":"NIO"}]'
+        database.session.commit()
+
+    response = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Presupuesto, confirmado y facturado" in html
+    assert "NIO 80.00" in html
+    assert "NIO 0.00" in html
+
+
+def test_detalle_expone_acciones_de_recepcion_y_factura(landed_cost_edit_scenario):
+    """An approved shipment offers both downstream documents from its detail."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        registro = database.session.get(ImportLandedCost, ids["landed"])
+        registro.docstatus = 1
+        database.session.commit()
+
+    html = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}").get_data(as_text=True)
+
+    assert f"/buying/import-landed-cost/{ids['landed']}/invoice" in html
+    assert f"from_landed_cost={ids['landed']}" in html
+
+
+def test_factura_nueva_precarga_la_fecha_de_hoy(landed_cost_edit_scenario):
+    """The charge invoice screen opens with an explicit, editable posting date."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        registro = database.session.get(ImportLandedCost, ids["landed"])
+        registro.docstatus = 1
+        database.session.commit()
+
+    html = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}/invoice").get_data(as_text=True)
+    assert f'id="posting_date" value="{date.today().isoformat()}"' in html
 
 
 def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scenario):
@@ -233,9 +332,15 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         "item_uom_0": "UND",
         "item_rate_0": "100",
         "item_amount_0": "200",
+        "item_source_type_0": "purchase_order",
+        "item_source_id_0": ids["order"],
+        "item_source_item_id_0": ids["order_line"],
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "20",
+        "charge_accounting_treatment_0": "capitalizable_inventory_cost",
+        "charge_supplier_id_0": ids["supplier"],
+        "charge_support_reference_0": "SOPORTE-1752",
     }
     response = _client(application).post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
     assert response.status_code == 302
@@ -255,11 +360,24 @@ def test_edicion_regenera_relaciones_con_las_lineas_nuevas(landed_cost_edit_scen
         nuevas_ids = {item.id for item in nuevas}
         relaciones_activas = [relation for relation in relaciones if relation.status == "active"]
         relaciones_revertidas = [relation for relation in relaciones if relation.status == "reverted"]
-        assert relaciones_activas
+        assert len(relaciones_activas) == 1
         assert {rel.target_item_id for rel in relaciones_activas} == nuevas_ids
         assert all(rel.target_item_id != anterior_id for rel in relaciones_activas)
         assert any(rel.target_item_id == anterior_id for rel in relaciones_revertidas)
         assert sum(item.qty for item in nuevas) == Decimal("2")
+
+
+def test_edicion_muestra_referencia_original_de_cada_linea(landed_cost_edit_scenario):
+    """The browser receives the source identity needed to preserve provenance."""
+    application, ids = landed_cost_edit_scenario
+    response = _client(application).get(f"/buying/import-landed-cost/{ids['landed']}/edit")
+
+    assert response.status_code == 200
+    lines = _transaction_config(response.get_data(as_text=True))["initialLines"]
+    assert len(lines) == 1
+    assert lines[0]["source_type"] == "purchase_order"
+    assert lines[0]["source_id"] == ids["order"]
+    assert lines[0]["source_item_id"] == ids["order_line"]
 
 
 def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
@@ -278,9 +396,15 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
         "item_uom_0": "UND",
         "item_rate_0": "100",
         "item_amount_0": "200",
+        "item_source_type_0": "purchase_order",
+        "item_source_id_0": ids["order"],
+        "item_source_item_id_0": ids["order_line"],
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "20",
+        "charge_accounting_treatment_0": "capitalizable_inventory_cost",
+        "charge_supplier_id_0": ids["supplier"],
+        "charge_support_reference_0": "SOPORTE-1752",
     }
 
     response = client.post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
@@ -378,3 +502,27 @@ def test_la_pantalla_de_edicion_se_traduce_al_ingles(landed_cost_edit_scenario):
         "rate": "Rate",
         "amount": "Amount",
     }
+
+
+def test_descartar_estimado_conserva_original_y_motivo(landed_cost_edit_scenario):
+    """Discarding an estimate keeps its amount and records the reason."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        order.landed_cost_estimates_json = '[{"concept":"Flete","amount":"80","currency":"NIO"}]'
+        database.session.commit()
+
+    response = _client(application).post(
+        f"/buying/purchase-order/{ids['order']}/landed-cost-estimate/0/discard",
+        data={"reason": "No se incurrió"},
+    )
+
+    assert response.status_code == 302
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        assert json.loads(order.landed_cost_estimates_json) == [
+            {"concept": "Flete", "amount": "80", "currency": "NIO", "discarded": True, "discard_reason": "No se incurrió"}
+        ]
+    html = _client(application).get(f"/buying/purchase-order/{ids['order']}").get_data(as_text=True)
+    assert "Descartado" in html
+    assert "No se incurrió" in html

@@ -15,7 +15,7 @@
       {% set fondo = fondos.get(item.petty_cash_id) %}{{ fondo[0] if fondo else item.petty_cash_id }}{% if fondo %}
       <span class="text-muted small">({{ fondo[1] }})</span>{% endif %}
     </td>
-    <td>{{ item.amount }}</td>
+    <td>{{ format_money_with_currency(item.amount, item.transaction_currency) }}</td>
     <td>{{ item.transaction_currency or '-' }}</td>
     <td>{{ status_labels.get(item.status, item.status) }}</td>
     <td class="d-flex gap-1 flex-wrap">

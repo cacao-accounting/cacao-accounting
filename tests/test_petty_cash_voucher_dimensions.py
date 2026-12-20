@@ -469,8 +469,45 @@ def test_liquidacion_acepta_dimensiones_propias(caja_dimensiones):
 
 
 @pytest.mark.parametrize("desktop", [False, True])
-def test_liquidacion_admite_gasto_mayor_al_vale_y_autoriza_solo_su_transicion(caja_dimensiones, desktop):
-    """La liquidación permite un gasto mayor y limita la excepción al servicio autorizado."""
+def test_liquidacion_rechaza_beneficiario_distinto_al_vale(caja_dimensiones, desktop):
+    """No se liquida ni contabiliza un vale a nombre de otra persona."""
+    application, ids = caja_dimensiones
+    propias = ids["dimensiones"]["cacao"]
+
+    with application.app_context():
+        vale = _crear_vale(ids, propias)
+        vale = set_petty_cash_voucher_status(vale, "entregado")
+        application.config["MODO_ESCRITORIO"] = desktop
+
+        with pytest.raises(ValueError, match="debe coincidir con el titular indicado en el vale"):
+            create_petty_cash_expense(
+                company="cacao",
+                petty_cash_id=ids["fondo"],
+                expense_account_code=ids["cuenta_gasto"],
+                concept=vale.concept,
+                amount=vale.amount,
+                cost_center_code=propias["centro"],
+                details=PettyCashExpenseDetails(
+                    beneficiary="Otra persona",
+                    posted_date=FECHA,
+                    voucher_id=vale.id,
+                    actor_id="admin",
+                ),
+            )
+
+        vale_id = vale.id
+        database.session.rollback()
+        vale = database.session.get(PettyCashVoucher, vale_id)
+        assert vale is not None and vale.voucher_status == "entregado"
+        assert vale.expense_id is None
+        assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
+        assert database.session.execute(database.select(ComprobanteContable)).scalars().all() == []
+        assert database.session.execute(database.select(GLEntry)).scalars().all() == []
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_liquidacion_rechaza_gasto_mayor_al_vale_aunque_haya_sobregiro(caja_dimensiones, desktop):
+    """La liquidación rechaza excesos incluso con motivo y autorización de sobregiro."""
     application, ids = caja_dimensiones
     propias = ids["dimensiones"]["cacao"]
 
@@ -484,34 +521,29 @@ def test_liquidacion_admite_gasto_mayor_al_vale_y_autoriza_solo_su_transicion(ca
 
         application.config["MODO_ESCRITORIO"] = desktop
         application.config["INTERNAL_CONTROLS_ENFORCE"] = True
-        gasto = create_petty_cash_expense(
-            company="cacao",
-            petty_cash_id=ids["fondo"],
-            expense_account_code=ids["cuenta_gasto"],
-            concept="Gasto superior al vale",
-            amount=Decimal("75"),
-            cost_center_code=propias["centro"],
-            details=PettyCashExpenseDetails(
-                posted_date=FECHA,
-                voucher_id=vale.id,
-                actor_id="admin",
-                overdraft_reason="Diferencia autorizada contra el efectivo disponible",
-            ),
-        )
+        with pytest.raises(ValueError, match="no puede exceder el importe del vale"):
+            create_petty_cash_expense(
+                company="cacao",
+                petty_cash_id=ids["fondo"],
+                expense_account_code=ids["cuenta_gasto"],
+                concept="Gasto superior al vale",
+                amount=Decimal("75"),
+                cost_center_code=propias["centro"],
+                details=PettyCashExpenseDetails(
+                    posted_date=FECHA,
+                    voucher_id=vale.id,
+                    actor_id="admin",
+                    overdraft_reason="Diferencia autorizada contra el efectivo disponible",
+                ),
+            )
 
-        assert gasto.amount == Decimal("75")
-        assert gasto.overdraft_authorized_by == "admin"
-        assert vale.voucher_status == "liquidado"
-        assert vale.expense_id == gasto.id
-        entries = database.session.execute(database.select(GLEntry).filter_by(voucher_id=gasto.journal_id)).scalars().all()
-        assert len(entries) == 2
-        assert sum((entry.debit for entry in entries), Decimal("0")) == Decimal("75.0000")
-        assert sum((entry.credit for entry in entries), Decimal("0")) == Decimal("75.0000")
-
-        vale.voucher_status = "entregado"
-        with pytest.raises(ValueError, match="inmutables"):
-            database.session.flush()
         database.session.rollback()
+        vale = database.session.get(PettyCashVoucher, vale.id)
+        assert vale is not None and vale.voucher_status == "entregado"
+        assert vale.expense_id is None
+        assert database.session.execute(database.select(PettyCashExpense)).scalars().all() == []
+        assert database.session.execute(database.select(ComprobanteContable)).scalars().all() == []
+        assert database.session.execute(database.select(GLEntry)).scalars().all() == []
 
 
 def test_vale_entregado_se_liquida_con_fondo_inactivo(caja_dimensiones):

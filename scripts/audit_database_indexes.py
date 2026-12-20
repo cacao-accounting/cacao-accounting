@@ -41,6 +41,35 @@ def _columns(index) -> tuple[str, ...]:
     return tuple(column.name for column in index.columns)
 
 
+def _is_exact_duplicate(index, columns: tuple[str, ...], primary: tuple[str, ...], uniques: set) -> bool:
+    """Indica si un índice no único duplica exactamente una clave existente."""
+    return not index.unique and (columns == primary or columns in uniques)
+
+
+def _prefix_candidates(table_name: str, indexes: list) -> list[tuple]:
+    """Devuelve los índices que son prefijo estricto de otro índice de tabla."""
+    candidates = []
+    for index in indexes:
+        columns = _columns(index)
+        for other in indexes:
+            other_columns = _columns(other)
+            if index is not other and len(columns) < len(other_columns) and other_columns[: len(columns)] == columns:
+                candidates.append((table_name, index.name, columns, other.name, other_columns))
+    return candidates
+
+
+def _uncovered_foreign_keys(table, declared: set[tuple[str, ...]], primary: tuple[str, ...]) -> list[tuple]:
+    """Devuelve las claves foráneas sin un índice cuyo prefijo las cubra."""
+    uncovered = []
+    for foreign_key in table.foreign_key_constraints:
+        columns = tuple(element.parent.name for element in foreign_key.elements)
+        covered = any(index_columns[: len(columns)] == columns for index_columns in declared)
+        covered = covered or columns[:1] == primary[:1]
+        if not covered:
+            uncovered.append((table.name, foreign_key.referred_table.name, columns))
+    return uncovered
+
+
 def classify(metadata) -> dict[str, list]:
     """Clasifica índices de la metadata sin modificar el esquema."""
     result: dict[str, list] = {"exact_duplicate": [], "prefix_candidate": [], "fk_uncovered": []}
@@ -52,20 +81,13 @@ def classify(metadata) -> dict[str, list]:
             if constraint.__class__.__name__ == "UniqueConstraint"
         }
         declared = {_columns(index) for index in table.indexes}
-        for index in table.indexes:
+        indexes = list(table.indexes)
+        for index in indexes:
             columns = _columns(index)
-            if not index.unique and (columns == primary or columns in uniques):
+            if _is_exact_duplicate(index, columns, primary, uniques):
                 result["exact_duplicate"].append((table.name, index.name, columns))
-            for other in table.indexes:
-                other_columns = _columns(other)
-                if other is not index and len(columns) < len(other_columns) and other_columns[: len(columns)] == columns:
-                    result["prefix_candidate"].append((table.name, index.name, columns, other.name, other_columns))
-        for foreign_key in table.foreign_key_constraints:
-            columns = tuple(element.parent.name for element in foreign_key.elements)
-            covered = any(declared_columns[: len(columns)] == columns for declared_columns in declared)
-            covered = covered or columns[:1] == primary[:1]
-            if not covered:
-                result["fk_uncovered"].append((table.name, foreign_key.referred_table.name, columns))
+        result["prefix_candidate"].extend(_prefix_candidates(table.name, indexes))
+        result["fk_uncovered"].extend(_uncovered_foreign_keys(table, declared, primary))
     return result
 
 

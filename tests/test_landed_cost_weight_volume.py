@@ -26,7 +26,8 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
-    PurchaseInvoice,
+    PurchaseOrder,
+    PurchaseOrderItem,
     UOM,
     Warehouse,
     WarehouseCompanyAccount,
@@ -116,22 +117,36 @@ def test_importe_invalido_de_cargo_se_rechaza(app, raw_amount):
                 _save_import_landed_cost_charges(document)
 
 
-def _seed_landed_cost() -> ImportLandedCost:
+def _seed_landed_cost(item_codes: tuple[str, ...] = ()) -> ImportLandedCost:
     """Crea un documento borrador para probar la persistencia de dimensiones."""
-    invoice = PurchaseInvoice(
+    order = PurchaseOrder(
         company="cacao",
-        document_type="purchase_invoice",
-        document_no=f"PI-{uuid4().hex[:8]}",
+        document_no=f"PO-{uuid4().hex[:8]}",
         posting_date=date(2026, 5, 20),
         docstatus=1,
         transaction_currency="NIO",
         base_currency="NIO",
         exchange_rate=Decimal("1"),
     )
-    database.session.add(invoice)
+    database.session.add(order)
+    database.session.flush()
+    order_items = []
+    for code in item_codes:
+        order_item = PurchaseOrderItem(
+            purchase_order_id=order.id,
+            item_code=code,
+            item_name=code,
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom="UND",
+            rate=Decimal("10"),
+            amount=Decimal("10"),
+        )
+        database.session.add(order_item)
+        order_items.append(order_item)
     database.session.flush()
     documento = ImportLandedCost(
-        purchase_invoice_id=invoice.id,
+        purchase_order_id=order.id,
         company="cacao",
         posting_date=date(2026, 5, 20),
         document_type="import_landed_cost",
@@ -142,6 +157,7 @@ def _seed_landed_cost() -> ImportLandedCost:
     )
     database.session.add(documento)
     database.session.commit()
+    documento._test_order_item_ids = tuple(str(order_item.id) for order_item in order_items)
     return documento
 
 
@@ -158,11 +174,17 @@ def test_rechaza_unidades_mixtas(app):
             if exists is None:
                 database.session.add(Item(code=code, name=code, item_type="goods", is_stock_item=True, default_uom="UND"))
         database.session.commit()
-        documento = _seed_landed_cost()
+        documento = _seed_landed_cost(("MIX-A", "MIX-B"))
 
         with app.test_request_context(
             method="POST",
             data={
+                "item_source_type_0": "purchase_order",
+                "item_source_id_0": documento.purchase_order_id,
+                "item_source_item_id_0": documento._test_order_item_ids[0],
+                "item_source_type_1": "purchase_order",
+                "item_source_id_1": documento.purchase_order_id,
+                "item_source_item_id_1": documento._test_order_item_ids[1],
                 "item_item_code_0": "MIX-A",
                 "item_qty_0": "1",
                 "item_uom_0": "UND",
@@ -260,11 +282,17 @@ def test_el_builder_real_alimenta_dimensiones_y_prorratea_por_peso(app):
             )
         )
         database.session.commit()
-        documento = _seed_landed_cost()
+        documento = _seed_landed_cost((explicit_code, catalog_code))
 
         with app.test_request_context(
             method="POST",
             data={
+                "item_source_type_0": "purchase_order",
+                "item_source_id_0": documento.purchase_order_id,
+                "item_source_item_id_0": documento._test_order_item_ids[0],
+                "item_source_type_1": "purchase_order",
+                "item_source_id_1": documento.purchase_order_id,
+                "item_source_item_id_1": documento._test_order_item_ids[1],
                 "item_item_code_0": explicit_code,
                 "item_warehouse_0": warehouse_code,
                 "item_qty_0": "1",

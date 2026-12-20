@@ -32,6 +32,7 @@ from cacao_accounting.database import (
     CompanyParty,
     CostCenter,
     ComprobanteContable,
+    DocumentRelation,
     DocumentTransition,
     Entity,
     FiscalYear,
@@ -413,6 +414,7 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
                 PurchaseInvoice.reversal_of == "",
                 PurchaseInvoice.is_return.is_(True),
                 PurchaseInvoice.document_type == "purchase_credit_note",
+                PurchaseInvoice.document_type == "purchase_debit_note",
             )
         )
         if filters.party_id:
@@ -426,8 +428,90 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
     return document_type, document_model, query
 
 
-def _subledger_party_labels(query: Any) -> dict[str, str]:
-    """Resolve display labels for all parties represented by a subledger query."""
+def _ledger_document_open_amount(document: Any, effective_as_of: date) -> Decimal | None:
+    """Return a document's unnetted ledger balance when it has an opening row."""
+    document_type = str(getattr(document, "document_type", "") or "")
+    document_id = str(getattr(document, "id", ""))
+    ledger_balance = database.session.execute(
+        select(func.sum(ARAPLedgerEntry.document_amount)).where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.posting_date <= effective_as_of,
+        )
+    ).scalar_one_or_none()
+    if ledger_balance is None:
+        return None
+
+    opening_exists = database.session.execute(
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.event_type == "opening",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if opening_exists is None:
+        return None
+
+    from cacao_accounting.document_flow.payment import _document_payment_references
+
+    represented_payment_ids = set(
+        database.session.execute(
+            select(ARAPLedgerEntry.reference_id).where(
+                ARAPLedgerEntry.document_type == document_type,
+                ARAPLedgerEntry.document_id == document_id,
+                ARAPLedgerEntry.event_type == "allocation",
+                ARAPLedgerEntry.posting_date <= effective_as_of,
+            )
+        ).scalars()
+    )
+    pending_amount = sum(
+        (
+            _decimal_value(reference.allocated_amount)
+            for reference in _document_payment_references(document, as_of_date=effective_as_of)
+            if str(reference.payment_id) not in represented_payment_ids
+        ),
+        Decimal("0"),
+    )
+    balance = _document_sign(document) * _decimal_value(ledger_balance) - pending_amount
+    return max(balance, Decimal("0"))
+
+
+def _has_overapplied_purchase_credit(document: Any, effective_as_of: date) -> bool:
+    """Detect a historical purchase-credit relation larger than its source's open AP."""
+    document_type = str(getattr(document, "document_type", "") or "")
+    if document_type == "purchase_invoice":
+        source_id = str(document.id)
+    elif document_type == "purchase_credit_note":
+        source_id = str(getattr(document, "reversal_of", None) or "")
+    else:
+        return False
+    if not source_id:
+        return False
+
+    from cacao_accounting.document_flow.payment import _cutoff_exclusive_start, _relation_active_at_cutoff
+
+    source = database.session.get(PurchaseInvoice, source_id)
+    if source is None or source.document_type != "purchase_invoice":
+        return False
+    relation_amount = database.session.execute(
+        select(func.sum(DocumentRelation.amount)).where(
+            DocumentRelation.source_type == "purchase_invoice",
+            DocumentRelation.source_id == source_id,
+            DocumentRelation.target_type == "purchase_credit_note",
+            DocumentRelation.relation_type == "invoice_reversal",
+            _relation_active_at_cutoff(effective_as_of),
+            DocumentRelation.created < _cutoff_exclusive_start(effective_as_of),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == source.company),
+        )
+    ).scalar_one()
+    source_open_amount = _ledger_document_open_amount(source, effective_as_of)
+    return source_open_amount is not None and _decimal_value(relation_amount) > source_open_amount
+
+
+def _subledger_party_labels(query: Any) -> dict[str, tuple[str, str]]:
+    """Resolve a short party code and full display label for subledger rows."""
     party_ids = {
         getattr(document, "customer_id", None) or getattr(document, "supplier_id", None)
         for document in database.session.execute(query).scalars()
@@ -435,9 +519,16 @@ def _subledger_party_labels(query: Any) -> dict[str, str]:
     if not party_ids:
         return {}
     return {
-        party.id: party.code or party.name or party.id
+        str(party.id): (party.code or party.name or str(party.id), _party_display_label(party))
         for party in database.session.execute(select(Party).where(Party.id.in_(party_ids))).scalars()
     }
+
+
+def _party_display_label(party: Party) -> str:
+    """Return a readable party code and name for human-facing reports."""
+    if party.code and party.name:
+        return f"{party.code} - {party.name}"
+    return party.code or party.name or str(party.id)
 
 
 def _subledger_document_amounts(
@@ -449,9 +540,13 @@ def _subledger_document_amounts(
     """Resolve paid and outstanding amounts from ledger or legacy allocations."""
     del company
     original_amount = _decimal_value(document.grand_total)
+    preserve_ledger_balance = _has_overapplied_purchase_credit(document, effective_as_of)
+    ledger_document_type = (
+        str(getattr(document, "document_type", None) or document_type) if preserve_ledger_balance else document_type
+    )
     ledger_balance = database.session.execute(
         select(func.sum(ARAPLedgerEntry.document_amount)).where(
-            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_type == ledger_document_type,
             ARAPLedgerEntry.document_id == str(document.id),
             ARAPLedgerEntry.posting_date <= effective_as_of,
         )
@@ -459,7 +554,7 @@ def _subledger_document_amounts(
     opening_exists = database.session.execute(
         select(ARAPLedgerEntry.id)
         .where(
-            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_type == ledger_document_type,
             ARAPLedgerEntry.document_id == str(document.id),
             ARAPLedgerEntry.event_type == "opening",
         )
@@ -471,7 +566,7 @@ def _subledger_document_amounts(
         represented_payment_ids = set(
             database.session.execute(
                 select(ARAPLedgerEntry.reference_id).where(
-                    ARAPLedgerEntry.document_type == document_type,
+                    ARAPLedgerEntry.document_type == ledger_document_type,
                     ARAPLedgerEntry.document_id == str(document.id),
                     ARAPLedgerEntry.event_type == "allocation",
                     ARAPLedgerEntry.posting_date <= effective_as_of,
@@ -484,13 +579,15 @@ def _subledger_document_amounts(
             if str(reference.payment_id) not in represented_payment_ids
         ]
         pending_amount = sum((_decimal_value(reference.allocated_amount) for reference in pending_references), Decimal("0"))
-        # Keep the report aligned with the document balance helper, which also
-        # accounts for effective legacy allocations not represented in AR/AP.
-        outstanding = compute_outstanding_amount(document, as_of_date=effective_as_of)
         # #1116: una devolución abre con document_amount negativo. Se orienta el
         # saldo del ledger a la magnitud del documento para no contar el pago dos
         # veces; el signo de presentación se aplica una sola vez en _subledger_row.
         oriented_balance = _document_sign(document) * _decimal_value(ledger_balance)
+        outstanding = (
+            max(oriented_balance - pending_amount, Decimal("0"))
+            if preserve_ledger_balance
+            else compute_outstanding_amount(document, as_of_date=effective_as_of)
+        )
         paid = max(original_amount - oriented_balance + pending_amount, Decimal("0"))
         return paid, outstanding
     return (
@@ -502,7 +599,7 @@ def _subledger_document_amounts(
 def _subledger_row(
     document: Any,
     document_type: str,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
     effective_as_of: date,
     company: str,
 ) -> tuple[ReportRow, Decimal, Decimal, Decimal]:
@@ -514,8 +611,10 @@ def _subledger_row(
     paid_original, outstanding_original = _subledger_document_amounts(document, document_type, company, effective_as_of)
     paid = sign * paid_original * base_factor
     outstanding = sign * outstanding_original * base_factor
-    party_display = (
-        party_reference_id if party_reference_id is None else party_labels.get(str(party_reference_id), party_reference_id)
+    party_code, party_display = (
+        party_labels.get(str(party_reference_id), (str(party_reference_id), str(party_reference_id)))
+        if party_reference_id is not None
+        else (None, None)
     )
     return (
         ReportRow(
@@ -524,8 +623,8 @@ def _subledger_row(
                 "document_id": document.document_no or document.id,
                 "document_no": getattr(document, "document_no", None) or document.id,
                 "posting_date": document.posting_date,
-                "party_id": party_display,
-                "party_reference_id": party_reference_id,
+                "party_id": party_code,
+                "party_reference_id": party_display,
                 "original_amount": original,
                 "paid_amount": paid,
                 "outstanding_amount": outstanding,
@@ -572,7 +671,7 @@ def _payment_ledger_balances(filters: SubledgerFilters, effective_as_of: date) -
 def _payment_subledger_rows(
     filters: SubledgerFilters,
     effective_as_of: date,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
 ) -> list[tuple[ReportRow, Decimal, Decimal, Decimal]]:
     """Build signed payment rows from posted AR/AP ledger openings."""
     payment_balances = _payment_ledger_balances(filters, effective_as_of)
@@ -600,7 +699,7 @@ def _payment_subledger_row(
     payment: PaymentEntry,
     opening_amount: Decimal,
     ledger_balance: Decimal,
-    party_labels: dict[str, str],
+    party_labels: dict[str, tuple[str, str]],
 ) -> tuple[ReportRow, Decimal, Decimal, Decimal]:
     """Build one signed payment row in the report's company currency."""
     amount = _decimal_value(payment.paid_amount or payment.received_amount)
@@ -609,15 +708,18 @@ def _payment_subledger_row(
     outstanding = ledger_balance * factor
     paid = original - outstanding
     party_id = str(payment.party_id or "")
-    party_display = party_labels.get(party_id, payment.party_name or party_id)
+    party_code, party_display = party_labels.get(
+        party_id,
+        (payment.party_name or party_id, payment.party_name or party_id),
+    )
     row = ReportRow(
         values={
             "document_type": "payment_entry",
             "document_id": payment.document_no or payment.id,
             "document_no": payment.document_no or payment.id,
             "posting_date": payment.posting_date,
-            "party_id": party_display,
-            "party_reference_id": party_id or None,
+            "party_id": party_code,
+            "party_reference_id": party_display or None,
             "original_amount": original,
             "paid_amount": paid,
             "outstanding_amount": outstanding,
@@ -1266,15 +1368,22 @@ def _fetch_maturity_documents(filters: MaturityFilters) -> list[tuple[Any, str, 
 
 def _load_party_payment_terms(company: str) -> dict[str, int]:
     """Load payment terms for all active parties."""
-    return {
-        party_id: terms.due_days
-        for party_id, terms in database.session.execute(
-            select(CompanyParty.party_id, PaymentTerms)
-            .join(PaymentTerms, PaymentTerms.id == CompanyParty.payment_terms_id, isouter=True)
-            .where(CompanyParty.company == company, CompanyParty.is_active.is_(True))
-        ).all()
-        if terms is not None
-    }
+    rows = database.session.execute(
+        select(CompanyParty.party_id, PaymentTerms.due_days, Party.code, Party.name)
+        .join(Party, Party.id == CompanyParty.party_id)
+        .join(PaymentTerms, PaymentTerms.id == CompanyParty.payment_terms_id, isouter=True)
+        .where(CompanyParty.company == company, CompanyParty.is_active.is_(True))
+    ).all()
+    terms_by_party: dict[str, int] = {}
+    for party_id, due_days, party_code, party_name in rows:
+        if due_days is None:
+            continue
+        due_days = int(due_days)
+        terms_by_party[str(party_id)] = due_days
+        label = f"{party_code} - {party_name}" if party_code and party_name else party_code or party_name
+        if label:
+            terms_by_party[str(label)] = due_days
+    return terms_by_party
 
 
 def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
@@ -2681,14 +2790,14 @@ def _transfer_payment_amount(payment: PaymentEntry, bank_account_id: str) -> Dec
     return _decimal_value(payment.paid_amount)
 
 
-def _compute_gl_balance(
+def _compute_gl_balances(
     company: str,
     bank_account_id: str,
     as_of_date: date | None,
     bank_currency: str,
-    company_currency: str | None,
-) -> Decimal:
-    """Suma el saldo GL de la cuenta en su moneda bancaria."""
+    functional_currency: str,
+) -> tuple[Decimal, Decimal]:
+    """Return the bank-currency and functional-currency balances from GL."""
     from cacao_accounting.cancellation_scope import effective_gl_scope
 
     gl_balance_query = select(GLEntry).where(
@@ -2701,27 +2810,30 @@ def _compute_gl_balance(
         gl_balance_query = gl_balance_query.where(GLEntry.ledger_id == ledger_id)
     if as_of_date is not None:
         gl_balance_query = gl_balance_query.where(GLEntry.posting_date <= as_of_date)
-    balance = Decimal("0")
+    bank_balance = Decimal("0")
+    functional_balance = Decimal("0")
     entries = database.session.execute(gl_balance_query).scalars()
     for entry in entries:
         account_currency = entry.account_currency
         debit_in_account_currency = entry.debit_in_account_currency
         credit_in_account_currency = entry.credit_in_account_currency
+        company_amount = _decimal_value(entry.debit) - _decimal_value(entry.credit)
+        source_currency = entry.company_currency or functional_currency
+        functional_balance += _convert_to_ledger_currency(
+            company_amount,
+            source_currency,
+            functional_currency,
+            entry.posting_date,
+        )
         if account_currency == bank_currency and (
             debit_in_account_currency is not None or credit_in_account_currency is not None
         ):
-            balance += _decimal_value(debit_in_account_currency) - _decimal_value(credit_in_account_currency)
+            bank_balance += _decimal_value(debit_in_account_currency) - _decimal_value(credit_in_account_currency)
             continue
-
-        company_amount = _decimal_value(entry.debit) - _decimal_value(entry.credit)
-        source_currency = entry.company_currency or company_currency
-        if source_currency == bank_currency:
-            balance += company_amount
-        else:
-            if not source_currency:
-                raise ValueError(_("La entrada GL no tiene moneda funcional para convertir el saldo bancario."))
-            balance += _convert_to_ledger_currency(company_amount, source_currency, bank_currency, entry.posting_date)
-    return balance
+        if not source_currency:
+            raise ValueError(_("La entrada GL no tiene moneda funcional para convertir el saldo bancario."))
+        bank_balance += _convert_to_ledger_currency(company_amount, source_currency, bank_currency, entry.posting_date)
+    return bank_balance, functional_balance
 
 
 def _bank_balance_totals(
@@ -2741,6 +2853,11 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
     """Devuelve resumen de saldos bancarios por cuenta."""
     company_record = database.session.execute(select(Entity).filter_by(code=filters.company)).scalar_one_or_none()
     company_currency = company_record.currency if company_record else None
+    primary_book = database.session.get(Book, primary_ledger_id(filters.company))
+    functional_currency = (primary_book.currency if primary_book else None) or company_currency
+    functional_currency = str(functional_currency or "").strip().upper()
+    if not functional_currency:
+        raise ValueError(_("El libro principal no tiene moneda funcional configurada."))
     bank_accounts_query = select(BankAccount).where(BankAccount.company == filters.company)
     if filters.bank_account_id:
         bank_accounts_query = bank_accounts_query.where(BankAccount.id == filters.bank_account_id)
@@ -2751,7 +2868,13 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
         bank_currency = bank_account.currency or company_currency
         if not bank_currency:
             raise ValueError(_("La cuenta bancaria no tiene una moneda configurada."))
-        balance = _compute_gl_balance(filters.company, bank_account.id, filters.as_of_date, bank_currency, company_currency)
+        balance, functional_balance = _compute_gl_balances(
+            filters.company,
+            bank_account.id,
+            filters.as_of_date,
+            bank_currency,
+            functional_currency,
+        )
         receipts, payments = _compute_account_receipts_and_payments(bank_account.id, filters.company, filters.as_of_date)
 
         rows.append(
@@ -2760,14 +2883,20 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
                     "bank_account": bank_account.account_name,
                     "account_no": bank_account.account_no,
                     "currency": bank_currency,
+                    "functional_currency": functional_currency,
                     "receipts_amount": receipts,
                     "payments_amount": payments,
                     "ending_balance": balance,
+                    "functional_ending_balance": functional_balance,
                 }
             )
         )
 
     total_receipts, total_payments, total_ending = _bank_balance_totals(rows)
+    total_functional_ending = sum(
+        (_decimal_value(row.values["functional_ending_balance"]) for row in rows),
+        Decimal("0"),
+    )
 
     return PaginatedReport(
         rows=rows,
@@ -2775,9 +2904,20 @@ def get_bank_balance_summary(filters: BankingFilters) -> PaginatedReport:
             "receipts_amount": total_receipts,
             "payments_amount": total_payments,
             "ending_balance": total_ending,
+            "functional_ending_balance": total_functional_ending,
         },
-        columns=["bank_account", "account_no", "currency", "receipts_amount", "payments_amount", "ending_balance"],
+        columns=[
+            "bank_account",
+            "account_no",
+            "currency",
+            "receipts_amount",
+            "payments_amount",
+            "ending_balance",
+            "functional_currency",
+            "functional_ending_balance",
+        ],
         total_rows=len(rows),
+        ledger_currency=functional_currency,
     )
 
 

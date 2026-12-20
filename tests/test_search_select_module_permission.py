@@ -3,9 +3,9 @@
 
 """#1327: cada catálogo del selector exige el permiso de su módulo dueño.
 
-Tener acceso a Compras o Ventas en una compañía no habilita los catálogos de
-Contabilidad o Caja. Además, cuando se repite el parámetro `company`, se valida
-el permiso del módulo para cada compañía, no solo para la primera.
+El catálogo de cuentas también se concede a Compras para seleccionar la cuenta
+de los costos de importación, y permanece limitado a compañías autorizadas.
+Además, cuando se repite `company`, se valida el permiso para cada compañía.
 """
 
 from __future__ import annotations
@@ -159,15 +159,23 @@ def _authenticated_client(app, user_id: str):
     return client
 
 
-def test_selector_rejects_account_catalog_without_accounting_permission(selector_module_scenario):
-    """A purchases reader cannot read the accounting catalogue."""
+def test_selector_limits_account_catalog_to_purchasing_reader_company(selector_module_scenario):
+    """A purchasing reader can select accounts only in their authorized company."""
     app, ids = selector_module_scenario
     client = _authenticated_client(app, ids["purchases_only"])
 
     response = client.get(f"/api/search-select?doctype=account&company={ids['company_alpha']}")
 
-    assert response.status_code == 403
-    assert ids["alpha_account"] not in response.get_data(as_text=True)
+    assert response.status_code == 200
+    labels = " ".join(option["label"] for option in response.get_json()["results"])
+    assert ids["alpha_account"] in labels
+    assert ids["beta_account"] not in labels
+
+    other_granted_company = client.get(f"/api/search-select?doctype=account&company={ids['company_beta']}")
+    assert other_granted_company.status_code == 200
+    other_labels = " ".join(option["label"] for option in other_granted_company.get_json()["results"])
+    assert ids["beta_account"] in other_labels
+    assert ids["alpha_account"] not in other_labels
 
 
 def test_selector_rejects_bank_catalog_without_cash_permission(selector_module_scenario):

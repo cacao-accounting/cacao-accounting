@@ -407,7 +407,7 @@ def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, enviro
         invoice_model = PurchaseInvoice
         document_type = "purchase_invoice"
         party_line_side = {"debit": "40", "credit": "0"}
-        offset_line = {"account": "1102", "debit": "0", "credit": "40", "currency": "NIO"}
+        offset_line = {"account": "1101", "debit": "0", "credit": "40", "currency": "NIO"}
     with app.app_context():
         invoice = database.session.get(invoice_model, invoice_id)
         assert invoice is not None

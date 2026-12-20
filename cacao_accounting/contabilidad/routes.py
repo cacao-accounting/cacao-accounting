@@ -248,7 +248,7 @@ def _enforce_counter_series_scope(naming_series_id: str | None, company: str | N
 
     serie = database.session.get(NamingSeries, naming_series_id)
     if serie is None:
-        abort(404)
+        return abort(404)
     if serie.company and serie.company != company:
         abort(403)
 
@@ -1900,6 +1900,25 @@ def _validate_account_currency_change(account: Any, currency_code: str | None) -
         )
 
 
+def _validate_account_type_change(account: Any, account_type: str | None) -> None:
+    """Prevent changing the reporting role of an account with posted history."""
+    if account.account_type == account_type:
+        return
+
+    from cacao_accounting.database import GLEntry
+
+    has_ledger_entry = database.session.execute(
+        database.select(GLEntry.id)
+        .where(
+            GLEntry.company == account.entity,
+            or_(GLEntry.account_id == account.id, GLEntry.account_code == account.code),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if has_ledger_entry:
+        raise ValueError(_("No se puede cambiar el tipo de una cuenta con movimientos contables asociados."))
+
+
 @contabilidad.route("/account/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -2043,6 +2062,7 @@ def editar_cuenta(id_cta):
         if currency_code and currency_code != registro.currency:
             CurrencyGuard().validate_active_currency(currency_code)
         _validate_account_currency_change(registro, currency_code)
+        _validate_account_type_change(registro, formulario.account_type.data or None)
     except ValueError as error:
         flash_error(error)
         return render_template(
@@ -4328,15 +4348,21 @@ def nuevo_comprobante():
         parse_journal_form,
     )
 
+    initial_journal: dict[str, object] = {}
     if request.method == "POST":
+        payload: dict[str, object] | None = None
         try:
+            payload = parse_journal_form(request.form)
             journal = create_journal_draft(
-                parse_journal_form(request.form),
+                payload,
                 user_id=str(current_user.id),
                 allow_closing=current_user.classification == "admin",
             )
         except JournalValidationError as exc:
             flash_error(exc)
+            if payload:
+                # Conserva lo digitado para corregir el error sin recapturar.
+                initial_journal.update(payload)
         else:
             flash(_("Comprobante contable guardado como borrador."), "success")
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id))
@@ -4345,8 +4371,11 @@ def nuevo_comprobante():
 
     TITULO = _("Nuevo Comprobante Contable") + " - " + APPNAME
     is_closing = request.args.get("isclosing", "").lower() in {"1", "true", "yes", "on"}
-    selected_company = get_active_company(request.form.get("company") if request.method == "POST" else None)
-    initial_journal: dict[str, object] = {}
+    selected_company = get_active_company(
+        str(initial_journal.get("company") or "") or (request.form.get("company") if request.method == "POST" else None)
+    )
+    initial_journal.pop("company", None)
+    initial_journal.pop("company_label", None)
     if selected_company:
         initial_journal.update(company=selected_company, company_label=_company_label(selected_company))
     if is_closing:

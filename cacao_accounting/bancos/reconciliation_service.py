@@ -55,6 +55,8 @@ class BankCandidate:
     reference_no: str | None
     score: int
     status: str
+    document_no: str | None = None
+    currency: str | None = None
 
 
 @dataclass(frozen=True)
@@ -509,6 +511,8 @@ def _append_candidate(
     amount: Decimal,
     posting_date: date,
     reference_no: str | None,
+    document_no: str | None,
+    currency: str | None,
     bank_transaction: BankTransaction,
     pending: Decimal,
     bank_pending: Decimal,
@@ -535,6 +539,8 @@ def _append_candidate(
             status=(
                 "exact" if (pending == amount and bank_pending >= min(amount, bank_amount) and within_tolerance) else "partial"
             ),
+            document_no=document_no,
+            currency=currency,
         )
     )
 
@@ -686,6 +692,8 @@ def _payment_reconciliation_candidates(
             amount=payment_amount,
             posting_date=payment.posting_date,
             reference_no=external_references.get(str(payment.id)) or payment.reference_no,
+            document_no=payment.document_no,
+            currency=bank_currency or company_currency,
             bank_transaction=transaction,
             pending=pending,
             bank_pending=bank_pending,
@@ -747,6 +755,8 @@ def _gl_reconciliation_candidates(
             amount=entry_amount,
             posting_date=entry.posting_date,
             reference_no=entry.document_no,
+            document_no=entry.document_no,
+            currency=bank_currency or company_currency,
             bank_transaction=transaction,
             pending=pending,
             bank_pending=bank_pending,

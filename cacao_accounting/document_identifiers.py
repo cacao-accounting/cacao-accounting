@@ -224,6 +224,7 @@ def ensure_default_naming_series_for_company(company: str, entity_types: list[st
             "exchange_revaluation",
             "sales_invoice",
             "purchase_invoice",
+            "import_landed_cost",
             "payment_entry",
             "stock_entry",
             "purchase_order",

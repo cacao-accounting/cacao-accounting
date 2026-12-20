@@ -70,7 +70,7 @@
         <td>{{ item.posting_date or '-' }}</td>
         <td>{{ item.delivered_to or '-' }}</td>
         <td>{{ item.concept }}</td>
-        <td>{{ item.amount }}</td>
+        <td>{{ format_money_with_currency(item.amount, item.transaction_currency) }}</td>
         <td>{{ item.transaction_currency or '-' }}</td>
         <td>
           {% if item.voucher_status == 'entregado' %}

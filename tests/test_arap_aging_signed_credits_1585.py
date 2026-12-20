@@ -599,6 +599,9 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
     scenario = entorno_contable_aislado
     with scenario.app.app_context():
         party_id = _party_id(party_type)
+        party = database.session.get(Party, party_id)
+        assert party is not None
+        party_label = f"{party.code} - {party.name}"
         _document(party_type, "100", date(2026, 4, 16))
         credit = _document(party_type, "20", date(2026, 6, 20), options=_DocumentOptions(credit=True))
         credit_id = str(credit.id)
@@ -617,6 +620,48 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
 
     assert response.status_code == 200
     _assert_credit_report_row(response, credit_id)
+    body = response.get_data(as_text=True)
+    assert party_label in body
+    assert "NIO 100.00" in body
+    assert "NIO 80.00" in body
+    assert "100.00000000" not in body
+
+
+def test_accounts_payable_http_shows_distinct_readable_party_reference(entorno_contable_aislado, monkeypatch):
+    """The AP report shows a short party code and a readable reference separately."""
+    from cacao_accounting.reportes import routes
+
+    scenario = entorno_contable_aislado
+    with scenario.app.app_context():
+        party_id = _party_id("supplier")
+        party = database.session.get(Party, party_id)
+        assert party is not None
+        party_label = f"{party.code} - {party.name}"
+        invoice = _document("supplier", "100", date(2026, 4, 16))
+        invoice.document_no = f"QA01-PI-{uuid4().hex[:8]}"
+        database.session.commit()
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        auth_version = admin.auth_version
+
+    monkeypatch.setattr(routes, "_resolve_as_of_date", lambda _company: AS_OF)
+    client = scenario.app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = admin_id
+        session["_auth_version"] = auth_version
+
+    response = client.get(f"/reports/accounts-payable?company=cacao&party_id={party_id}")
+
+    assert response.status_code == 200
+    rows = _ReportRows()
+    rows.feed(response.get_data(as_text=True))
+    headers = rows.rows[0]
+    assert "Tercero" in headers
+    assert "Referencia del tercero" in headers
+    assert "NIO 100.00" in rows.rows[1]
+    assert "PRV001" in rows.rows[1]
+    assert party_label in rows.rows[1]
+    assert rows.rows[1].count(party_label) == 1
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])

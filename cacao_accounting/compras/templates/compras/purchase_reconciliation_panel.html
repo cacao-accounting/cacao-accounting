@@ -86,7 +86,7 @@ groups %}
     ></i>
     <strong class="me-2">
       {% if group.purchase_order_id %}
-      <i class="bi bi-file-earmark-text me-1"></i>{{ group.purchase_order_id }}
+      <i class="bi bi-file-earmark-text me-1"></i>{{ group.purchase_order_name }}
       {% else %} <i class="bi bi-dash-circle me-1 text-muted"></i>{{ _("Sin
       Orden de Compra") }} {% endif %}
     </strong>
@@ -137,8 +137,8 @@ groups %}
                 href="{{ url_for('compras.compras_recepcion', receipt_id=rec.purchase_receipt_id) }}"
                 class="link-dark"
               >
-                <i class="bi bi-box-seam me-1 text-muted"></i>{{
-                rec.purchase_receipt_id }}
+        <i class="bi bi-box-seam me-1 text-muted"></i>{{
+                rec.purchase_receipt_display }}
               </a>
               {% else %}
               <span class="text-muted">—</span>
@@ -151,7 +151,7 @@ groups %}
                 class="link-dark"
               >
                 <i class="bi bi-receipt me-1 text-muted"></i>{{
-                rec.purchase_invoice_id }}
+                rec.purchase_invoice_display }}
               </a>
               {% else %}
               <span class="text-muted">—</span>

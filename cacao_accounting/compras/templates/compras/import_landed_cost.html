@@ -37,6 +37,7 @@
             url_for('compras.compras_import_landed_cost_lista'),
             url_for('compras.compras_import_landed_cost_nuevo')) }}
 {{ macros.document_print_button("landed_cost", registro.id, company=registro.company) }}
+{{ macros.document_create_actions("import_landed_cost", registro) }}
 {% endset %}
 
 {{ dv_macros.detail_header(
@@ -93,6 +94,7 @@
 </div>
 
 <h5 class="mt-4 mb-2"><i class="bi bi-receipt me-1"></i> {{ _('Cargos') }}</h5>
+<p class="text-muted small mb-1">{{ _('Confirmado por:') }} {{ confirmed_by or _('Sin evidencia') }}</p>
 <div class="table-responsive">
   <table class="ca-table">
     <caption class="visually-hidden">{{ _('Cargos del costo de importacion') }}</caption>
@@ -100,8 +102,11 @@
       <tr>
         <th scope="col">{{ _("Concepto") }}</th>
         <th scope="col">{{ _("Tipo") }}</th>
+        <th scope="col">{{ _("Tratamiento contable") }}</th>
         <th scope="col">{{ _("Monto") }}</th>
+        <th scope="col">{{ _("Respaldo") }}</th>
         <th scope="col">{{ _('Cuenta') }}</th>
+        <th scope="col">{{ _('Cierre de facturación') }}</th>
       </tr>
     </thead>
     <tbody>
@@ -109,13 +114,183 @@
       <tr>
         <td>{{ cargo.concept }}</td>
         <td>{{ cargo.charge_type }}</td>
+        <td>
+          {% if cargo.accounting_treatment == 'capitalizable_inventory_cost' %}
+          {{ _('Capitalizable a inventario') }}
+          {% else %}
+          {{ _('Cuenta separada') }}
+          {% endif %}
+        </td>
         <td>{{ cargo.amount }}</td>
+        <td>{{ cargo.support_reference or "" }}</td>
         <td>{{ cargo.account_id or "" }}</td>
+        <td>
+          {% for cierre in closures_by_charge.get(cargo.id|string, []) %}
+          <div class="small" id="closure-{{ cierre.id }}">
+            {{ cierre.posting_date }} · {{ _('Contabilizado') if cierre.docstatus == 1 else _('Borrador') }} ·
+            {{ format_money_with_currency(cierre.adjustment_base_amount, cierre.base_currency) }}
+          </div>
+          {% if cierre.docstatus == 0 %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_approve', landed_cost_id=registro.id, closure_id=cierre.id) }}" class="mt-1">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-sm btn-outline-success mt-1">{{ _('Aprobar y contabilizar') }}</button>
+          </form>
+          {% elif cierre.docstatus == 1 %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_cancel', landed_cost_id=registro.id, closure_id=cierre.id) }}" class="mt-1">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" class="form-control form-control-sm" name="reason" placeholder="{{ _('Motivo de anulación') }}" required>
+            <button type="submit" class="btn btn-sm btn-outline-danger mt-1">{{ _('Anular cierre') }}</button>
+          </form>
+          {% endif %}
+          {% endfor %}
+          {% if registro.docstatus == 1 and cargo.supplier_id %}
+          <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_prepare', landed_cost_id=registro.id, charge_id=cargo.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="date" class="form-control form-control-sm" name="posting_date" value="{{ today }}">
+            <button type="submit" class="btn btn-sm btn-outline-primary mt-1">{{ _('Preparar cierre') }}</button>
+          </form>
+          {% endif %}
+        </td>
       </tr>
       {%- endfor %}
     </tbody>
   </table>
 </div>
+
+<h5 class="mt-4 mb-2">{{ _('Facturas del cargo') }} ({{ invoice_view|length }})</h5>
+{% if invoice_view %}
+<div class="table-responsive">
+  <table class="ca-table">
+    <caption class="visually-hidden">{{ _('Facturas del cargo') }}</caption>
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Factura') }}</th>
+        <th scope="col">{{ _('Proveedor') }}</th>
+        <th scope="col">{{ _('Fecha') }}</th>
+        <th scope="col">{{ _('Cargo') }}</th>
+        <th scope="col">{{ _('Línea') }}</th>
+        <th scope="col">{{ _('Monto') }}</th>
+        <th scope="col">{{ _('Moneda') }}</th>
+        <th scope="col">{{ _('Tasa') }}</th>
+        <th scope="col">{{ _('Estado') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in invoice_view %}
+      <tr>
+        <td><a href="{{ url_for('compras.compras_factura_compra', invoice_id=row.invoice_id) }}">{{ row.invoice_no }}</a></td>
+        <td>
+          {% if row.supplier_id %}
+          <a href="{{ url_for('compras.compras_proveedor', supplier_id=row.supplier_id) }}">{{ row.supplier }}</a>
+          {% else %}
+          {{ row.supplier }}
+          {% endif %}
+        </td>
+        <td>{{ row.posting_date }}</td>
+        <td>{{ row.charge }}</td>
+        <td>
+          <a href="{{ url_for('compras.compras_factura_compra', invoice_id=row.invoice_id) }}#line-{{ row.item_id }}">{{ row.item }}</a>
+        </td>
+        <td>{{ row.amount }}</td>
+        <td>{{ row.currency }}</td>
+        <td>{{ row.exchange_rate }}</td>
+        <td>{{ _('Cerrada') if row.closed else _('Parcial') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="text-muted">{{ _('Sin facturas contabilizadas del cargo.') }}</p>
+{% endif %}
+
+<h5 class="mt-4 mb-2">{{ _('Costo aplicado en recepciones') }}</h5>
+{% if applied_rows %}
+<div class="table-responsive">
+  <table class="ca-table">
+    <caption class="visually-hidden">{{ _('Costo aplicado en recepciones') }}</caption>
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Origen') }}</th>
+        <th scope="col">{{ _('Referencia') }}</th>
+        <th scope="col">{{ _('Fecha') }}</th>
+        <th scope="col">{{ _('Artículo') }}</th>
+        <th scope="col">{{ _('Bodega') }}</th>
+        <th scope="col">{{ _('Monto aplicado') }}</th>
+        <th scope="col">{{ _('Desglose') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in applied_rows %}
+      <tr>
+        <td>{{ row.origin }}</td>
+        <td>
+          {% if row.target_kind == 'purchase_receipt' %}
+          <a href="{{ url_for('compras.compras_recepcion', receipt_id=row.target_id) }}">{{ row.reference }}</a>
+          {% elif row.target_kind == 'charge_closure' %}
+          <a href="#closure-{{ row.target_id }}">{{ row.reference }}</a>
+          {% else %}
+          {{ row.reference }}
+          {% endif %}
+        </td>
+        <td>{{ row.posting_date }}</td>
+        <td>{{ row.item_code }}</td>
+        <td>{{ row.warehouse }}</td>
+        <td>{{ format_money_with_currency(row.amount, row.currency) }}</td>
+        <td>{{ row.breakdown }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="text-muted">{{ _('Sin recepciones contabilizadas.') }}</p>
+{% endif %}
+
+<h5 class="mt-4 mb-2">{{ _('Resumen por cargo') }}</h5>
+<div class="table-responsive">
+  <table class="ca-table">
+    <caption class="visually-hidden">{{ _('Resumen por cargo') }}</caption>
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Concepto') }}</th>
+        <th scope="col">{{ _('Confirmado') }}</th>
+        <th scope="col">{{ _('Aplicado en recepciones') }}</th>
+        <th scope="col">{{ _('Pendiente de recibir') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in applied_summary %}
+      <tr>
+        <td>{{ row.concept }}</td>
+        <td>{{ format_money_with_currency(row.confirmed, registro.base_currency) }}</td>
+        <td>{{ format_money_with_currency(row.applied, registro.base_currency) }}</td>
+        <td>{{ format_money_with_currency(row.pending, registro.base_currency) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if comparison %}
+<h5 class="mt-4 mb-2">{{ _('Presupuesto, confirmado y facturado') }}</h5>
+<div class="table-responsive">
+  <table class="ca-table">
+    <caption class="visually-hidden">{{ _('Presupuesto, confirmado y facturado') }}</caption>
+    <thead><tr><th scope="col">{{ _('Concepto') }}</th><th scope="col">{{ _('Presupuestado') }}</th><th scope="col">{{ _('Confirmado') }}</th><th scope="col">{{ _('Facturado') }}</th></tr></thead>
+    <tbody>
+      {% for row in comparison %}
+      <tr>
+        <td>{{ row.concept }}</td>
+        <td>{{ format_money_with_currency(row.budget, row.currency) }}</td>
+        <td>{{ format_money_with_currency(row.confirmed, row.currency) }}</td>
+        <td>{{ format_money_with_currency(row.billed, row.currency) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 
 {{ macros.document_flow_tree("import_landed_cost", registro) }}
 {{ macros.document_attachments_panel("import_landed_cost", registro.id) }}

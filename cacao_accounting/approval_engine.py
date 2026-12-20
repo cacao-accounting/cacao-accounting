@@ -774,6 +774,7 @@ class ApprovalEngine:
             document.purchase_order_id,
             document.purchase_receipt_id,
             document_type=getattr(document, "document_type", None),
+            import_landed_cost_id=getattr(document, "import_landed_cost_id", None),
         )
         _validate_duplicate_supplier_invoice(
             document.supplier_id,

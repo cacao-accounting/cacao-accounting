@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
 import json
+import re
 
 import pytest
 
@@ -15,7 +16,9 @@ from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
 from cacao_accounting.auth.roles import asigna_rol_a_usuario, crea_roles_predeterminados
 from cacao_accounting.config import configuracion
+from cacao_accounting.contabilidad.forms import ENTITY_TYPE_CHOICES
 from cacao_accounting.database import (
+    Accounts,
     Currency,
     Entity,
     ImportLandedCost,
@@ -70,7 +73,16 @@ def test_import_landed_cost_form_renders_company_and_date_once(authenticated_cli
         assert parser.names[field] == 1
 
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "alpha", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("alpha", "2026-10-31")
+    assert header["currency"]
+    assert parser.transaction_config["formKey"] == "purchases.import_landed_cost"
+    assert parser.ids["transaction_entity_type"] == 1
+
+
+def test_naming_series_supports_import_landed_cost():
+    """Import landed costs can be selected as a naming series document type."""
+    assert ("import_landed_cost", "Costo de Importacion") in ENTITY_TYPE_CHOICES
 
 
 def test_import_landed_cost_form_preserves_fields_after_invalid_post(authenticated_client):
@@ -86,7 +98,9 @@ def test_import_landed_cost_form_preserves_fields_after_invalid_post(authenticat
     parser = _FormFieldParser()
     parser.feed(response.get_data(as_text=True))
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "alpha", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("alpha", "2026-10-31")
+    assert header["currency"]
 
 
 def test_import_landed_cost_invalid_post_prefers_submitted_values_over_query(authenticated_client):
@@ -102,7 +116,23 @@ def test_import_landed_cost_invalid_post_prefers_submitted_values_over_query(aut
     parser = _FormFieldParser()
     parser.feed(response.get_data(as_text=True))
     assert parser.transaction_config is not None
-    assert parser.transaction_config["initialHeader"] == {"company": "cacao", "posting_date": "2026-10-31"}
+    header = parser.transaction_config["initialHeader"]
+    assert (header["company"], header["posting_date"]) == ("cacao", "2026-10-31")
+    assert header["currency"]
+
+
+def test_import_landed_cost_allocation_methods_offered(authenticated_client):
+    """The allocation selector offers value, weight, volume and equal only."""
+    client = authenticated_client("admin")
+
+    response = client.get("/buying/import-landed-cost/new?company=alpha")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    select = re.search(r'<select[^>]*name="allocation_method"[^>]*>(.*?)</select>', html, re.S)
+    assert select is not None
+    values = re.findall(r'<option[^>]*value="([^"]*)"', select.group(1))
+    assert values == ["by_value", "by_weight", "by_volume", "equal"]
 
 
 CONTRASENA = "costo-importado-2026"
@@ -140,6 +170,16 @@ def facturas_por_compania():
             ]
         )
         database.session.flush()
+        landed_cost_account = Accounts(
+            entity="cacao",
+            code="5102-QA",
+            name="Fletes capitalizables",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(landed_cost_account)
+        database.session.flush()
         database.session.add(UOM(code="UND", name="Unidad"))
         database.session.flush()
         database.session.add(
@@ -167,7 +207,7 @@ def facturas_por_compania():
         crea_roles_predeterminados()
         cargar_permisos_predeterminados()
         asigna_rol_a_usuario("compras_cacao", "purchasing_user")
-        ids = {"propia": propia.id, "ajena": ajena.id}
+        ids = {"propia": propia.id, "ajena": ajena.id, "landed_cost_account": landed_cost_account.id}
     yield application, ids
     with application.app_context():
         database.session.remove()
@@ -180,29 +220,27 @@ def _login(client, usuario: str) -> None:
     assert response.status_code == 200
 
 
-def test_alta_costo_importado_expone_factura_fuente_autorizada(facturas_por_compania):
-    """El usuario con acceso a la compañía ve los metadatos de la factura fuente."""
+def test_alta_costo_importado_rechaza_factura_como_origen(facturas_por_compania):
+    """La característica de landed cost exige una orden de compra."""
     application, ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
 
     response = client.get(f"/buying/import-landed-cost/new?from_invoice={ids['propia']}")
 
-    assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert "FAC-CACAO-1" in body
-    assert "Proveedor Cacao" in body
+    assert response.status_code == 400
+    assert "FAC-CACAO-1" not in response.get_data(as_text=True)
 
 
 def test_alta_costo_importado_oculta_factura_de_otra_compania(facturas_por_compania):
-    """La factura de otra compañía se rechaza sin exponer sus metadatos."""
+    """La factura de otra compañía tampoco se expone al intentar usarla."""
     application, ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
 
     response = client.get(f"/buying/import-landed-cost/new?from_invoice={ids['ajena']}")
 
-    assert response.status_code == 403
+    assert response.status_code == 400
     body = response.get_data(as_text=True)
     assert "FAC-SECRETA-9" not in body
     assert "Proveedor Confidencial" not in body
@@ -219,9 +257,9 @@ def test_alta_costo_importado_requiere_login(facturas_por_compania):
     assert "/login" in response.headers["Location"]
 
 
-@pytest.mark.parametrize("datos_factura", [{}, {"from_invoice": "   "}], ids=["ausente", "blanco"])
-def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_factura):
-    """#1760: una factura ausente o blanca no crea documento, líneas ni cargos."""
+@pytest.mark.parametrize("datos_origen", [{}, {"from_order": "   "}], ids=["ausente", "blanco"])
+def test_alta_costo_importado_exige_orden_de_compra(facturas_por_compania, datos_origen):
+    """Una orden ausente o blanca no crea documento, líneas ni cargos."""
     application, _ids = facturas_por_compania
     client = application.test_client()
     _login(client, "compras_cacao")
@@ -229,7 +267,7 @@ def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_
         "company": "cacao",
         "posting_date": "2026-10-31",
         "allocation_method": "by_value",
-        "remarks": "Alta sin factura",
+        "remarks": "Alta sin orden",
         "item_item_code_0": "ART01",
         "item_item_name_0": "Artículo importado",
         "item_qty_0": "2",
@@ -238,14 +276,37 @@ def test_alta_costo_importado_exige_factura_fuente(facturas_por_compania, datos_
         "charge_concept_0": "Flete",
         "charge_type_0": "charge",
         "charge_amount_0": "15",
-        **datos_factura,
+        **datos_origen,
     }
 
     response = client.post("/buying/import-landed-cost/new", data=datos)
 
     assert response.status_code == 200
-    assert "Seleccione una factura de compra como origen para los costos de importacion." in response.get_data(as_text=True)
+    assert "El costo de importación requiere una orden de compra." in response.get_data(as_text=True)
     with application.app_context():
         assert database.session.execute(database.select(ImportLandedCost)).scalars().all() == []
         assert database.session.execute(database.select(ImportLandedCostItem)).scalars().all() == []
         assert database.session.execute(database.select(ImportLandedCostCharge)).scalars().all() == []
+
+
+def test_el_registry_no_ofrece_crear_expediente_desde_factura():
+    """El expediente de costos de importación solo se inicia desde una orden de compra."""
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
+
+    acciones = [action for action in DOCUMENT_TYPES["purchase_invoice"].create_actions if action.enabled]
+
+    assert all(action.target_type != "import_landed_cost" for action in acciones)
+
+
+def test_detalle_de_factura_no_enlaza_al_formulario_de_costos(facturas_por_compania):
+    """La acción retirada no deja un botón muerto que siempre responde 400."""
+    application, ids = facturas_por_compania
+    client = application.test_client()
+    _login(client, "compras_cacao")
+
+    response = client.get(f"/buying/purchase-invoice/{ids['propia']}")
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Crear Costo de Importación" not in body
+    assert "import-landed-cost/new?from_invoice=" not in body

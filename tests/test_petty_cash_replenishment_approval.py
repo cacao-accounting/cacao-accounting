@@ -248,6 +248,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
     expense_code = f"EX{company[1:]}"
     cost_center_code = f"C{company[1:]}"
     posting_date = date(2026, 10, 20)
+    beneficiary = "María Pérez"
 
     with application.app_context():
         fund = database.session.execute(database.select(PettyCashAccount).filter_by(company=company)).scalar_one()
@@ -341,7 +342,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
             company=company,
             petty_cash_id=fund.id,
             posted_date=posting_date,
-            delivered_to="María Pérez",
+            delivered_to=beneficiary,
             concept="Compra de útiles de oficina",
             amount=Decimal("75.00"),
             cost_center_code=cost_center_code,
@@ -356,6 +357,7 @@ def _prepare_delivered_expense_voucher(application, ids: dict[str, str]) -> dict
             "voucher_id": voucher.id,
             "fund_id": fund.id,
             "cash_module_id": cash_module_id,
+            "beneficiary": beneficiary,
         }
     return result
 
@@ -373,7 +375,7 @@ def _post_prepared_petty_cash_expense(application, scenario: dict[str, object], 
             details=PettyCashExpenseDetails(
                 posted_date=scenario["posting_date"],
                 voucher_id=str(scenario["voucher_id"]),
-                beneficiary="María Pérez",
+                beneficiary=str(scenario["beneficiary"]),
                 actor_id=actor_id,
             ),
         )
@@ -439,6 +441,36 @@ def test_replenishment_approval_requires_authority_and_different_actor(replenish
         )
         assert approved.status == "aprobado"
         assert approved.approved_by == ids["approver_user"]
+
+
+def test_replenishment_approval_records_actor_with_financial_controls_enabled(replenishment_app):
+    """Approval writes the approver without tripping the posted-document guard."""
+    application, ids = replenishment_app
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with application.app_context():
+        approved = set_petty_cash_replenishment_status(
+            database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"]),
+            "aprobado",
+            actor_id=ids["approver_user"],
+        )
+        assert approved.status == "aprobado"
+        assert approved.approved_by == ids["approver_user"]
+
+
+def test_replenishment_approval_keeps_posted_financial_fields_immutable(replenishment_app):
+    """Authorizing the approval attribution does not allow rewriting posted amounts."""
+    application, ids = replenishment_app
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    with application.app_context():
+        replenishment = database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"])
+        assert replenishment is not None
+        replenishment.amount = Decimal("101")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.commit()
+        database.session.rollback()
+        persisted = database.session.get(PettyCashReplenishment, ids["replenishment_by_preparer"])
+        assert persisted is not None
+        assert persisted.amount == Decimal("100")
 
 
 def test_delivered_voucher_form_posts_expense_and_reconciles_gl(replenishment_app):
@@ -797,6 +829,7 @@ def test_concurrent_voucher_liquidation_posts_one_expense(replenishment_app):
                     cost_center_code=str(scenario["cost_center_code"]),
                     details=PettyCashExpenseDetails(
                         voucher_id=str(scenario["voucher_id"]),
+                        beneficiary=str(scenario["beneficiary"]),
                         actor_id=ids["editor_user"],
                         posted_date=date.fromisoformat(str(scenario["posting_date"])),
                     ),

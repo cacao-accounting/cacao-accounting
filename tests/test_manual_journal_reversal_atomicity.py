@@ -118,7 +118,7 @@ def _create_submitted_journal(
             "naming_series_id": naming_series_id,
             "lines": [
                 {"order": 1, "account": "1101", "debit": "25", "credit": ""},
-                {"order": 2, "account": "1102", "debit": "", "credit": "25"},
+                {"order": 2, "account": "4101", "debit": "", "credit": "25"},
             ],
         },
         user_id=user_id,
@@ -264,7 +264,7 @@ def test_submit_rejects_orphaned_reversal_draft(app, entorno_contable):
                 "base_currency": "NIO",
                 "exchange_rate": "1",
                 "lines": [
-                    {"order": 1, "account": "1102", "debit": "25", "credit": ""},
+                    {"order": 1, "account": "4101", "debit": "25", "credit": ""},
                     {"order": 2, "account": "1101", "debit": "", "credit": "25"},
                 ],
             },
@@ -322,7 +322,7 @@ def _create_named_source_journal(entorno_contable, test_year: int) -> tuple[str,
     entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == source_id)).scalars().all()
     assert {(entry.account_code, entry.debit, entry.credit) for entry in entries} == {
         ("1101", Decimal("25.00"), Decimal("0.00")),
-        ("1102", Decimal("0.00"), Decimal("25.00")),
+        ("4101", Decimal("0.00"), Decimal("25.00")),
     }
     facts = {
         entry.id: (

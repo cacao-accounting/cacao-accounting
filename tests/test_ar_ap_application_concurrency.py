@@ -548,10 +548,11 @@ def _seed_opening_journal(application, seed, books: list[str] | None = None, par
         "party": party_id,
     }
     offset_line = {
-        "account": seed["sales"] if receivable else seed["bank"],
+        "account": seed["sales"] if receivable else seed["returns"],
         "debit": "0" if receivable else "100",
         "credit": "100" if receivable else "0",
         "currency": seed["currency"],
+        **({"cost_center": seed["cost_center"]} if not receivable else {}),
     }
     payload = {
         "company": seed["company"],
@@ -889,7 +890,13 @@ def test_manual_reversal_restores_closed_or_partial_arap_reference(arap_applicat
                 "exchange_rate": "1",
                 "reference": "Ajuste AP/AR para reversar",
                 "lines": [
-                    {"account": seed["bank"], "debit": "0", "credit": allocation_amount, "currency": seed["currency"]},
+                    {
+                        "account": seed["returns"],
+                        "debit": "0",
+                        "credit": allocation_amount,
+                        "currency": seed["currency"],
+                        "cost_center": seed["cost_center"],
+                    },
                     {
                         "account": seed["payable"],
                         "debit": allocation_amount,

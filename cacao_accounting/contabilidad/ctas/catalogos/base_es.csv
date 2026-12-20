@@ -76,6 +76,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 21.01.001.001,Cuentas por Pagar Proveedores,21.01.001,0,Liability,,payable
 21.01.001.002,Bienes/Servicios Recibidos No Facturados,21.01.001,0,Liability,,bridge
 21.01.001.003,Activo Fijo Recibido No Facturado,21.01.001,0,Liability,,bridge
+21.01.001.004,Costos de importación pendientes de facturar,21.01.001,0,Liability,,bridge
 21.02,Cuentas por Pagar a Clientes,21,1,Liability,,
 21.02.001,Anticipos de Clientes,21.02,0,Liability,,customer_advance
 21.02.002,Crédito por Devolución de Mercadería/Servicios,21.02,0,Liability,,

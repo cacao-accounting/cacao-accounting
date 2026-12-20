@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import ItemCategory, Modules, TaxRule, database
+from cacao_accounting.database import Accounts, ItemCategory, Modules, TaxRule, database
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
     build_tax_rule_contexts,
@@ -188,3 +188,39 @@ def test_admin_form_rejects_unknown_category_and_preserves_input(
     assert f'value="{item_categories["missing"]}"' in html
     with app.app_context():
         assert database.session.execute(database.select(TaxRule).filter_by(name=name)).scalar_one_or_none() is None
+
+
+def test_admin_form_selects_and_persists_account_by_catalog_id(app, authenticated_client, admin_module_enabled):
+    """The account selector submits the catalog ID expected by tax rule validation."""
+    account_code = f"TR{uuid4().hex[:8]}"
+    rule_name = f"Regla con cuenta {uuid4().hex[:6]}"
+    with app.app_context():
+        account = Accounts(
+            entity="cacao",
+            code=account_code,
+            name="Cuenta fiscal",
+            account_type="tax",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(account)
+        database.session.commit()
+        account_id = account.id
+
+    response = authenticated_client().post(
+        "/settings/tax-rules",
+        data=_rule_values(name=rule_name, company="cacao", account_id=account_id),
+        follow_redirects=False,
+    )
+
+    assert response.status_code in {302, 303}
+    with app.app_context():
+        rule = database.session.execute(database.select(TaxRule).filter_by(name=rule_name)).scalar_one()
+        assert rule.account_id == account_id
+
+    response = authenticated_client().get(f"/settings/tax-rules?edit={rule.id}")
+    html = response.get_data(as_text=True)
+    assert f'initialValue: "{account_id}"' in html
+    assert f'initialLabel: "{account_code} - Cuenta fiscal"' in html
+    assert 'name: "account_id"' in html

@@ -30,6 +30,7 @@ from cacao_accounting.database import (
     PettyCashAccount,
     PettyCashExpense,
     PettyCashReconciliation,
+    PettyCashReplenishment,
     PettyCashVoucher,
     database,
 )
@@ -203,6 +204,64 @@ def test_liquidacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable
 
         assert petty_cash_open_vouchers_total(fondo, CORTE) == Decimal("100")
         assert petty_cash_open_vouchers_total(fondo, LIQUIDACION) == Decimal("0")
+
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_cancelar_vale_entregado_sin_gasto_reintegra_efectivo_bajo_icfr_2666(app, entorno_contable, desktop):
+    """Anular un vale no liquidado libera el efectivo sin tocar GL ni crear gasto."""
+    del entorno_contable
+    modo_original = app.config.get("MODO_ESCRITORIO")
+    icfr_original = app.config.get("INTERNAL_CONTROLS_ENFORCE")
+    try:
+        app.config["MODO_ESCRITORIO"] = desktop
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+        with app.app_context():
+            fondo = _fondo()
+            _asiento_en_libro(fondo, Decimal("150"))
+            vale = _vale(fondo, Decimal("150"))
+            database.session.commit()
+
+            antes = create_petty_cash_reconciliation(
+                company=fondo.company,
+                petty_cash_id=fondo.id,
+                reconciliation_date=ENTREGA,
+                counted_cash=Decimal("0"),
+            )
+            assert antes.ledger_balance == Decimal("150")
+            assert antes.open_vouchers == Decimal("150")
+            assert antes.expected_cash == Decimal("0")
+            gl_ids_antes = set(database.session.execute(select(GLEntry.id)).scalars())
+
+            vale = set_petty_cash_voucher_status(vale, "cancelado")
+
+            assert vale.voucher_status == "cancelado"
+            assert vale.docstatus == 2
+            assert vale.cancelled_at is not None
+            assert petty_cash_open_vouchers_total(fondo) == Decimal("0")
+            despues = create_petty_cash_reconciliation(
+                company=fondo.company,
+                petty_cash_id=fondo.id,
+                reconciliation_date=vale.cancelled_at.date(),
+                counted_cash=Decimal("150"),
+            )
+            assert despues.ledger_balance == Decimal("150")
+            assert despues.open_vouchers == Decimal("0")
+            assert despues.expected_cash == Decimal("150")
+            assert set(database.session.execute(select(GLEntry.id)).scalars()) == gl_ids_antes
+            assert database.session.execute(select(PettyCashExpense).where(PettyCashExpense.petty_cash_id == fondo.id)).scalars().all() == []
+            assert database.session.execute(
+                select(PettyCashReplenishment).where(PettyCashReplenishment.petty_cash_id == fondo.id)
+            ).scalars().all() == []
+            vale.voucher_status = "entregado"
+            with pytest.raises(ValueError, match="inmutables"):
+                database.session.flush()
+            database.session.rollback()
+            database.session.refresh(vale)
+            assert vale.voucher_status == "cancelado"
+    finally:
+        app.config["MODO_ESCRITORIO"] = modo_original
+        app.config["INTERNAL_CONTROLS_ENFORCE"] = icfr_original
 
 
 def test_cancelacion_posterior_conserva_el_saldo_del_corte(app, entorno_contable):

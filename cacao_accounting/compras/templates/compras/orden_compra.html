@@ -73,7 +73,29 @@
     <div class="col-md-3"><strong>{{ _('Fecha de entrega') }}</strong><br>{{ registro.delivery_date or '-' }}</div>
     <div class="col-md-6"><strong>{{ _('Lugar de entrega') }}</strong><br>{{ registro.delivery_place or '-' }}</div>
     <div class="col-12"><strong>{{ _('Términos') }}</strong><br>{{ registro.purchase_terms or '-' }}</div>
-    {% if registro.landed_cost_estimates_json %}<div class="col-12"><strong>{{ _('Landed costs estimados') }}</strong><pre class="mb-0">{{ registro.landed_cost_estimates_json }}</pre></div>{% endif %}
+    {% if landed_cost_estimates %}
+    <div class="col-12">
+      <strong>{{ _('Landed costs estimados') }}</strong>
+      <ul class="mb-0">
+        {% for estimate in landed_cost_estimates %}
+        <li class="mb-1">
+          {% if estimate.discarded %}
+          <s>{{ estimate.concept }}: {{ format_money_with_currency(estimate.amount, estimate.currency or currency_code) }}</s>
+          <span class="badge bg-secondary">{{ _('Descartado') }}</span>
+          <span class="text-muted small">{{ estimate.reason }}</span>
+          {% else %}
+          {{ estimate.concept }}: {{ format_money_with_currency(estimate.amount, estimate.currency or currency_code) }}
+          <form method="post" action="{{ url_for('compras.compras_orden_compra_discard_estimate', order_id=registro.id, index=loop.index0) }}" class="d-inline-flex gap-1 ms-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" class="form-control form-control-sm" name="reason" placeholder="{{ _('Motivo') }}" required>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ _('Descartar') }}</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
   </div>
 </details>
 

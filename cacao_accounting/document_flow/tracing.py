@@ -45,6 +45,13 @@ def _create_action_payload(action: Any, document_id: str) -> dict[str, Any]:
     }
 
 
+def _action_is_applicable(action: Any, document: Any) -> bool:
+    """Aplica condiciones de acciones al tipo de expediente disponible."""
+    if action.condition == "purchase_order":
+        return bool(getattr(document, "purchase_order_id", None))
+    return True
+
+
 def get_create_actions(document_type: str, document_id: str) -> list[dict[str, Any]]:
     """Devuelve las acciones ``Crear`` disponibles para un documento submitted.
 
@@ -57,4 +64,8 @@ def get_create_actions(document_type: str, document_id: str) -> list[dict[str, A
     document = get_document(doctype, document_id)
     if not spec or not _is_create_actions_enabled(document):
         return []
-    return [_create_action_payload(action, document_id) for action in spec.create_actions if action.enabled]
+    return [
+        _create_action_payload(action, document_id)
+        for action in spec.create_actions
+        if action.enabled and _action_is_applicable(action, document)
+    ]

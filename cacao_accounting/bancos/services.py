@@ -1272,10 +1272,27 @@ def set_petty_cash_voucher_status(voucher: PettyCashVoucher, new_status: str) ->
         if expense and expense.docstatus == 1:
             database.session.rollback()
             raise ValueError(_("No se puede cancelar un vale con un gasto contabilizado activo."))
-    voucher.voucher_status = new_status
-    _apply_voucher_status_effects(voucher, new_status, current)
-    database.session.commit()
+    _persist_petty_cash_voucher_transition(voucher, new_status, current)
     return voucher
+
+
+def _persist_petty_cash_voucher_transition(voucher: PettyCashVoucher, new_status: str, current: str) -> None:
+    """Persist a voucher transition under its narrow ICFR scope."""
+    try:
+        if new_status == "cancelado":
+            from cacao_accounting.internal_control_service import petty_cash_voucher_cancellation
+
+            with petty_cash_voucher_cancellation(voucher):
+                voucher.voucher_status = new_status
+                _apply_voucher_status_effects(voucher, new_status, current)
+                database.session.commit()
+            return
+        voucher.voucher_status = new_status
+        _apply_voucher_status_effects(voucher, new_status, current)
+        database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
 
 
 def _apply_voucher_status_effects(voucher: PettyCashVoucher, new_status: str, previous_status: str) -> None:
@@ -1407,6 +1424,18 @@ def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccou
     coerce_decimal(amount, "amount", max_fractional_digits=decimals)
 
 
+def _validate_petty_cash_voucher_expense(voucher: PettyCashVoucher | None, amount: Decimal, beneficiary: str | None) -> None:
+    """Valida que el gasto conserve el importe y el titular del vale."""
+    if voucher is None:
+        return
+    if amount > Decimal(str(voucher.amount or 0)):
+        raise ValueError(_("El importe del gasto no puede exceder el importe del vale."))
+    voucher_beneficiary = " ".join((voucher.delivered_to or "").split()).casefold()
+    expense_beneficiary = " ".join((beneficiary or "").split()).casefold()
+    if expense_beneficiary != voucher_beneficiary:
+        raise ValueError(_("El beneficiario del gasto debe coincidir con el titular indicado en el vale."))
+
+
 def _petty_cash_available_cash(fund: PettyCashAccount, as_of_date: date, voucher: PettyCashVoucher | None) -> Decimal:
     """Efectivo disponible del fondo a la fecha, incluyendo el vale que se liquida."""
     ledger = petty_cash_ledger_balance(fund, as_of_date)
@@ -1495,7 +1524,12 @@ def create_petty_cash_expense(
         unit_code=details.unit_code,
         project_code=details.project_code,
     )
-    voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+    try:
+        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
+    except Exception:
+        database.session.rollback()
+        raise
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
@@ -2422,14 +2456,17 @@ def set_petty_cash_replenishment_status(
             .order_by(PettyCashExpense.id)
             .with_for_update()
         ).scalars().all()
-    replenishment.status = new_status
-    if new_status == "solicitado":
-        replenishment.docstatus = 1
-    elif new_status == "aprobado":
-        replenishment.approved_by = actor_id
-    elif new_status == "cancelado":
-        replenishment.cancelled_by = actor_id
-    database.session.commit()
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_transition
+
+    with petty_cash_replenishment_transition(replenishment):
+        replenishment.status = new_status
+        if new_status == "solicitado":
+            replenishment.docstatus = 1
+        elif new_status == "aprobado":
+            replenishment.approved_by = actor_id
+        elif new_status == "cancelado":
+            replenishment.cancelled_by = actor_id
+        database.session.commit()
     return replenishment
 
 
@@ -2598,16 +2635,19 @@ def replenish_petty_cash(
     payment = _create_petty_cash_bank_payment(
         replenishment, fund, bank, bank_amount, exchange_rate, base_currency, transaction_type
     )
-    replenishment.bank_account_id = bank.id
-    replenishment.bank_debit_note_id = str(payment.id)
-    replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
-    replenishment.replenished_by = actor_id
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+
     is_closing = transaction_type == "closing"
-    if transaction_type == "opening":
-        fund.is_active = True
-    elif is_closing:
-        fund.is_active = False
-    database.session.commit()
+    with petty_cash_replenishment_settlement(replenishment):
+        replenishment.bank_account_id = bank.id
+        replenishment.bank_debit_note_id = str(payment.id)
+        replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
+        replenishment.replenished_by = actor_id
+        if transaction_type == "opening":
+            fund.is_active = True
+        elif is_closing:
+            fund.is_active = False
+        database.session.commit()
     return replenishment
 
 

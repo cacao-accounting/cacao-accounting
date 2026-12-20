@@ -40,7 +40,7 @@ def _post_balanced_journal(app, reference: str) -> tuple[str, int, list[str], st
                 "exchange_rate": "1",
                 "reference": reference,
                 "lines": [
-                    {"account": "1102", "debit": "100", "credit": "0", "currency": "NIO"},
+                    {"account": "1101", "debit": "100", "credit": "0", "currency": "NIO"},
                     {"account": "4101", "debit": "0", "credit": "100", "currency": "NIO"},
                 ],
             },
@@ -73,14 +73,14 @@ def _assert_trial_balance_route(client, app, ledger_code: str) -> None:
     assert response.status_code == 200
     report_html = response.get_data(as_text=True)
     assert "Balanza de Comprobación" in report_html
-    assert "1102" in report_html
+    assert "1101" in report_html
     assert "4101" in report_html
     with app.app_context():
         report = get_trial_balance_report(
             FinancialReportFilters(company="cacao", ledger=ledger_code, accounting_period="P2026-05")
         )
     rows = {row.values["account_code"]: row.values for row in report.rows}
-    assert rows["1102"]["debit"] == Decimal("100.0000")
+    assert rows["1101"]["debit"] == Decimal("100.0000")
     assert rows["4101"]["credit"] == Decimal("100.0000")
     assert report.totals["difference"] == Decimal("0.0000")
 
@@ -102,7 +102,7 @@ def _assert_closed_period_rejects_posting(app, actor_id: str, reference: str, bo
                 "exchange_rate": "1",
                 "reference": f"{reference}-CLOSED",
                 "lines": [
-                    {"account": "1102", "debit": "10", "credit": "0", "currency": "NIO"},
+                    {"account": "1101", "debit": "10", "credit": "0", "currency": "NIO"},
                     {"account": "4101", "debit": "0", "credit": "10", "currency": "NIO"},
                 ],
             },

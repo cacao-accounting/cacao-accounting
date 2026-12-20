@@ -46,6 +46,11 @@ DEFAULT_ACCOUNT_DEFINITIONS: tuple[DefaultAccountDefinition, ...] = (
     ),
     DefaultAccountDefinition("bridge_account_id", "Cuenta puente de compras", ("bridge",)),
     DefaultAccountDefinition(
+        "landed_cost_pending_account_id",
+        "Costos de importación pendientes de facturar",
+        ("bridge",),
+    ),
+    DefaultAccountDefinition(
         "purchase_settlement_variance_account_id",
         "Variaciones de liquidación de compras",
         ("purchase_settlement_variance", "expense", "income"),
@@ -113,9 +118,9 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
     "petty_cash": frozenset({"payment_entry", "bank_transaction", "exchange_revaluation", "journal_entry"}),
     "receivable": frozenset({"sales_invoice", "payment_entry", "exchange_revaluation"}),
     "payable": frozenset({"purchase_invoice", "payment_entry", "exchange_revaluation"}),
-    "inventory": frozenset({"purchase_receipt", "delivery_note", "stock_entry"}),
+    "inventory": frozenset({"purchase_receipt", "delivery_note", "stock_entry", "import_landed_cost"}),
     "tax": frozenset({"sales_invoice", "purchase_invoice", "payment_entry"}),
-    "bridge": frozenset({"purchase_receipt", "purchase_invoice", "stock_entry"}),
+    "bridge": frozenset({"purchase_receipt", "purchase_invoice", "stock_entry", "import_landed_cost"}),
     "purchase_settlement_variance": frozenset({"purchase_receipt", "purchase_invoice", "journal_entry"}),
     "cost_of_goods_sold": frozenset({"delivery_note"}),
     "inventory_adjustment": frozenset({"stock_entry"}),
@@ -137,6 +142,10 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
 MANUAL_BLOCKED_ACCOUNT_TYPES: frozenset[str] = frozenset(
     {
         "inventory",
+        # Toda afectación a una cuenta bancaria pasa por el módulo de Bancos:
+        # así cada movimiento conserva su identidad bancaria y los reportes
+        # concilian con el mayor (#2657).
+        "bank",
     }
 )
 
@@ -245,6 +254,11 @@ def validate_gl_account_usage(account_id: str, voucher_type: str | None) -> None
         return
     is_manual_voucher = voucher_type == "journal_entry"
     if is_manual_voucher and account_type in MANUAL_BLOCKED_ACCOUNT_TYPES:
+        if account_type == "bank":
+            raise DefaultAccountError(
+                _("La cuenta bancaria %(account_code)s debe afectarse desde el módulo de Bancos.")
+                % {"account_code": account.code}
+            )
         raise DefaultAccountError(
             _("La cuenta %(account_code)s de tipo %(account_type)s no permite afectacion manual.")
             % {"account_code": account.code, "account_type": account_type}

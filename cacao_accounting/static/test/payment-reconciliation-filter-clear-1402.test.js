@@ -17,18 +17,19 @@ const TEMPLATE = path.join(
   'conciliacion_facturas_pagos.html'
 );
 
-function loadComponent() {
+function loadComponent(initialCompany = '') {
   const source = fs.readFileSync(TEMPLATE, 'utf8');
   const start = source.indexOf('<script>') + '<script>'.length;
   const end = source.indexOf('</script>', start);
   const script = source
     .slice(start, end)
+    .replace(/\{\{\s*_\("No se pudieron cargar candidatos\."\)\s*\}\}/g, 'No se pudieron cargar candidatos.')
     .replace(/\{\{[\s\S]*?\}\}/g, '')
     .replace(/\{%[\s\S]*?%\}/g, '');
   globalThis.cacaoLocalIsoDate = () => '2026-05-15';
   // eslint-disable-next-line no-new-func
   const factory = new Function(`${script}; return paymentReconciliation;`)();
-  return factory();
+  return factory(initialCompany);
 }
 
 function attachWatchers(component) {
@@ -41,10 +42,46 @@ function attachWatchers(component) {
 }
 
 describe('payment reconciliation filters (#1402)', function () {
+  it('starts with the selected company and reports network failures', async function () {
+    const component = loadComponent('alpha');
+    globalThis.fetch = async () => {
+      throw new Error('network unavailable');
+    };
+
+    assert.strictEqual(component.criteria.company, 'alpha');
+    await component.loadCandidates();
+
+    assert.strictEqual(component.error, 'No se pudieron cargar candidatos.');
+    assert.strictEqual(component.loadingCandidates, false);
+  });
+
+  it('uses the selected company, party and currency in requests and payloads', async function () {
+    const component = loadComponent('alpha');
+    component.criteria.party_id = 'PARTY-1';
+    component.criteria.currency = 'NIO';
+    let requestUrl = '';
+    globalThis.fetch = async (url) => {
+      requestUrl = url;
+      return { ok: true, json: async () => ({ payments: [], documents: [] }) };
+    };
+
+    await component.loadCandidates();
+
+    const parameters = new URL(requestUrl, 'http://localhost').searchParams;
+    assert.strictEqual(parameters.get('company'), 'alpha');
+    assert.strictEqual(parameters.get('party_id'), 'PARTY-1');
+    assert.strictEqual(parameters.get('currency'), 'NIO');
+
+    component.lines = [{ payment_id: 'PAY-1', reference_id: 'INV-1', allocated_amount: 5 }];
+    const payload = component.buildPayload();
+    assert.strictEqual(payload.party_id, 'PARTY-1');
+    assert.strictEqual(payload.company, 'alpha');
+  });
+
   it('clears candidates and lines when company, party or currency changes', function () {
     const component = loadComponent();
     const watchers = attachWatchers(component);
-    for (const field of ['filters.company', 'filters.party_id', 'filters.currency']) {
+    for (const field of ['criteria.company', 'criteria.party_id', 'criteria.currency']) {
       component.payments = [{ id: 'OLD' }];
       component.documents = [{ reference_id: 'OLD' }];
       component.lines = [{ reference_id: 'OLD' }];
@@ -67,8 +104,8 @@ describe('payment reconciliation filters (#1402)', function () {
       });
 
     const staleRequest = component.loadCandidates();
-    component.filters.company = 'beta';
-    watchers['filters.company']();
+    component.criteria.company = 'beta';
+    watchers['criteria.company']();
     resolveFetch({ ok: true, json: async () => ({ payments: [{ id: 'STALE' }], documents: [{ id: 'STALE' }] }) });
     await staleRequest;
 
@@ -86,8 +123,8 @@ describe('payment reconciliation filters (#1402)', function () {
       });
 
     const first = component.loadCandidates();
-    component.filters.party_id = 'PARTY-2';
-    watchers['filters.party_id']();
+    component.criteria.party_id = 'PARTY-2';
+    watchers['criteria.party_id']();
     const second = component.loadCandidates();
 
     resolvers[1]({ ok: true, json: async () => ({ payments: [{ id: 'NEW' }], documents: [{ id: 'NEW' }] }) });

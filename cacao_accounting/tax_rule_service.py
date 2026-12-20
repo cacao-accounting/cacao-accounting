@@ -112,6 +112,8 @@ def _validate_tax_rule_references(company: str | None, account_id: str | None, c
             raise TaxRuleServiceError(_("La cuenta contable no pertenece a la compañía de la regla fiscal."))
         if not account.active or not account.enabled or account.group:
             raise TaxRuleServiceError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
+        if account.account_type != "tax":
+            raise TaxRuleServiceError(_("La cuenta de una regla fiscal debe ser de tipo impuesto."))
     currency_code = _clean_text(currency)
     if currency_code:
         exists = database.session.execute(select(Currency.code).filter_by(code=currency_code)).scalar_one_or_none()

@@ -126,6 +126,7 @@
         {% for fila in items %}
         {% set item = fila[0] %}
         <tr class="journal-line-row{% if loop.first %} is-active{% endif %}"
+            id="line-{{ item.id|default('', true) }}"
             data-order="{{ loop.index }}"
             data-item-code="{{ item.item_code|default('', true) }}"
             data-item-name="{{ item.item_name|default('', true) }}"

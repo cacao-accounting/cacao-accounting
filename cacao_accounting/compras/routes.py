@@ -61,9 +61,14 @@ from cacao_accounting.compras.purchase_sourcing_service import (
 )
 
 from cacao_accounting.database import (
+    Accounts,
     CompanyParty,
+    Currency,
     DocumentRelation,
     ImportLandedCost,
+    ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
+    ImportLandedCostChargeTarget,
     Item,
     Party,
     PurchaseInvoice,
@@ -92,6 +97,7 @@ from cacao_accounting.database import (
 
 from cacao_accounting.audit_trail_service import (
     format_document_timeline,
+    log_approve,
     log_cancel,
     log_create,
     log_line_closure,
@@ -226,6 +232,7 @@ from cacao_accounting.compras.services import (
     _create_purchase_invoice_from_request,
     _handle_purchase_invoice_edit_post,
     _create_import_landed_cost_from_request,
+    _create_import_landed_cost_invoice_from_request,
     _update_import_landed_cost_from_request,
     _get_import_landed_cost_items,
     _get_import_landed_cost_charges,
@@ -2052,11 +2059,35 @@ def compras_orden_compra_nuevo():
     )
 
 
+@compras.route("/purchase-order/<order_id>/landed-cost-estimate/<int:index>/discard", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "editar")
+def compras_orden_compra_discard_estimate(order_id: str, index: int):
+    """Descarta un estimado informativo conservando su importe original."""
+    from cacao_accounting.compras.services import discard_landed_cost_estimate
+
+    registro = database.session.get(PurchaseOrder, order_id)
+    if registro is None:
+        abort(404)
+    _require_purchase_document_access(registro, "editar")
+    try:
+        discard_landed_cost_estimate(registro, index, request.form.get("reason") or "")
+        database.session.commit()
+        flash(_("Estimado descartado correctamente."), "success")
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for("compras.compras_orden_compra", order_id=registro.id))
+
+
 @compras.route("/purchase-order/<order_id>")
 @modulo_activo(("purchases", "inventory"))
 @login_required
 def compras_orden_compra(order_id):
     """Detalle de orden de compra."""
+    from cacao_accounting.compras.services import parse_landed_cost_estimates
+
     registro = database.session.get(PurchaseOrder, order_id)
     if not registro:
         abort(404)
@@ -2065,7 +2096,12 @@ def compras_orden_compra(order_id):
     titulo = (registro.document_no or order_id) + " - " + APPNAME
     audit_timeline = format_document_timeline("purchase_order", registro.id)
     return render_template(
-        "compras/orden_compra.html", registro=registro, items=items, titulo=titulo, audit_timeline=audit_timeline
+        "compras/orden_compra.html",
+        registro=registro,
+        items=items,
+        titulo=titulo,
+        audit_timeline=audit_timeline,
+        landed_cost_estimates=parse_landed_cost_estimates(registro.landed_cost_estimates_json),
     )
 
 
@@ -2846,6 +2882,24 @@ def _resolve_receipt_origins(
     return orden_origen, recepcion_origen, from_order_id
 
 
+def _receipt_landed_cost_source(
+    landed_cost_id: str | None,
+    from_order_id: str | None,
+) -> tuple[ImportLandedCost | None, str | None]:
+    """Load an approved order-based landed-cost expediente for receipt entry."""
+    if not landed_cost_id:
+        return None, from_order_id
+    landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
+    if landed_cost is None:
+        abort(404)
+    _require_purchase_document_access(landed_cost, "consultar")
+    if landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
+        abort(409, description=_("Solo un expediente de una orden aprobada puede generar una recepción."))
+    if from_order_id and from_order_id != landed_cost.purchase_order_id:
+        abort(400, description=_("El expediente no pertenece a la orden de compra indicada."))
+    return landed_cost, landed_cost.purchase_order_id
+
+
 @compras.route("/purchase-receipt/new", methods=["GET", "POST"])
 @modulo_activo("inventory")
 @login_required
@@ -2860,6 +2914,8 @@ def compras_recepcion_nuevo():
 
     from_order_id = request.args.get("from_order") or request.form.get("from_order")
     from_receipt_id = request.args.get("from_receipt") or request.form.get("from_receipt")
+    from_landed_cost_id = request.args.get("from_landed_cost") or request.form.get("from_landed_cost")
+    landed_cost_origen, from_order_id = _receipt_landed_cost_source(from_landed_cost_id, from_order_id)
     orden_origen, recepcion_origen, from_order_id = _resolve_receipt_origins(from_order_id, from_receipt_id)
 
     selected_company = _resolve_receipt_selected_company(recepcion_origen, orden_origen, formulario)
@@ -2872,6 +2928,7 @@ def compras_recepcion_nuevo():
     titulo = (_("Nueva Devolución de Recepción") if is_return else _("Nueva Recepción de Compra")) + " - " + APPNAME
     company_id = (
         (recepcion_origen.company if recepcion_origen else None)
+        or (landed_cost_origen.company if landed_cost_origen else None)
         or (orden_origen.company if orden_origen else None)
         or request.args.get("company")
         or selected_company
@@ -2899,6 +2956,8 @@ def compras_recepcion_nuevo():
         recepcion_origen=recepcion_origen,
         from_order_id=from_order_id,
         from_receipt_id=from_receipt_id,
+        from_landed_cost_id=from_landed_cost_id,
+        landed_cost_origen=landed_cost_origen,
         items_disponibles=items_disponibles,
         uoms_disponibles=uoms_disponibles,
         bodegas_disponibles=bodegas_disponibles,
@@ -3696,6 +3755,7 @@ def compras_factura_compra_submit(invoice_id: str):
             getattr(registro, "purchase_order_id", None),
             getattr(registro, "purchase_receipt_id", None),
             getattr(registro, "document_type", None),
+            import_landed_cost_id=getattr(registro, "import_landed_cost_id", None),
         )
         _validate_duplicate_supplier_invoice(
             getattr(registro, "supplier_id", None),
@@ -3825,46 +3885,191 @@ def compras_import_landed_cost_lista():
     return render_template("compras/import_landed_cost_lista.html", consulta=consulta, titulo=titulo)
 
 
-def _load_landed_cost_invoice(from_invoice_id: str | None) -> PurchaseInvoice | None:
-    """Carga y autoriza la factura origen del costo de importación."""
-    if not from_invoice_id:
+def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
+    """Carga y autoriza la orden origen del expediente de importación."""
+    if not from_order_id:
         return None
-    invoice = database.session.get(PurchaseInvoice, from_invoice_id)
-    if invoice is None:
+    order = database.session.get(PurchaseOrder, from_order_id)
+    if order is None:
         abort(404)
-    _require_purchase_document_access(invoice, "consultar")
-    return invoice
+    _require_purchase_document_access(order, "consultar")
+    return order
 
 
-def _landed_cost_initial_header(invoice: PurchaseInvoice | None, submitted_values, selected_company) -> dict[str, object]:
-    """Construye el encabezado inicial desde la factura o los valores del formulario."""
+def _landed_cost_charge_targets(purchase_order_id: str | None) -> list[dict[str, str]]:
+    """List the order lines a charge can be assigned to directly."""
+    if not purchase_order_id:
+        return []
+    items = (
+        database.session.execute(
+            database.select(PurchaseOrderItem).filter_by(purchase_order_id=purchase_order_id).order_by(PurchaseOrderItem.id)
+        )
+        .scalars()
+        .all()
+    )
+    return [{"value": str(item.id), "label": f"{item.item_code} - {item.item_name or ''}".strip(" -")} for item in items]
+
+
+def _load_landed_cost_new_source(submitted_values):
+    """Resolve the purchase order that originates a landed-cost draft."""
+    if (submitted_values.get("from_invoice") or "").strip():
+        abort(400, description=_("El costo de importación requiere una orden de compra."))
+    from_order_id = (submitted_values.get("from_order") or "").strip() or None
+    order = _load_landed_cost_order(from_order_id)
+    source_type = "purchase_order" if order is not None else None
+    return from_order_id, order, source_type, order
+
+
+def _landed_cost_edit_lines(items):
+    """Serialize the lines of a landed-cost draft for the transaction form."""
+    return [
+        {
+            "item_code": item.item_code,
+            "item_name": item.item_name,
+            "qty": str(item.qty or ""),
+            "uom": item.uom or "",
+            "rate": str(item.rate or ""),
+            "amount": str(item.amount or ""),
+            "warehouse": item.warehouse or "",
+            **get_target_line_source("import_landed_cost", item.id),
+        }
+        for item in items
+    ]
+
+
+def _landed_cost_edit_columns():
+    """Describe the grid columns shown when editing a landed-cost draft."""
+    return [
+        {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
+        {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
+        {"key": "qty", "label": _("Cantidad"), "type": "number", "required": True},
+        {"key": "uom", "label": _("UOM"), "type": "select"},
+        {"key": "rate", "label": _("Tasa"), "type": "number"},
+        {"key": "amount", "label": _("Monto"), "type": "number"},
+    ]
+
+
+def _landed_cost_charge_target_source(registro: ImportLandedCost, charge):
+    """Resolve the purchase-order line a directed charge was originally assigned to."""
+    target = database.session.execute(
+        database.select(ImportLandedCostChargeTarget).filter_by(charge_id=charge.id)
+    ).scalar_one_or_none()
+    target_landed_item_id = str(target.import_landed_cost_item_id) if target else None
+    if not (target_landed_item_id and registro.purchase_order_id):
+        return ""
+    return (
+        database.session.execute(
+            database.select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == registro.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == registro.id,
+                DocumentRelation.target_item_id == target_landed_item_id,
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .first()
+        or ""
+    )
+
+
+def _landed_cost_edit_charges(charges, registro: ImportLandedCost):
+    """Serialize the charges of a landed-cost draft, including their directed target."""
+    charge_payload = []
+    for charge in charges:
+        supplier = database.session.get(Party, charge.supplier_id) if charge.supplier_id else None
+        charge_payload.append(
+            {
+                "concept": charge.concept,
+                "amount": str(charge.amount or ""),
+                "charge_type": charge.charge_type or "",
+                "accounting_treatment": charge.accounting_treatment or "",
+                "account_id": charge.account_id or "",
+                "supplier_id": charge.supplier_id or "",
+                "supplier_name": supplier.name if supplier else "",
+                "support_reference": charge.support_reference or "",
+                "target_item_id": _landed_cost_charge_target_source(registro, charge),
+            }
+        )
+    return charge_payload
+
+
+def _landed_cost_edit_payload(registro: ImportLandedCost, items, charges):
+    """Build the transaction-form payload for an existing landed-cost draft."""
+    transaction_config = {
+        "formKey": "purchases.import_landed_cost",
+        "initialHeader": {
+            "company": registro.company or "",
+            "currency": registro.transaction_currency or "",
+            "posting_date": str(registro.posting_date or ""),
+        },
+        "initialLines": _landed_cost_edit_lines(items),
+        "columns": _landed_cost_edit_columns(),
+        "enableDimensions": True,
+    }
+    return transaction_config, _landed_cost_edit_charges(charges, registro)
+
+
+def _closure_audit_snapshot(closure) -> dict[str, object]:
+    """Serialize a closure with a stable document type for audit entries."""
+    payload = {column.name: getattr(closure, column.name) for column in closure.__table__.columns}
+    payload["document_type"] = "import_landed_cost_charge_closure"
+    return payload
+
+
+def _closed_invoice_ids(closures) -> set[str]:
+    """Collect the invoices already included in a posted charge closure."""
+    closed: set[str] = set()
+    for closure in closures:
+        if closure.docstatus != 1:
+            continue
+        try:
+            snapshot = json.loads(closure.invoice_lines_snapshot or "[]")
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(snapshot, list):
+            continue
+        closed.update(str(row.get("invoice_id")) for row in snapshot if isinstance(row, dict) and row.get("invoice_id"))
+    return closed
+
+
+def _landed_cost_initial_header(source, source_type: str | None, submitted_values, selected_company) -> dict[str, object]:
+    """Construye el encabezado inicial desde el documento origen o el formulario."""
     from cacao_accounting.document_flow.hydration import prepare_derived_document
 
     header: dict[str, object] = {
         "company": selected_company or "",
         "posting_date": submitted_values.get("posting_date", str(date.today())) or "",
     }
-    if invoice is None:
+    if source is None or source_type is None:
+        currency = company_currency(selected_company) if selected_company else None
+        if not currency:
+            currency = database.session.execute(database.select(Currency.code).filter_by(default=True)).scalars().first()
+        if currency:
+            header["currency"] = currency
         return header
     proposal = prepare_derived_document(
-        "purchase_invoice",
-        str(invoice.id),
+        source_type,
+        str(source.id),
         "import_landed_cost",
         purpose="landed_cost",
-        company=invoice.company,
+        company=source.company,
         include_lines=False,
     )
     header.update({key: value for key, value in proposal["header"].items() if value not in (None, "")})
     header["posting_date"] = submitted_values.get("posting_date", str(date.today())) or ""
+    if not header.get("currency"):
+        header["currency"] = effective_currency(source) or company_currency(str(source.company)) or ""
     return header
 
 
-def _landed_cost_source_api_url(from_invoice_id: str | None, invoice: PurchaseInvoice | None) -> str:
+def _landed_cost_source_api_url(source_type: str | None, source_id: str | None, source) -> str:
     """Devuelve la URL de líneas pendientes con compañía autorizada."""
-    url = "/api/document-flow/pending-lines?source_type=purchase_invoice&target_type=import_landed_cost&source_id="
-    url += from_invoice_id or ""
-    if invoice is not None:
-        url += "&company=" + str(invoice.company)
+    url = "/api/document-flow/pending-lines?source_type=" + (source_type or "")
+    url += "&target_type=import_landed_cost&source_id=" + (source_id or "")
+    if source is not None:
+        url += "&company=" + str(source.company)
     return url
 
 
@@ -3880,19 +4085,25 @@ def compras_import_landed_cost_nuevo():
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
     submitted_values = request.form if request.method == "POST" else request.args
-    from_invoice_id = (request.args.get("from_invoice") or request.form.get("from_invoice") or "").strip() or None
-    invoice_origen = _load_landed_cost_invoice(from_invoice_id)
+    from_order_id, order_origen, source_type, source = _load_landed_cost_new_source(submitted_values)
     selected_company = (
-        (invoice_origen.company if invoice_origen is not None else None)
+        (source.company if source is not None else None)
         or submitted_values.get("company")
         or (formulario.company.choices[0][0] if formulario.company.choices else None)
     )
     formulario.naming_series.choices = _series_choices("import_landed_cost", selected_company)
+    landed_cost_accounts = (
+        database.session.execute(database.select(Accounts).where(Accounts.entity == selected_company).order_by(Accounts.code))
+        .scalars()
+        .all()
+    )
+    landed_cost_account_labels = {str(account.id): f"{account.code} - {account.name}" for account in landed_cost_accounts}
 
     titulo = _("Nuevo Costo de Importacion") + " - " + APPNAME
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
     transaction_config = {
-        "initialHeader": _landed_cost_initial_header(invoice_origen, submitted_values, selected_company),
+        "formKey": "purchases.import_landed_cost",
+        "initialHeader": _landed_cost_initial_header(source, source_type, submitted_values, selected_company),
         "columns": [
             {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
             {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
@@ -3901,8 +4112,8 @@ def compras_import_landed_cost_nuevo():
             {"key": "rate", "label": _("Tasa"), "type": "number"},
             {"key": "amount", "label": _("Monto"), "type": "number"},
         ],
-        "source_api_url": _landed_cost_source_api_url(from_invoice_id, invoice_origen),
-        "source_label": str(FACTURA_COMPRA_LABEL),
+        "source_api_url": _landed_cost_source_api_url(source_type, from_order_id, source),
+        "source_label": str(LABEL_ORDEN_COMPRA),
         "enableDimensions": True,
     }
 
@@ -3920,11 +4131,14 @@ def compras_import_landed_cost_nuevo():
         "compras/import_landed_cost_nuevo.html",
         form=formulario,
         titulo=titulo,
-        from_invoice_id=from_invoice_id,
-        invoice_origen=invoice_origen,
+        from_order_id=from_order_id,
+        order_origen=order_origen,
         items_disponibles=items_disponibles,
         uoms_disponibles=uoms_disponibles,
         transaction_config=transaction_config,
+        landed_cost_accounts=landed_cost_accounts,
+        landed_cost_account_labels=landed_cost_account_labels,
+        charge_targets=_landed_cost_charge_targets(from_order_id),
     )
 
 
@@ -3949,6 +4163,12 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     formulario.naming_series.choices = _series_choices("import_landed_cost", registro.company)
+    landed_cost_accounts = (
+        database.session.execute(database.select(Accounts).where(Accounts.entity == registro.company).order_by(Accounts.code))
+        .scalars()
+        .all()
+    )
+    landed_cost_account_labels = {str(account.id): f"{account.code} - {account.name}" for account in landed_cost_accounts}
     titulo = _("Editar Costo de Importación") + " - " + APPNAME
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
 
@@ -3959,42 +4179,7 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 
     items = _get_import_landed_cost_items(landed_cost_id)
     cargos = _get_import_landed_cost_charges(landed_cost_id)
-    transaction_config = {
-        "initialHeader": {
-            "company": registro.company or "",
-            "currency": registro.transaction_currency or "",
-            "posting_date": str(registro.posting_date or ""),
-        },
-        "initialLines": [
-            {
-                "item_code": item.item_code,
-                "item_name": item.item_name,
-                "qty": str(item.qty or ""),
-                "uom": item.uom or "",
-                "rate": str(item.rate or ""),
-                "amount": str(item.amount or ""),
-            }
-            for item in items
-        ],
-        "columns": [
-            {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
-            {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
-            {"key": "qty", "label": _("Cantidad"), "type": "number", "required": True},
-            {"key": "uom", "label": _("UOM"), "type": "select"},
-            {"key": "rate", "label": _("Tasa"), "type": "number"},
-            {"key": "amount", "label": _("Monto"), "type": "number"},
-        ],
-        "enableDimensions": True,
-    }
-    cargos_payload = [
-        {
-            "concept": charge.concept,
-            "amount": str(charge.amount or ""),
-            "charge_type": charge.charge_type or "",
-            "account_id": charge.account_id or "",
-        }
-        for charge in cargos
-    ]
+    transaction_config, cargos_payload = _landed_cost_edit_payload(registro, items, cargos)
     return render_template(
         "compras/import_landed_cost_editar.html",
         form=formulario,
@@ -4004,6 +4189,9 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
         uoms_disponibles=uoms_disponibles,
         transaction_config=transaction_config,
         charges=cargos_payload,
+        landed_cost_accounts=landed_cost_accounts,
+        landed_cost_account_labels=landed_cost_account_labels,
+        charge_targets=_landed_cost_charge_targets(registro.purchase_order_id),
     )
 
 
@@ -4012,12 +4200,85 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 @login_required
 def compras_import_landed_cost(landed_cost_id: str):
     """Detalle de un costo de importacion."""
+    from cacao_accounting.compras.services import (
+        compare_landed_cost_amounts,
+        landed_cost_applied_summary,
+        parse_landed_cost_estimates,
+    )
+
     registro = database.session.get(ImportLandedCost, landed_cost_id)
     if not registro:
         abort(404)
     _require_purchase_document_access(registro)
     items = _get_import_landed_cost_items(landed_cost_id)
     cargos = _get_import_landed_cost_charges(landed_cost_id)
+    source = database.session.get(PurchaseOrder, registro.purchase_order_id) if registro.purchase_order_id else None
+    invoice_rows = database.session.execute(
+        database.select(PurchaseInvoiceItem, PurchaseInvoice, ImportLandedCostCharge)
+        .join(PurchaseInvoice, PurchaseInvoice.id == PurchaseInvoiceItem.purchase_invoice_id)
+        .join(ImportLandedCostCharge, ImportLandedCostCharge.id == PurchaseInvoiceItem.import_landed_cost_charge_id)
+        .where(
+            PurchaseInvoice.import_landed_cost_id == registro.id,
+            PurchaseInvoice.company == registro.company,
+            ImportLandedCostCharge.import_landed_cost_id == registro.id,
+            PurchaseInvoice.docstatus == 1,
+            PurchaseInvoice.is_return.is_(False),
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).all()
+    comparison = compare_landed_cost_amounts(
+        parse_landed_cost_estimates(getattr(source, "landed_cost_estimates_json", None)),
+        list(cargos),
+        invoice_rows,
+        registro.transaction_currency or "",
+        confirmed=registro.docstatus == 1,
+    )
+    closures = (
+        database.session.execute(
+            database.select(ImportLandedCostChargeClosure)
+            .join(ImportLandedCostCharge, ImportLandedCostCharge.id == ImportLandedCostChargeClosure.charge_id)
+            .where(ImportLandedCostCharge.import_landed_cost_id == registro.id)
+            .order_by(ImportLandedCostChargeClosure.posting_date, ImportLandedCostChargeClosure.id)
+        )
+        .scalars()
+        .all()
+    )
+    closed_invoice_ids = _closed_invoice_ids(closures)
+    invoice_view = [
+        {
+            "invoice_id": str(invoice.id),
+            "invoice_no": invoice.document_no or invoice.id,
+            "supplier": invoice.supplier_name or invoice.supplier_id,
+            "supplier_id": str(invoice.supplier_id or ""),
+            "posting_date": invoice.posting_date,
+            "charge_id": str(charge.id),
+            "charge": charge.concept,
+            "item": item.item_name or item.item_code,
+            "item_id": str(item.id),
+            "amount": item.amount,
+            "currency": invoice.transaction_currency or "",
+            "exchange_rate": invoice.exchange_rate,
+            "closed": str(invoice.id) in closed_invoice_ids,
+        }
+        for item, invoice, charge in invoice_rows
+    ]
+    applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
+    from cacao_accounting.database import AuditTrail
+
+    approval_event = database.session.execute(
+        database.select(AuditTrail)
+        .where(
+            AuditTrail.document_type == "import_landed_cost",
+            AuditTrail.document_id == registro.id,
+            AuditTrail.action == "submitted",
+        )
+        .order_by(AuditTrail.timestamp.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    confirmed_by = (approval_event.actor_name or approval_event.actor_user_id) if approval_event else None
+    closures_by_charge: dict[str, list] = {}
+    for closure in closures:
+        closures_by_charge.setdefault(str(closure.charge_id), []).append(closure)
     titulo = _("Costo de Importacion") + f" {registro.document_no or registro.id} - " + APPNAME
     audit_timeline = format_document_timeline("import_landed_cost", registro.id)
     return render_template(
@@ -4025,9 +4286,181 @@ def compras_import_landed_cost(landed_cost_id: str):
         registro=registro,
         items=items,
         cargos=cargos,
+        comparison=comparison,
+        invoice_view=invoice_view,
+        applied_rows=applied_rows,
+        applied_summary=applied_summary,
+        confirmed_by=confirmed_by,
+        closures_by_charge=closures_by_charge,
+        today=date.today(),
         titulo=titulo,
         document_type_label=IMPORT_LANDED_COST_LABEL,
         audit_timeline=audit_timeline,
+    )
+
+
+@compras.route("/import-landed-cost/<landed_cost_id>/charge/<charge_id>/closure", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "editar")
+def compras_import_landed_cost_closure_prepare(landed_cost_id: str, charge_id: str):
+    """Prepara el borrador del cierre de facturación de un cargo."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
+    from cacao_accounting.internal_control_service import audit_actor
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    charge = database.session.get(ImportLandedCostCharge, charge_id)
+    if registro is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "editar")
+    posting_date = _parse_date(request.form.get("posting_date")) or date.today()
+    try:
+        closure = prepare_charge_closure(charge_id, posting_date)
+        if closure.docstatus == 0:
+            closure.created_by = getattr(current_user, "id", None)
+            with audit_actor(getattr(current_user, "id", None), current_user.name or current_user.user):
+                log_create(_closure_audit_snapshot(closure))
+            flash(_("Cierre preparado; requiere aprobación."), "success")
+        else:
+            flash(_("El cargo no tiene nuevas facturas pendientes de cierre."), "info")
+        database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route("/import-landed-cost/<landed_cost_id>/closure/<closure_id>/approve", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "autorizar")
+def compras_import_landed_cost_closure_approve(landed_cost_id: str, closure_id: str):
+    """Aprueba y contabiliza un cierre preparado por otro usuario si aplica."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    closure = database.session.get(ImportLandedCostChargeClosure, closure_id)
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id) if closure else None
+    if registro is None or closure is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "autorizar")
+    try:
+        if closure.docstatus != 0:
+            raise ValueError(_("Solo se puede aprobar un cierre en borrador."))
+        if ApprovalEngine.requires_different_approver(registro.company) and str(closure.created_by) == str(
+            getattr(current_user, "id", None)
+        ):
+            raise ValueError(_("El cierre debe ser aprobado por un usuario distinto de quien lo preparó."))
+        from cacao_accounting.internal_control_service import audit_actor
+
+        with audit_actor(getattr(current_user, "id", None), current_user.name or current_user.user):
+            post_charge_closure(closure)
+            log_approve(_closure_audit_snapshot(closure))
+        database.session.commit()
+        flash(_("Cierre de facturación contabilizado correctamente."), "success")
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route(
+    "/import-landed-cost/<landed_cost_id>/closure/<closure_id>/cancel",
+    methods=["POST"],
+)
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "anular")
+def compras_import_landed_cost_closure_cancel(landed_cost_id: str, closure_id: str):
+    """Anula un cierre de facturación contabilizado y revierte su evidencia."""
+    from cacao_accounting.compras.landed_cost_closure import cancel_charge_closure
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    closure = database.session.get(ImportLandedCostChargeClosure, closure_id)
+    charge = database.session.get(ImportLandedCostCharge, closure.charge_id) if closure else None
+    if registro is None or closure is None or charge is None or charge.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "anular")
+    reason = (request.form.get("reason") or "").strip()
+    cancellation_date = _parse_date(request.form.get("posting_date")) or closure.posting_date or date.today()
+    try:
+        cancel_charge_closure(
+            closure,
+            reason=reason,
+            cancellation_date=cancellation_date,
+            actor_user_id=getattr(current_user, "id", None),
+        )
+        database.session.commit()
+        flash(_("Cierre de facturación anulado correctamente."), "success")
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route("/import-landed-cost/<landed_cost_id>/invoice", methods=["GET", "POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "crear")
+def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
+    """Create a normal supplier invoice for selected costs from an import shipment."""
+    from cacao_accounting.compras.forms import FormularioFacturaCompra
+
+    landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
+    if landed_cost is None:
+        abort(404)
+    _require_purchase_document_access(landed_cost)
+    if landed_cost.docstatus != 1 or not landed_cost.purchase_order_id:
+        abort(409, description=_("Se requiere un expediente aprobado y vinculado a una orden para facturar sus cargos."))
+    all_charges = _get_import_landed_cost_charges(landed_cost.id)
+    # Una factura tardía sigue siendo vinculable después de un cierre: el
+    # siguiente cierre contabiliza únicamente la diferencia adicional.
+    pending_charges = [charge for charge in all_charges if charge.supplier_id]
+    suppliers: dict[str, str] = {}
+    for charge in pending_charges:
+        supplier = database.session.get(Party, charge.supplier_id)
+        if supplier:
+            suppliers[str(supplier.id)] = supplier.name
+    supplier_choices = sorted(suppliers.items(), key=lambda choice: choice[1].casefold())
+    selected_supplier_id = request.values.get("supplier_id") or (supplier_choices[0][0] if supplier_choices else "")
+    selected_supplier_id = selected_supplier_id if selected_supplier_id in suppliers else ""
+    supplier_charges = [charge for charge in pending_charges if str(charge.supplier_id) == selected_supplier_id]
+    service_items = (
+        database.session.execute(
+            database.select(Item)
+            .where(Item.is_active.is_(True), Item.is_purchase_item.is_(True), Item.item_type == "service")
+            .order_by(Item.code)
+        )
+        .scalars()
+        .all()
+    )
+    currencies = (
+        database.session.execute(database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code))
+        .scalars()
+        .all()
+    )
+    form = FormularioFacturaCompra()
+    form.supplier_id.choices = supplier_choices
+    form.company.choices = [(landed_cost.company, landed_cost.company)]
+    form.naming_series.choices = _series_choices("purchase_invoice", landed_cost.company)
+    if request.method == "POST":
+        try:
+            return _create_import_landed_cost_invoice_from_request(landed_cost)
+        except (ValueError, DocumentFlowError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+    return render_template(
+        "compras/import_landed_cost_factura_nueva.html",
+        form=form,
+        landed_cost=landed_cost,
+        supplier_choices=supplier_choices,
+        selected_supplier_id=selected_supplier_id,
+        charges=supplier_charges,
+        service_items=service_items,
+        currencies=currencies,
+        today=date.today(),
+        titulo=_("Nueva factura de costos de importación") + " - " + APPNAME,
     )
 
 
@@ -4048,14 +4481,17 @@ def compras_import_landed_cost_submit(landed_cost_id: str):
 
         if ApprovalEngine.handle_submission(registro, current_user, "Costo de importacion"):
             return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
-        submit_document(registro)  # type: ignore[misc]
-        log_submit(registro)
+        from cacao_accounting.internal_control_service import audit_actor
+
+        with audit_actor(getattr(current_user, "id", None), current_user.name or current_user.user):
+            submit_document(registro)  # type: ignore[misc]
+            log_submit(registro)
         database.session.commit()
     except PostingError as exc:  # type: ignore[misc]
         database.session.rollback()
         flash_error(exc)
         return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
-    flash(_("Costo de importacion aprobado y contabilizado."), "success")
+    flash(_("Costo de importacion aprobado."), "success")
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
 
 

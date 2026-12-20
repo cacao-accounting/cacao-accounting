@@ -62,6 +62,7 @@ class LandedCostEngine:
         capitalizable_charges: Optional[List[Dict[str, Any]]] = None,
         allocation_method: str = "by_value",
         rounding_policy: Optional[Dict[str, Any]] = None,
+        preallocated_allocations: Optional[List[Dict[str, Any]]] = None,
     ) -> LandedCostResult:
         """Calculate inventory cost allocations."""
         rounding_manager = RoundingManager(rounding_policy)
@@ -71,7 +72,11 @@ class LandedCostEngine:
         base_goods_total = sum((item.net_amount for item in items), Decimal("0"))
         fiscal_costs = sum((line.amount for line in capitalizable_fiscal_lines), Decimal("0"))
         charge_costs = sum((_["amount"] for _ in (capitalizable_charges or [])), Decimal("0"))
-        total_capitalizable = fiscal_costs + charge_costs
+        preallocated_costs = preallocated_allocations or []
+        preallocated_total = sum(
+            (Decimal(str(allocation.get("amount", "0"))) for allocation in preallocated_costs), Decimal("0")
+        )
+        total_capitalizable = fiscal_costs + charge_costs + preallocated_total
 
         if not items:
             return LandedCostResult(errors=["No items to allocate costs to."])
@@ -94,6 +99,7 @@ class LandedCostEngine:
         all_rules = self._build_allocation_rules(capitalizable_fiscal_lines, capitalizable_charges, allocation_method)
         for rule in all_rules:
             self._allocate_rule(rule, items, bases, state)
+        self._apply_preallocated_allocations(preallocated_costs, state)
 
         allocations = self._finalize_allocations(items, state)
         inventory_value_total = sum((allocation.final_inventory_cost for allocation in allocations), Decimal("0"))
@@ -106,6 +112,39 @@ class LandedCostEngine:
             warnings=warnings,
             errors=errors,
         )
+
+    def _apply_preallocated_allocations(self, allocations: List[Dict[str, Any]], state: _AllocationState) -> None:
+        """Apply externally apportioned charges to their exact receipt lines."""
+        for allocation in allocations:
+            item_line_id = str(allocation.get("item_line_id") or "")
+            amount = Decimal(str(allocation.get("amount", "0")))
+            if item_line_id not in state.item_costs or not amount.is_finite() or amount < 0:
+                raise ValueError(_("Los cargos preasignados requieren una línea válida y un importe no negativo."))
+            if amount == 0:
+                continue
+            concept = str(allocation.get("concept") or "Landed cost")
+            source_rule_id = str(allocation.get("source_rule_id") or "")
+            state.item_costs[item_line_id] += amount
+            state.item_allocations[item_line_id].append(
+                {
+                    "concept": concept,
+                    "amount": amount,
+                    "source": "charge",
+                    "source_rule_id": source_rule_id,
+                    "tax_type": "charge",
+                }
+            )
+            state.audit_trail.append(
+                AuditStep(
+                    step=len(state.audit_trail) + 1,
+                    concept=concept,
+                    formula="Preallocated by shipment line and received quantity",
+                    base_amount=amount,
+                    rate=Decimal("0"),
+                    result=amount,
+                    reason=f"Applied directly to receipt line {item_line_id}.",
+                )
+            )
 
     def _build_allocation_rules(
         self,

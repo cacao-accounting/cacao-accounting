@@ -144,6 +144,7 @@ ENTITY_TYPE_CHOICES = [
     ("exchange_revaluation", _l("Revalorizacion Cambiaria")),
     ("sales_invoice", _l("Factura de Venta")),
     ("purchase_invoice", _l("Factura de Compra")),
+    ("import_landed_cost", _l("Costo de Importacion")),
     ("payment_entry", _l("Pago")),
     ("stock_entry", _l("Movimiento de Inventario")),
     ("purchase_order", _l("Orden de Compra")),
