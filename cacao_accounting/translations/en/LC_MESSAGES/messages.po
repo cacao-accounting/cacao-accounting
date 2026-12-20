@@ -30044,3 +30044,186 @@ msgstr "Only a draft closure can be approved."
 
 msgid "Respaldo"
 msgstr "Supporting reference"
+
+msgid "Articulos de la Orden de Compra"
+msgstr "Purchase Order Items"
+
+msgid "Cada artículo del expediente debe estar vinculado a su orden de compra."
+msgstr "Each shipment file item must be linked to its purchase order."
+
+msgid "Cada cargo requiere un servicio de compra activo del catálogo."
+msgstr "Each charge requires an active purchase service from the catalog."
+
+msgid "Cada línea de esta factura debe corresponder a un cargo único del proveedor."
+msgstr "Each line of this invoice must correspond to a unique charge of the supplier."
+
+msgid "Cada línea de la factura debe corresponder a un cargo único del expediente."
+msgstr "Each invoice line must correspond to a unique charge of the shipment file."
+
+msgid "Cada línea debe estar vinculada al documento origen seleccionado."
+msgstr "Each line must be linked to the selected source document."
+
+msgid "Cada línea del documento origen debe conservar su referencia."
+msgstr "Each source document line must keep its reference."
+
+msgid "Cargos incluidos en esta factura"
+msgstr "Charges included in this invoice"
+
+msgid "Costos de importacion para documento:"
+msgstr "Import costs for document:"
+
+msgid "Crear factura"
+msgstr "Create invoice"
+
+msgid "El cargo recibido no tiene una línea de recepción vinculada."
+msgstr "The received charge has no linked receipt line."
+
+msgid "El expediente aprobado de una orden debe ser la fuente de la recepción."
+msgstr "The approved shipment file of an order must be the source of the receipt."
+
+msgid "El expediente de costos de importación indicado no existe."
+msgstr "The indicated import cost shipment file does not exist."
+
+msgid "El expediente no pertenece a la orden de compra indicada."
+msgstr "The shipment file does not belong to the indicated purchase order."
+
+msgid "El expediente no tiene todas sus líneas vinculadas a la orden de compra."
+msgstr "The shipment file does not have all its lines linked to the purchase order."
+
+msgid "El importe facturado debe ser mayor que cero."
+msgstr "The invoiced amount must be greater than zero."
+
+msgid "Expediente:"
+msgstr "Shipment file:"
+
+msgid "Factura de costos de importación"
+msgstr "Import Cost Invoice"
+
+msgid "Factura de costos de importación creada correctamente."
+msgstr "Import cost invoice created successfully."
+
+msgid "Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía."
+msgstr "The company is missing the configured Import costs pending invoice bridge account."
+
+msgid "Fecha de publicación"
+msgstr "Posting date"
+
+msgid "Importe facturado"
+msgstr "Invoiced amount"
+
+msgid "Incluir"
+msgstr "Include"
+
+msgid "Incluir cargo"
+msgstr "Include charge"
+
+msgid "La cantidad recibida excede la cantidad aprobada en el expediente."
+msgstr "The received quantity exceeds the quantity approved in the shipment file."
+
+msgid "La corrección de costo no coincide con una recepción y bodega válidas."
+msgstr "The cost correction does not match a valid receipt and warehouse."
+
+msgid "La corrección de costo no identifica una línea de recepción válida."
+msgstr "The cost correction does not identify a valid receipt line."
+
+msgid "La corrección de inventario disponible no coincide con existencias en bodega."
+msgstr "The available inventory correction does not match warehouse stock."
+
+msgid "La cuenta de costos de importación pendientes debe ser una cuenta puente activa y de detalle."
+msgstr "The pending import costs account must be an active bridge detail account."
+
+msgid "La factura requiere una tasa de cambio positiva."
+msgstr "The invoice requires a positive exchange rate."
+
+msgid "La factura solo puede incluir cargos vigentes del proveedor seleccionado."
+msgstr "The invoice can only include active charges of the selected supplier."
+
+msgid "La línea debe pertenecer al documento origen del expediente."
+msgstr "The line must belong to the source document of the shipment file."
+
+msgid "La línea del expediente no está vinculada a la orden de compra."
+msgstr "The shipment file line is not linked to the purchase order."
+
+msgid "La moneda de la factura no existe o no está activa."
+msgstr "The invoice currency does not exist or is not active."
+
+msgid "La orden de compra debe estar aprobada para asociar costos de importación."
+msgstr "The purchase order must be approved to attach import costs."
+
+msgid "La orden de compra no pertenece a la compañía indicada."
+msgstr "The purchase order does not belong to the indicated company."
+
+msgid "La orden de compra seleccionada no existe."
+msgstr "The selected purchase order does not exist."
+
+msgid "La recepción no coincide con el expediente aprobado de importación."
+msgstr "The receipt does not match the approved import shipment file."
+
+msgid "La recepción requiere una tasa de cambio positiva."
+msgstr "The receipt requires a positive exchange rate."
+
+msgid "La recepción y el expediente deben compartir compañía, proveedor y moneda."
+msgstr "The receipt and the shipment file must share company, supplier and currency."
+
+msgid "La relación del expediente apunta a una línea ajena a la recepción."
+msgstr "The shipment file relation points to a line outside the receipt."
+
+msgid "La reversa del ajuste requiere una moneda funcional configurada."
+msgstr "The adjustment reversal requires a configured functional currency."
+
+msgid "Los cargos de una importación requieren proveedor y referencia de respaldo."
+msgstr "Import charges require a supplier and a supporting reference."
+
+msgid "Los cargos preasignados requieren una línea válida y un importe no negativo."
+msgstr "Preallocated charges require a valid line and a non-negative amount."
+
+msgid "No hay cargos pendientes de facturar para este proveedor."
+msgstr "There are no charges pending invoice for this supplier."
+
+msgid "No se pudo actualizar la valuación de inventario."
+msgstr "Could not update the inventory valuation."
+
+msgid "No se puede reconstruir el prorrateo de la recepción."
+msgstr "The receipt apportionment cannot be rebuilt."
+
+msgid "Nueva factura de costos de importación"
+msgstr "New Import Cost Invoice"
+
+msgid "Número de documento o referencia"
+msgstr "Document number or reference"
+
+msgid "Proveedor del cargo"
+msgstr "Charge supplier"
+
+msgid "Proveedor, número de factura, fecha y moneda son obligatorios."
+msgstr "Supplier, invoice number, date and currency are required."
+
+msgid "Recepción vinculada al expediente de costos de importación:"
+msgstr "Receipt linked to the import cost shipment file:"
+
+msgid "Referencia de respaldo"
+msgstr "Supporting reference"
+
+msgid "Se requiere un expediente aprobado y vinculado a una orden para facturar los cargos."
+msgstr "An approved shipment file linked to an order is required to invoice the charges."
+
+msgid "Se requiere un expediente aprobado y vinculado a una orden para facturar sus cargos."
+msgstr "An approved shipment file linked to an order is required to invoice its charges."
+
+msgid "Seleccione al menos un cargo para esta factura."
+msgstr "Select at least one charge for this invoice."
+
+msgid "Seleccione un servicio"
+msgstr "Select a service"
+
+msgid "Servicio de compra"
+msgstr "Purchase service"
+
+msgid "Solo un expediente de una orden aprobada puede generar una recepción."
+msgstr "Only a shipment file of an approved purchase order can generate a receipt."
+
+msgid "Todas las líneas de la recepción deben pertenecer al expediente."
+msgstr "All receipt lines must belong to the shipment file."
+
+msgid "importe facturado"
+msgstr "invoiced amount"
