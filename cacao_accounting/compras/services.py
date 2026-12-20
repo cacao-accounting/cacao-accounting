@@ -454,7 +454,17 @@ def landed_cost_applied_summary(
         .where(
             LandedCostAllocation.company == company,
             LandedCostAllocation.document_type == "purchase_receipt",
-            PurchaseReceipt.import_landed_cost_id == landed_cost_id,
+            or_(
+                PurchaseReceipt.import_landed_cost_id == landed_cost_id,
+                PurchaseReceipt.id.in_(
+                    database.select(DocumentRelation.target_id).where(
+                        DocumentRelation.source_type == "import_landed_cost",
+                        DocumentRelation.source_id == landed_cost_id,
+                        DocumentRelation.target_type == "purchase_receipt",
+                        DocumentRelation.status == "active",
+                    )
+                ),
+            ),
             PurchaseReceipt.company == company,
         )
         .order_by(PurchaseReceipt.posting_date, PurchaseReceipt.id, LandedCostAllocation.id)
@@ -2855,6 +2865,87 @@ def _link_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: Im
             source_type="import_landed_cost",
             source_id=landed_cost.id,
             source_item_id=landed_item_id,
+            target_type="purchase_receipt",
+            target_id=receipt.id,
+            target_item_id=receipt_item.id,
+            qty=receipt_item.qty,
+            uom=receipt_item.uom,
+            rate=receipt_item.rate,
+            amount=receipt_item.amount,
+        )
+
+
+def link_existing_receipts_to_landed_cost(landed_cost: ImportLandedCost) -> None:
+    """Link previously posted PO receipts when this is the order's only approved shipment."""
+    if not landed_cost.purchase_order_id:
+        return
+
+    approved_ids = list(
+        database.session.execute(
+            database.select(ImportLandedCost.id).where(
+                ImportLandedCost.purchase_order_id == landed_cost.purchase_order_id,
+                ImportLandedCost.docstatus == 1,
+            )
+        ).scalars()
+    )
+    if approved_ids != [landed_cost.id]:
+        return
+
+    receipts = database.session.execute(
+        database.select(PurchaseReceipt).where(
+            PurchaseReceipt.purchase_order_id == landed_cost.purchase_order_id,
+            PurchaseReceipt.docstatus == 1,
+            PurchaseReceipt.is_return.is_(False),
+            or_(PurchaseReceipt.import_landed_cost_id.is_(None), PurchaseReceipt.import_landed_cost_id == landed_cost.id),
+        )
+    ).scalars()
+    for receipt in receipts:
+        _link_existing_receipt_lines_to_landed_cost(receipt, landed_cost)
+
+
+def _link_existing_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
+    """Append relations for matching receipt lines without rewriting posted receipts."""
+    from cacao_accounting.document_flow import create_document_relation
+
+    receipt_lines = _active_receipt_items(receipt.id)
+    for receipt_item in receipt_lines:
+        order_relation = database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        if order_relation is None or not order_relation.source_item_id:
+            continue
+        landed_item_id = database.session.execute(
+            database.select(DocumentRelation.target_item_id).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_item_id == order_relation.source_item_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == landed_cost.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        if landed_item_id is None:
+            continue
+        existing_shipment_link = database.session.execute(
+            database.select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        if existing_shipment_link:
+            continue
+        create_document_relation(
+            source_type="import_landed_cost",
+            source_id=landed_cost.id,
+            source_item_id=str(landed_item_id),
             target_type="purchase_receipt",
             target_id=receipt.id,
             target_item_id=receipt_item.id,

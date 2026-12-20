@@ -639,7 +639,17 @@ def _receipt_landed_cost_costs(
     previous_receipt_ids = (
         database.session.execute(
             select(PurchaseReceipt.id).where(
-                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                or_(
+                    PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                    PurchaseReceipt.id.in_(
+                        select(DocumentRelation.target_id).where(
+                            DocumentRelation.source_type == "import_landed_cost",
+                            DocumentRelation.source_id == landed_cost.id,
+                            DocumentRelation.target_type == "purchase_receipt",
+                            DocumentRelation.status == "active",
+                        )
+                    ),
+                ),
                 PurchaseReceipt.docstatus == 1,
                 PurchaseReceipt.is_return.is_(False),
                 PurchaseReceipt.id != document.id,
@@ -1297,12 +1307,23 @@ def _landed_cost_receipt_rows(
     """Load posted receipt lines linked to the shipment no later than the invoice date."""
     receipts = list(
         database.session.execute(
-            select(PurchaseReceipt).where(
-                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+            select(PurchaseReceipt)
+            .outerjoin(DocumentRelation, DocumentRelation.target_id == PurchaseReceipt.id)
+            .where(
+                or_(
+                    PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                    and_(
+                        DocumentRelation.source_type == "import_landed_cost",
+                        DocumentRelation.source_id == landed_cost.id,
+                        DocumentRelation.target_type == "purchase_receipt",
+                        DocumentRelation.status == "active",
+                    ),
+                ),
                 PurchaseReceipt.docstatus == 1,
                 PurchaseReceipt.is_return.is_(False),
                 PurchaseReceipt.posting_date <= posting_date,
             )
+            .distinct()
         )
         .scalars()
         .all()

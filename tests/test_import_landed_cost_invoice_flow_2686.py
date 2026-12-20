@@ -15,11 +15,15 @@ from flask import g
 from sqlalchemy import select
 
 from cacao_accounting.approval_engine import approved_execution
-from cacao_accounting.accounting_engine.document_builders import _landed_cost_purchase_invoice_account_lines
+from cacao_accounting.accounting_engine.document_builders import (
+    _landed_cost_purchase_invoice_account_lines,
+    _landed_cost_receipt_rows,
+)
 from cacao_accounting.compras.services import _validate_invoice_requires_supplier_link
 from cacao_accounting.currency_precision import quantize_currency_amount
 from cacao_accounting.contabilidad.posting_service import (
     LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+    post_import_landed_cost,
     post_purchase_receipt,
     submit_document,
 )
@@ -2797,6 +2801,148 @@ def test_recepcion_desde_orden_hereda_el_expediente_unico(entorno_contable_aisla
         database.session.flush()
         assert _load_landed_cost_receipt_source(None, None, order_id).id == landed.id
         database.session.rollback()
+
+
+def _receipt_post_data_for_order(env, landed_cost_id: str) -> dict[str, str]:
+    """Build receipt form values for the sole approved shipment attached to an order."""
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, landed_cost_id)
+        order = database.session.get(PurchaseOrder, landed.purchase_order_id)
+        order_item = database.session.execute(select(PurchaseOrderItem).filter_by(purchase_order_id=order.id)).scalar_one()
+        warehouse = database.session.execute(select(Warehouse).filter_by(company="cacao")).scalars().first()
+        return {
+            "from_order": str(order.id),
+            "company": "cacao",
+            "supplier_id": str(order.supplier_id),
+            "currency": "NIO",
+            "posting_date": FECHA.isoformat(),
+            "to_warehouse": str(warehouse.code),
+            "item_code_0": str(order_item.item_code),
+            "item_name_0": order_item.item_name or "Artículo",
+            "qty_0": "10",
+            "uom_0": str(order_item.uom),
+            "rate_0": "10",
+            "amount_0": "100",
+            "source_type_0": "purchase_order",
+            "source_id_0": str(order.id),
+            "source_item_id_0": str(order_item.id),
+        }
+
+
+def _authenticated_issue_client(env):
+    """Create an authenticated admin client for S2P route regressions."""
+    with env.app.app_context():
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(admin.id)
+            session["_auth_version"] = admin.auth_version
+            session["_fresh"] = True
+    return client
+
+
+def test_alta_http_desde_orden_vincula_expediente_y_lineas(entorno_contable_aislado):
+    """A receipt submitted from the PO inherits its only approved shipment."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    post_data = _receipt_post_data_for_order(env, ids["landed_cost_id"])
+    client = _authenticated_issue_client(env)
+    response = client.post(f"/buying/purchase-receipt/new?from_order={post_data['from_order']}", data=post_data)
+
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with env.app.app_context():
+        receipt = database.session.execute(
+            select(PurchaseReceipt).filter_by(
+                purchase_order_id=post_data["from_order"], import_landed_cost_id=ids["landed_cost_id"]
+            )
+        ).scalar_one()
+        receipt_item = database.session.execute(
+            select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)
+        ).scalar_one()
+        relation = database.session.execute(
+            select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == ids["landed_cost_id"],
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        assert receipt.docstatus == 0
+        assert relation is not None
+
+
+def test_aprobar_expediente_vincula_recepcion_ya_contabilizada_sin_reescribirla(entorno_contable_aislado):
+    """Approval appends shipment-line links for receipts that predate the expediente."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        order = database.session.get(PurchaseOrder, landed.purchase_order_id)
+        order_item = database.session.execute(select(PurchaseOrderItem).filter_by(purchase_order_id=order.id)).scalar_one()
+        supplier = database.session.get(Party, order.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(company="cacao")).scalars().first()
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        receipt = PurchaseReceipt(
+            company="cacao",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            purchase_order_id=order.id,
+            posting_date=FECHA,
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("100"),
+            base_total=Decimal("100"),
+            grand_total=Decimal("100"),
+        )
+        database.session.add(receipt)
+        database.session.flush()
+        receipt_item = PurchaseReceiptItem(
+            purchase_receipt_id=receipt.id,
+            item_code=order_item.item_code,
+            item_name=order_item.item_name,
+            qty=Decimal("10"),
+            qty_in_base_uom=Decimal("10"),
+            uom=order_item.uom,
+            rate=Decimal("10"),
+            amount=Decimal("100"),
+            base_amount=Decimal("100"),
+            warehouse=warehouse.code,
+        )
+        database.session.add(receipt_item)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=order.id,
+                source_item_id=order_item.id,
+                target_type="purchase_receipt",
+                target_id=receipt.id,
+                target_item_id=receipt_item.id,
+                company="cacao",
+                qty=receipt_item.qty,
+                qty_in_base_uom=receipt_item.qty,
+                uom=receipt_item.uom,
+                rate=receipt_item.rate,
+                amount=receipt_item.amount,
+                relation_type="receipt",
+                status="active",
+            )
+        )
+        database.session.flush()
+
+        with audit_actor(admin.id, admin.name), approved_execution(landed, admin.id):
+            assert not post_import_landed_cost(landed)
+        database.session.flush()
+
+        assert receipt.import_landed_cost_id is None
+        linked_receipt_rows = _landed_cost_receipt_rows(landed, FECHA)
+        assert len(linked_receipt_rows) == 1
+        assert linked_receipt_rows[0][0].id == receipt.id
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=landed.id)).scalars().all() == []
 
 
 def test_factura_de_cargo_de_la_pantalla_se_contabiliza_sin_matching_de_mercancia(

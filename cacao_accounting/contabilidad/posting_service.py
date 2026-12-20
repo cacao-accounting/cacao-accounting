@@ -1622,6 +1622,9 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
         raise PostingError(_("El tratamiento contable del cargo de importación no es válido."))
     if not getattr(document, "purchase_order_id", None):
         raise PostingError(_("El costo de importación requiere una orden de compra."))
+    from cacao_accounting.compras.services import link_existing_receipts_to_landed_cost
+
+    link_existing_receipts_to_landed_cost(document)
     # Los costos del expediente de embarque se reconocen cuando la
     # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,
     # CxP ni movimientos de inventario.
