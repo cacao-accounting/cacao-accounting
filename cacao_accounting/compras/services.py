@@ -376,6 +376,66 @@ def _landed_cost_allocation_details(allocation: LandedCostAllocation) -> list[di
     return [detail for detail in details if isinstance(detail, dict)]
 
 
+def _landed_cost_allocation_entries(allocation) -> list[tuple[str, Decimal, str]]:
+    """Extract the funded charge details stored in one landed-cost allocation."""
+    entries = []
+    for detail in _landed_cost_allocation_details(allocation):
+        charge_id = str(detail.get("source_rule_id") or "")
+        amount = Decimal(str(detail.get("amount") or "0"))
+        if charge_id and amount:
+            entries.append((charge_id, amount, f"{detail.get('concept') or charge_id}: {amount}"))
+    return entries
+
+
+def _landed_cost_receipt_applied_row(allocation, receipt, applied_by_charge: dict[str, Decimal]) -> dict[str, Any]:
+    """Build one applied-cost row for a posted receipt and update charge totals."""
+    rate = Decimal(str(receipt.exchange_rate or "1"))
+    entries = _landed_cost_allocation_entries(allocation)
+    for charge_id, amount, _label in entries:
+        applied_by_charge[charge_id] = applied_by_charge.get(charge_id, Decimal("0")) + amount * rate
+    return {
+        "origin": _("Prorrateo original"),
+        "reference": receipt.document_no or receipt.id,
+        "target_kind": "purchase_receipt",
+        "target_id": str(receipt.id),
+        "posting_date": receipt.posting_date,
+        "item_code": allocation.item_code,
+        "warehouse": allocation.warehouse,
+        "amount": Decimal(str(allocation.allocated_amount or "0")),
+        "currency": receipt.transaction_currency or "",
+        "breakdown": "; ".join(label for _charge_id, _amount, label in entries),
+    }
+
+
+def _landed_cost_adjustment_applied_row(allocation, closure) -> dict[str, Any]:
+    """Build one applied-cost row for a posted closure adjustment."""
+    entries = _landed_cost_allocation_entries(allocation)
+    return {
+        "origin": _("Ajuste posterior"),
+        "reference": closure.document_no or closure.id,
+        "target_kind": "charge_closure",
+        "target_id": str(closure.id),
+        "posting_date": allocation.posting_date,
+        "item_code": allocation.item_code,
+        "warehouse": allocation.warehouse,
+        "amount": sum((amount for _charge_id, amount, _label in entries), Decimal("0")),
+        "currency": closure.base_currency or "",
+        "breakdown": "; ".join(label for _charge_id, _amount, label in entries),
+    }
+
+
+def _landed_cost_charge_summary_row(charge: ImportLandedCostCharge, applied_by_charge: dict[str, Decimal]) -> dict[str, Any]:
+    """Build one confirmed-versus-applied summary row for a charge."""
+    confirmed = Decimal(str(charge.base_amount if charge.base_amount is not None else charge.amount or "0"))
+    applied = applied_by_charge.get(str(charge.id), Decimal("0"))
+    return {
+        "concept": charge.concept,
+        "confirmed": confirmed,
+        "applied": applied,
+        "pending": max(confirmed - applied, Decimal("0")),
+    }
+
+
 def landed_cost_applied_summary(
     landed_cost_id: str,
     company: str,
@@ -407,61 +467,11 @@ def landed_cost_applied_summary(
         .order_by(LandedCostAllocation.posting_date, LandedCostAllocation.id)
     ).all()
     applied_by_charge: dict[str, Decimal] = {}
-    applied_rows = []
-    for allocation, receipt in receipt_rows:
-        rate = Decimal(str(receipt.exchange_rate or "1"))
-        breakdown = []
-        for detail in _landed_cost_allocation_details(allocation):
-            charge_id = str(detail.get("source_rule_id") or "")
-            amount = Decimal(str(detail.get("amount") or "0"))
-            if charge_id and amount:
-                applied_by_charge[charge_id] = applied_by_charge.get(charge_id, Decimal("0")) + amount * rate
-                breakdown.append(f"{detail.get('concept') or charge_id}: {amount}")
-        applied_rows.append(
-            {
-                "origin": _("Prorrateo original"),
-                "reference": receipt.document_no or receipt.id,
-                "posting_date": receipt.posting_date,
-                "item_code": allocation.item_code,
-                "warehouse": allocation.warehouse,
-                "amount": Decimal(str(allocation.allocated_amount or "0")),
-                "currency": receipt.transaction_currency or "",
-                "breakdown": "; ".join(breakdown),
-            }
-        )
-    for allocation, closure in adjustment_rows:
-        breakdown = []
-        signed_amount = Decimal("0")
-        for detail in _landed_cost_allocation_details(allocation):
-            charge_id = str(detail.get("source_rule_id") or "")
-            amount = Decimal(str(detail.get("amount") or "0"))
-            if charge_id and amount:
-                signed_amount += amount
-                breakdown.append(f"{detail.get('concept') or charge_id}: {amount}")
-        applied_rows.append(
-            {
-                "origin": _("Ajuste posterior"),
-                "reference": closure.document_no or closure.id,
-                "posting_date": allocation.posting_date,
-                "item_code": allocation.item_code,
-                "warehouse": allocation.warehouse,
-                "amount": signed_amount,
-                "currency": closure.base_currency or "",
-                "breakdown": "; ".join(breakdown),
-            }
-        )
-    summary = []
-    for charge in charges:
-        confirmed = Decimal(str(charge.base_amount if charge.base_amount is not None else charge.amount or "0"))
-        applied = applied_by_charge.get(str(charge.id), Decimal("0"))
-        summary.append(
-            {
-                "concept": charge.concept,
-                "confirmed": confirmed,
-                "applied": applied,
-                "pending": max(confirmed - applied, Decimal("0")),
-            }
-        )
+    applied_rows = [
+        _landed_cost_receipt_applied_row(allocation, receipt, applied_by_charge) for allocation, receipt in receipt_rows
+    ]
+    applied_rows.extend(_landed_cost_adjustment_applied_row(allocation, closure) for allocation, closure in adjustment_rows)
+    summary = [_landed_cost_charge_summary_row(charge, applied_by_charge) for charge in charges]
     return applied_rows, summary
 
 

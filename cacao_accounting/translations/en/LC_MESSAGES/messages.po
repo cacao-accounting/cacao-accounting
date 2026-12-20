@@ -29967,3 +29967,80 @@ msgstr "Billing closure cancelled successfully."
 
 msgid "Anular cierre"
 msgstr "Cancel closure"
+msgid "Ajuste posterior"
+msgstr "Subsequent adjustment"
+
+msgid "Aplicado en recepciones"
+msgstr "Applied in receipts"
+
+msgid "Aprobar y contabilizar"
+msgstr "Approve and post"
+
+msgid "Asignación"
+msgstr "Assignment"
+
+msgid "Cierre preparado; requiere aprobación."
+msgstr "Closure prepared; approval required."
+
+msgid "Confirmado por:"
+msgstr "Confirmed by:"
+
+msgid "Costo aplicado en recepciones"
+msgstr "Cost applied in receipts"
+
+msgid "Descartado"
+msgstr "Discarded"
+
+msgid "Descartar"
+msgstr "Discard"
+
+msgid "Desglose"
+msgstr "Breakdown"
+
+msgid "El cierre debe ser aprobado por un usuario distinto de quien lo preparó."
+msgstr "The closure must be approved by a user other than the one who prepared it."
+
+msgid "El estimado indicado no existe."
+msgstr "The specified estimate does not exist."
+
+msgid "Estimado descartado correctamente."
+msgstr "Estimate discarded successfully."
+
+msgid "Facturas del cargo"
+msgstr "Charge invoices"
+
+msgid "General del embarque"
+msgstr "Shipment-wide"
+
+msgid "Indique el motivo para descartar el estimado."
+msgstr "Provide a reason to discard the estimate."
+
+msgid "La línea seleccionada no pertenece a la orden del expediente."
+msgstr "The selected line does not belong to the shipment file's order."
+
+msgid "Los estimados de la orden no se pueden leer."
+msgstr "The order estimates could not be read."
+
+msgid "Pendiente de recibir"
+msgstr "Pending receipt"
+
+msgid "Preparar cierre"
+msgstr "Prepare closure"
+
+msgid "Prorrateo original"
+msgstr "Original apportionment"
+
+msgid "Resumen por cargo"
+msgstr "Summary by charge"
+
+msgid "Sin facturas contabilizadas del cargo."
+msgstr "No posted invoices for the charge."
+
+msgid "Sin recepciones contabilizadas."
+msgstr "No posted receipts."
+
+msgid "Solo se puede aprobar un cierre en borrador."
+msgstr "Only a draft closure can be approved."
+
+msgid "Respaldo"
+msgstr "Supporting reference"

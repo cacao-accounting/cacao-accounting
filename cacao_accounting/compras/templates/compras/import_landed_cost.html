@@ -104,6 +104,7 @@
         <th scope="col">{{ _("Tipo") }}</th>
         <th scope="col">{{ _("Tratamiento contable") }}</th>
         <th scope="col">{{ _("Monto") }}</th>
+        <th scope="col">{{ _("Respaldo") }}</th>
         <th scope="col">{{ _('Cuenta') }}</th>
         <th scope="col">{{ _('Cierre de facturación') }}</th>
       </tr>
@@ -121,10 +122,11 @@
           {% endif %}
         </td>
         <td>{{ cargo.amount }}</td>
+        <td>{{ cargo.support_reference or "" }}</td>
         <td>{{ cargo.account_id or "" }}</td>
         <td>
           {% for cierre in closures_by_charge.get(cargo.id|string, []) %}
-          <div class="small">
+          <div class="small" id="closure-{{ cierre.id }}">
             {{ cierre.posting_date }} · {{ _('Contabilizado') if cierre.docstatus == 1 else _('Borrador') }} ·
             {{ format_money_with_currency(cierre.adjustment_base_amount, cierre.base_currency) }}
           </div>
@@ -155,7 +157,7 @@
   </table>
 </div>
 
-<h5 class="mt-4 mb-2">{{ _('Facturas del cargo') }}</h5>
+<h5 class="mt-4 mb-2">{{ _('Facturas del cargo') }} ({{ invoice_view|length }})</h5>
 {% if invoice_view %}
 <div class="table-responsive">
   <table class="ca-table">
@@ -174,17 +176,24 @@
     </thead>
     <tbody>
       {% for row in invoice_view %}
-      {% set posted = closures_by_charge.get(row.charge_id, []) | selectattr('docstatus', 'equalto', 1) | list %}
       <tr>
         <td><a href="{{ url_for('compras.compras_factura_compra', invoice_id=row.invoice_id) }}">{{ row.invoice_no }}</a></td>
-        <td>{{ row.supplier }}</td>
+        <td>
+          {% if row.supplier_id %}
+          <a href="{{ url_for('compras.compras_proveedor', supplier_id=row.supplier_id) }}">{{ row.supplier }}</a>
+          {% else %}
+          {{ row.supplier }}
+          {% endif %}
+        </td>
         <td>{{ row.posting_date }}</td>
         <td>{{ row.charge }}</td>
-        <td>{{ row.item }}</td>
+        <td>
+          <a href="{{ url_for('compras.compras_factura_compra', invoice_id=row.invoice_id) }}#line-{{ row.item_id }}">{{ row.item }}</a>
+        </td>
         <td>{{ row.amount }}</td>
         <td>{{ row.currency }}</td>
         <td>{{ row.exchange_rate }}</td>
-        <td>{{ _('Cerrada') if posted else _('Parcial') }}</td>
+        <td>{{ _('Cerrada') if row.closed else _('Parcial') }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -213,7 +222,15 @@
       {% for row in applied_rows %}
       <tr>
         <td>{{ row.origin }}</td>
-        <td>{{ row.reference }}</td>
+        <td>
+          {% if row.target_kind == 'purchase_receipt' %}
+          <a href="{{ url_for('compras.compras_recepcion', receipt_id=row.target_id) }}">{{ row.reference }}</a>
+          {% elif row.target_kind == 'charge_closure' %}
+          <a href="#closure-{{ row.target_id }}">{{ row.reference }}</a>
+          {% else %}
+          {{ row.reference }}
+          {% endif %}
+        </td>
         <td>{{ row.posting_date }}</td>
         <td>{{ row.item_code }}</td>
         <td>{{ row.warehouse }}</td>
