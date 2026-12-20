@@ -137,7 +137,10 @@ class AccountingMapper:
         settlement: Optional[SettlementResult],
     ) -> list[JournalEntryLineProforma]:
         """Map invoice-like events such as purchase or sales confirmations."""
-        explicit_lines = self._map_explicit_account_lines(context)
+        explicit_lines = self._map_explicit_account_lines(
+            context,
+            included_tax_total=self._mapped_included_tax_total(fiscal),
+        )
         lines = list(explicit_lines)
         lines.extend(self._map_fiscal_lines(context, fiscal))
         if not explicit_lines:
@@ -615,9 +618,15 @@ class AccountingMapper:
         """Convierte un importe de compañía a la moneda transaccional."""
         return amount / exchange_rate if exchange_rate else amount
 
-    def _map_explicit_account_lines(self, context: CalculationContext) -> list[JournalEntryLineProforma]:
+    def _map_explicit_account_lines(
+        self,
+        context: CalculationContext,
+        *,
+        included_tax_total: Decimal = Decimal("0"),
+    ) -> list[JournalEntryLineProforma]:
         """Map pre-resolved account lines provided by the transactional builders."""
         raw_lines = context.references.custom_references.get("account_lines", [])
+        raw_lines = self._net_included_taxes(context, raw_lines, included_tax_total)
         mapped: list[JournalEntryLineProforma] = []
         for raw_line in raw_lines:
             amount = Decimal(str(raw_line.get("amount", "0")))
@@ -635,6 +644,49 @@ class AccountingMapper:
                 )
             )
         return mapped
+
+    @staticmethod
+    def _mapped_included_tax_total(fiscal: Optional[FiscalResult]) -> Decimal:
+        """Sum the included taxes that are actually posted as separate lines."""
+        if fiscal is None:
+            return Decimal("0")
+        return sum(
+            (line.amount for line in fiscal.tax_lines if line.included_in_price and line.affects_document_total),
+            Decimal("0"),
+        )
+
+    def _net_included_taxes(
+        self,
+        context: CalculationContext,
+        raw_lines: list[dict[str, object]],
+        included_tax_total: Decimal,
+    ) -> list[dict[str, object]]:
+        """Reduce non-tax account lines by taxes already embedded in the price."""
+        if included_tax_total <= 0 or not raw_lines:
+            return raw_lines
+        amounts = [Decimal(str(line.get("amount", "0"))) for line in raw_lines]
+        eligible = [index for index, amount in enumerate(amounts) if amount > 0]
+        gross_total = sum((amounts[index] for index in eligible), Decimal("0"))
+        if gross_total <= 0:
+            return raw_lines
+        target_total = gross_total - included_tax_total
+        if target_total < 0:
+            raise ValueError(_("Los impuestos incluidos en el precio superan el importe de las líneas del documento."))
+        try:
+            quantum = money_quantum(currency_decimals(context.company_currency))
+        except CurrencyPrecisionError as exc:
+            raise ValueError(_("La moneda del libro requiere precisión decimal configurada.")) from exc
+        adjusted = list(raw_lines)
+        remaining = target_total
+        for position, index in enumerate(eligible):
+            if position == len(eligible) - 1:
+                net_amount = remaining
+            else:
+                share = amounts[index] * target_total / gross_total
+                net_amount = min(share.quantize(quantum), remaining)
+            remaining -= net_amount
+            adjusted[index] = {**raw_lines[index], "amount": str(net_amount)}
+        return adjusted
 
     def _requires_party_balance(self, context: CalculationContext) -> bool:
         """Return whether the document event should be balanced against AR/AP."""

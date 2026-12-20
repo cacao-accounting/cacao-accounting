@@ -16930,6 +16930,9 @@ msgstr "Template amounts must be valid numbers."
 msgid "Los importes de la plantilla deben ser números finitos."
 msgstr "Template amounts must be finite numbers."
 
+msgid "Los impuestos incluidos en el precio superan el importe de las líneas del documento."
+msgstr "Taxes included in the price exceed the document line amount."
+
 #: cacao_accounting/contabilidad/recurring_journal_service.py:109
 #, python-format
 msgid "La línea %(line)s de la plantilla no puede tener importes negativos."
@@ -29166,6 +29169,9 @@ msgstr "The document currency requires configured decimal precision."
 
 msgid "La moneda del documento o del libro requiere precisión decimal configurada."
 msgstr "The document or book currency requires configured decimal precision."
+
+msgid "La moneda del libro requiere precisión decimal configurada."
+msgstr "The book currency requires configured decimal precision."
 
 msgid "No se pudo construir el contexto contable del documento."
 msgstr "The document accounting context could not be built."
