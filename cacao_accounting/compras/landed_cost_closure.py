@@ -15,6 +15,8 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostChargeClosure,
+    ImportLandedCostChargeTarget,
+    ImportLandedCostItem,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     StockValuationLayer,
@@ -174,23 +176,119 @@ def prepare_charge_closure(charge_id: str, posting_date: date) -> ImportLandedCo
     return closure
 
 
-def _closure_weight_rows(rows: list[tuple], charge: ImportLandedCostCharge, currency: str) -> list[tuple]:
-    """Load received lines weighted by the charge value already recognized."""
-    from cacao_accounting.accounting_engine.document_builders import (
-        _allocation_detail_amount,
-        _receipt_amount_in_functional_currency,
+def _closure_item_contexts(rows, shipment: ImportLandedCost, charge: ImportLandedCostCharge, currency: str):
+    """Build landed-cost engine inputs for receipt lines targeted by one charge."""
+    landed_items = {
+        str(item.id): item
+        for item in database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=shipment.id)
+        ).scalars()
+    }
+    target_item_id = database.session.execute(
+        select(ImportLandedCostChargeTarget.import_landed_cost_item_id).filter_by(charge_id=charge.id)
+    ).scalar_one_or_none()
+    contexts = []
+    for receipt, receipt_item, relation, _allocation in rows:
+        if target_item_id and str(relation.source_item_id) != str(target_item_id):
+            continue
+        landed_item = landed_items.get(str(relation.source_item_id))
+        contexts.append(_closure_receipt_item_context(receipt, receipt_item, relation, landed_item, currency))
+    return contexts
+
+
+def _closure_receipt_item_context(receipt, receipt_item, relation, landed_item, currency):
+    """Build one engine item context from a posted receipt line and its shipment line."""
+    from cacao_accounting.accounting_engine.common.context import ItemContext
+    from cacao_accounting.accounting_engine.document_builders import _receipt_amount_in_functional_currency
+
+    quantity = Decimal(str(relation.qty_in_base_uom or receipt_item.qty_in_base_uom or receipt_item.qty or "0"))
+    goods_amount = _receipt_amount_in_functional_currency(
+        receipt,
+        Decimal(str(receipt_item.base_amount or receipt_item.amount or "0")),
+        currency,
+    )
+    return ItemContext(
+        line_id=str(receipt_item.id),
+        item_id=str(receipt_item.item_code),
+        description=receipt_item.item_name or str(receipt_item.item_code),
+        quantity=quantity,
+        unit_price=goods_amount / quantity if quantity else Decimal("0"),
+        gross_amount=goods_amount,
+        net_amount=goods_amount,
+        uom=receipt_item.uom or "unit",
+        weight=Decimal(str(landed_item.weight or "0")) if landed_item else Decimal("0"),
+        volume=Decimal(str(landed_item.volume or "0")) if landed_item else Decimal("0"),
     )
 
-    weighted = []
-    for receipt, receipt_item, _relation, allocation in rows:
-        recognized = _receipt_amount_in_functional_currency(
-            receipt,
-            _allocation_detail_amount(allocation, str(charge.id)),
-            currency,
+
+def _closure_allocation_amounts(result, charge: ImportLandedCostCharge) -> dict[str, Decimal]:
+    """Read the charge's apportioned amount from each engine result line."""
+    return {
+        allocation.item_line_id: sum(
+            (
+                Decimal(str(rule["amount"]))
+                for rule in allocation.allocated_costs
+                if str(rule.get("source_rule_id")) == str(charge.id)
+            ),
+            Decimal("0"),
         )
-        if recognized:
-            weighted.append((receipt, receipt_item, allocation, recognized))
-    return weighted
+        for allocation in result.allocations
+    }
+
+
+def _target_charge_allocations(
+    rows: list[tuple],
+    shipment: ImportLandedCost,
+    charge: ImportLandedCostCharge,
+    amount: Decimal,
+    currency: str,
+) -> dict[str, Decimal]:
+    """Allocate the definitive charge to received lines with the landed-cost engine."""
+    from cacao_accounting.accounting_engine.landed_cost.engine import LandedCostEngine
+
+    contexts = _closure_item_contexts(rows, shipment, charge, currency)
+    if not contexts:
+        if amount:
+            raise ValueError(_("El cierre requiere una recepción contabilizada del expediente."))
+        return {}
+    result = LandedCostEngine().calculate(
+        contexts,
+        [],
+        [
+            {
+                "source_rule_id": str(charge.id),
+                "concept": charge.concept,
+                "amount": amount,
+                "allocation_method": charge.allocation_method or shipment.allocation_method,
+            }
+        ],
+        allocation_method=shipment.allocation_method or "by_value",
+    )
+    if result.errors:
+        raise ValueError("; ".join(result.errors))
+    return _closure_allocation_amounts(result, charge)
+
+
+def _previous_closure_targets(
+    closure: ImportLandedCostChargeClosure,
+    rows: list[tuple],
+    shipment: ImportLandedCost,
+    charge: ImportLandedCostCharge,
+    currency: str,
+) -> dict[str, Decimal] | None:
+    """Return the preceding posted closure's line allocations, when one exists."""
+    if not closure.previous_closure_id:
+        return None
+    previous = database.session.get(ImportLandedCostChargeClosure, closure.previous_closure_id)
+    if previous is None or previous.docstatus != 1:
+        return None
+    return _target_charge_allocations(
+        rows,
+        shipment,
+        charge,
+        Decimal(str(previous.invoiced_base_amount or "0")),
+        currency,
+    )
 
 
 def _require_full_receipt(shipment: ImportLandedCost, rows: list[tuple]) -> None:
@@ -256,20 +354,33 @@ def _closure_adjustment_lines(
 
     rows = _landed_cost_receipt_rows(shipment, closure.posting_date)
     _require_full_receipt(shipment, rows)
-    weighted = _closure_weight_rows(rows, charge, currency)
-    if not weighted:
+    if not rows:
         raise ValueError(_("El cierre requiere una recepción contabilizada del expediente."))
-    total = sum((row[3] for row in weighted), Decimal("0"))
-    adjustment = Decimal(str(closure.adjustment_base_amount or "0"))
+    target_allocations = _target_charge_allocations(
+        rows,
+        shipment,
+        charge,
+        Decimal(str(closure.invoiced_base_amount or "0")),
+        currency,
+    )
+    previous_targets = _previous_closure_targets(closure, rows, shipment, charge, currency)
     adjustments: dict[tuple[str, str, str], Decimal] = {}
     stock_adjustments: list[dict] = []
-    remaining = adjustment
-    for index, (receipt, receipt_item, allocation, recognized) in enumerate(weighted):
-        if index == len(weighted) - 1:
-            share = remaining
+    from cacao_accounting.accounting_engine.document_builders import (
+        _allocation_detail_amount,
+        _receipt_amount_in_functional_currency,
+    )
+
+    for receipt, receipt_item, _relation, allocation in rows:
+        if previous_targets is not None:
+            recognized = previous_targets.get(str(receipt_item.id), Decimal("0"))
         else:
-            share = quantize_currency_amount(adjustment * recognized / total, currency)
-        remaining -= share
+            recognized = _receipt_amount_in_functional_currency(
+                receipt,
+                _allocation_detail_amount(allocation, str(charge.id)),
+                currency,
+            )
+        share = quantize_currency_amount(target_allocations.get(str(receipt_item.id), Decimal("0")) - recognized, currency)
         if not share:
             continue
         consumed_ratio, remaining_by_warehouse = _closure_consumed_ratio(

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 from flask import g
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.accounting_engine.document_builders import (
@@ -2804,29 +2804,37 @@ def test_recepcion_desde_orden_hereda_el_expediente_unico(entorno_contable_aisla
 
 
 def _receipt_post_data_for_order(env, landed_cost_id: str) -> dict[str, str]:
-    """Build receipt form values for the sole approved shipment attached to an order."""
+    """Build receipt form values for every line in the shipment's purchase order."""
     with env.app.app_context():
         landed = database.session.get(ImportLandedCost, landed_cost_id)
         order = database.session.get(PurchaseOrder, landed.purchase_order_id)
-        order_item = database.session.execute(select(PurchaseOrderItem).filter_by(purchase_order_id=order.id)).scalar_one()
+        order_items = database.session.execute(
+            select(PurchaseOrderItem).filter_by(purchase_order_id=order.id).order_by(PurchaseOrderItem.id)
+        ).scalars()
         warehouse = database.session.execute(select(Warehouse).filter_by(company="cacao")).scalars().first()
-        return {
+        values = {
             "from_order": str(order.id),
             "company": "cacao",
             "supplier_id": str(order.supplier_id),
             "currency": "NIO",
             "posting_date": FECHA.isoformat(),
             "to_warehouse": str(warehouse.code),
-            "item_code_0": str(order_item.item_code),
-            "item_name_0": order_item.item_name or "Artículo",
-            "qty_0": "10",
-            "uom_0": str(order_item.uom),
-            "rate_0": "10",
-            "amount_0": "100",
-            "source_type_0": "purchase_order",
-            "source_id_0": str(order.id),
-            "source_item_id_0": str(order_item.id),
         }
+        for index, order_item in enumerate(order_items):
+            values.update(
+                {
+                    f"item_code_{index}": str(order_item.item_code),
+                    f"item_name_{index}": order_item.item_name or "Artículo",
+                    f"qty_{index}": str(order_item.qty),
+                    f"uom_{index}": str(order_item.uom),
+                    f"rate_{index}": str(order_item.rate),
+                    f"amount_{index}": str(order_item.amount),
+                    f"source_type_{index}": "purchase_order",
+                    f"source_id_{index}": str(order.id),
+                    f"source_item_id_{index}": str(order_item.id),
+                }
+            )
+        return values
 
 
 def _authenticated_issue_client(env):
@@ -2943,6 +2951,263 @@ def test_aprobar_expediente_vincula_recepcion_ya_contabilizada_sin_reescribirla(
         assert len(linked_receipt_rows) == 1
         assert linked_receipt_rows[0][0].id == receipt.id
         assert database.session.execute(select(GLEntry).filter_by(voucher_id=landed.id)).scalars().all() == []
+
+
+def test_cierre_aplica_cargo_a_recepcion_contabilizada_antes_del_expediente(entorno_contable_aislado):
+    """A real posted receipt predating its shipment file is included in a later charge closure."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        order_item = database.session.execute(
+            select(PurchaseOrderItem).filter_by(purchase_order_id=landed.purchase_order_id)
+        ).scalar_one()
+        landed_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        order_item.qty = order_item.qty_in_base_uom = Decimal("8")
+        order_item.rate = order_item.base_rate = Decimal("75")
+        order_item.amount = order_item.base_amount = Decimal("600")
+        landed_item.qty = Decimal("8")
+        landed_item.rate = Decimal("75")
+        landed_item.amount = landed_item.base_amount = Decimal("600")
+        order_relation = database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == landed.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == landed.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one()
+        order_relation.qty = order_relation.qty_in_base_uom = Decimal("8")
+        order_relation.rate = Decimal("75")
+        order_relation.amount = Decimal("600")
+        second_order_item = PurchaseOrderItem(
+            purchase_order_id=landed.purchase_order_id,
+            item_code=order_item.item_code,
+            item_name=order_item.item_name,
+            qty=Decimal("2"),
+            qty_in_base_uom=Decimal("2"),
+            uom=order_item.uom,
+            rate=Decimal("200"),
+            amount=Decimal("400"),
+            base_rate=Decimal("200"),
+            base_amount=Decimal("400"),
+        )
+        database.session.add(second_order_item)
+        database.session.flush()
+        second_landed_item = ImportLandedCostItem(
+            import_landed_cost_id=landed.id,
+            item_code=landed_item.item_code,
+            item_name=landed_item.item_name,
+            qty=Decimal("2"),
+            uom=landed_item.uom,
+            rate=Decimal("200"),
+            amount=Decimal("400"),
+            base_amount=Decimal("400"),
+            warehouse=landed_item.warehouse,
+        )
+        database.session.add(second_landed_item)
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=landed.purchase_order_id,
+                source_item_id=second_order_item.id,
+                target_type="import_landed_cost",
+                target_id=landed.id,
+                target_item_id=second_landed_item.id,
+                company=landed.company,
+                qty=Decimal("2"),
+                qty_in_base_uom=Decimal("2"),
+                uom=landed_item.uom,
+                rate=Decimal("200"),
+                amount=Decimal("400"),
+                relation_type="landed_cost",
+                status="active",
+            )
+        )
+        landed.docstatus = 0
+        database.session.commit()
+
+    post_data = _receipt_post_data_for_order(env, ids["landed_cost_id"])
+    client = _authenticated_issue_client(env)
+    response = client.post(f"/buying/purchase-receipt/new?from_order={post_data['from_order']}", data=post_data)
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with env.app.app_context():
+        receipt = database.session.execute(
+            select(PurchaseReceipt).filter_by(purchase_order_id=post_data["from_order"])
+        ).scalar_one()
+        assert receipt.docstatus == 0
+        assert receipt.import_landed_cost_id is None
+
+    response = client.post(f"/buying/purchase-receipt/{receipt.id}/submit")
+    assert response.status_code == 302
+    with env.app.app_context():
+        receipt = database.session.get(PurchaseReceipt, receipt.id)
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        assert receipt.docstatus == 1
+        assert receipt.import_landed_cost_id is None
+        original_stock_entries = (
+            database.session.execute(
+                select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(original_stock_entries) == 2
+        original_gl_entries = database.session.execute(select(GLEntry).filter_by(voucher_id=receipt.id)).scalars().all()
+        assert original_gl_entries
+        receipt_item = database.session.execute(
+            select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id).order_by(PurchaseReceiptItem.id).limit(1)
+        ).scalar_one()
+        original_stock_value = database.session.execute(
+            select(StockBin.stock_value).filter_by(
+                company=receipt.company,
+                item_code=receipt_item.item_code,
+                warehouse=receipt_item.warehouse,
+            )
+        ).scalar_one()
+
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        landed.docstatus = 1
+        with audit_actor(actor.id, actor.name), approved_execution(landed, actor.id):
+            assert not post_import_landed_cost(landed)
+        database.session.commit()
+
+        linked_rows = _landed_cost_receipt_rows(landed, FECHA)
+        assert len(linked_rows) == 2
+        assert sum((Decimal(str(row[2].qty)) for row in linked_rows), Decimal("0")) == Decimal("10")
+
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            submit_document(invoice)
+        closure = prepare_charge_closure(ids["charge_id"], FECHA)
+        assert closure.recognized_base_amount == Decimal("0")
+        assert closure.invoiced_base_amount == Decimal("120")
+        post_charge_closure(closure)
+        database.session.commit()
+
+        closure_entries = database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id)).scalars().all()
+        assert closure_entries
+        ledger_totals = database.session.execute(
+            select(GLEntry.ledger_id, func.sum(GLEntry.debit), func.sum(GLEntry.credit))
+            .filter_by(voucher_id=closure.id)
+            .group_by(GLEntry.ledger_id)
+        ).all()
+        assert all(Decimal(str(debit)) == Decimal(str(credit)) for _ledger, debit, credit in ledger_totals)
+        adjustment_entries = (
+            database.session.execute(
+                select(StockLedgerEntry).filter_by(
+                    voucher_type=LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+                    voucher_id=closure.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert sum((Decimal(str(entry.stock_value_difference)) for entry in adjustment_entries), Decimal("0")) == Decimal(
+            "120"
+        )
+        allocations = database.session.execute(
+            select(LandedCostAllocation).filter_by(
+                document_type=LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+                document_id=closure.id,
+            )
+        ).scalars()
+        shares_by_receipt_item = {
+            json.loads(allocation.allocation_detail_json)[-1]["receipt_item_id"]: Decimal(str(allocation.base_amount))
+            for allocation in allocations
+        }
+        receipt_items = database.session.execute(
+            select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)
+        ).scalars()
+        shares_by_amount = {Decimal(str(item.base_amount)): shares_by_receipt_item[str(item.id)] for item in receipt_items}
+        assert shares_by_amount == {Decimal("600"): Decimal("72"), Decimal("400"): Decimal("48")}
+        final_stock_value = database.session.execute(
+            select(StockBin.stock_value).filter_by(
+                company=receipt.company,
+                item_code=receipt_item.item_code,
+                warehouse=receipt_item.warehouse,
+            )
+        ).scalar_one()
+        assert Decimal(str(final_stock_value)) - Decimal(str(original_stock_value)) == Decimal("120")
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+        stock_entries_after = (
+            database.session.execute(
+                select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert len(stock_entries_after) == len(original_stock_entries)
+        assert (
+            database.session.execute(select(GLEntry).filter_by(voucher_id=receipt.id)).scalars().all() == original_gl_entries
+        )
+
+
+def test_distribucion_del_cierre_respeta_el_objetivo_de_linea_del_cargo(entorno_contable_aislado):
+    """The definitive amount stays on the shipment line explicitly targeted by its charge."""
+    from cacao_accounting.compras.landed_cost_closure import _target_charge_allocations
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        first_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        supplier = database.session.get(Party, landed.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
+        first_item.qty = Decimal("8")
+        first_item.rate = Decimal("75")
+        first_item.amount = first_item.base_amount = Decimal("600")
+        second_item = ImportLandedCostItem(
+            import_landed_cost_id=landed.id,
+            item_code=first_item.item_code,
+            item_name=first_item.item_name,
+            qty=Decimal("2"),
+            uom=first_item.uom,
+            rate=Decimal("200"),
+            amount=Decimal("400"),
+            base_amount=Decimal("400"),
+            warehouse=first_item.warehouse,
+        )
+        database.session.add(second_item)
+        database.session.flush()
+        database.session.add(ImportLandedCostChargeTarget(charge_id=charge.id, import_landed_cost_item_id=second_item.id))
+        first_receipt, first_receipt_item = _partial_receipt_for_landed_item(
+            landed, first_item, supplier, warehouse, FECHA, Decimal("8"), Decimal("600")
+        )
+        second_receipt, second_receipt_item = _partial_receipt_for_landed_item(
+            landed, second_item, supplier, warehouse, FECHA, Decimal("2"), Decimal("400")
+        )
+        first_relation = database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="import_landed_cost", target_id=first_receipt.id, target_item_id=first_receipt_item.id
+            )
+        ).scalar_one()
+        second_relation = database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="import_landed_cost", target_id=second_receipt.id, target_item_id=second_receipt_item.id
+            )
+        ).scalar_one()
+        allocations = _target_charge_allocations(
+            [
+                (first_receipt, first_receipt_item, first_relation, None),
+                (second_receipt, second_receipt_item, second_relation, None),
+            ],
+            landed,
+            charge,
+            Decimal("120"),
+            "NIO",
+        )
+
+        assert allocations == {str(second_receipt_item.id): Decimal("120.00")}
 
 
 def test_factura_de_cargo_de_la_pantalla_se_contabiliza_sin_matching_de_mercancia(

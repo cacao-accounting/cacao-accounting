@@ -219,15 +219,15 @@ def _client(application):
     return client
 
 
-def test_nuevo_expediente_solo_ofrece_orden_de_compra(landed_cost_edit_scenario):
-    """Opening the new form directly offers the only supported source."""
+def test_nuevo_expediente_ofrece_orden_o_factura_como_origen(landed_cost_edit_scenario):
+    """Opening the new form offers the approved order and invoice sources."""
     application, _ids = landed_cost_edit_scenario
     response = _client(application).get("/buying/import-landed-cost/new")
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert 'name="from_order"' in html
-    assert 'name="from_invoice"' not in html
+    assert 'name="from_invoice"' in html
     assert 'name="from_receipt"' not in html
     assert _transaction_config(html)["initialHeader"]["currency"] == "NIO"
 
