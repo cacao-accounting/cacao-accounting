@@ -86,13 +86,20 @@ ETIQUETAS_PLANTILLA = [
     "Servicio de compra",
 ]
 
+# Acciones del registro de flujo documental, marcadas con la keyword _l().
+ACCIONES_DOCUMENT_FLOW = [
+    "Crear Expediente de Costos de Importación",
+    "Crear Recepción de esta Importación",
+    "Crear Factura de Costos de Importación",
+]
+
 
 def _catalogo():
     with CATALOGO_INGLES.open(encoding="utf-8") as archivo:
         return read_po(archivo)
 
 
-@pytest.mark.parametrize("cadena", MENSAJES_SERVICIO + ETIQUETAS_PLANTILLA)
+@pytest.mark.parametrize("cadena", MENSAJES_SERVICIO + ETIQUETAS_PLANTILLA + ACCIONES_DOCUMENT_FLOW)
 def test_cadena_de_2686_traducida_al_ingles(cadena):
     """Cada msgid visible de #2686 existe en el catálogo con una traducción no vacía."""
     catalogo = _catalogo()

@@ -30054,6 +30054,16 @@ msgstr "Only a draft closure can be approved."
 msgid "Respaldo"
 msgstr "Supporting reference"
 
+msgid "Crear Expediente de Costos de Importación"
+msgstr "Create Import Cost Shipment File"
+
+msgid "Crear Recepción de esta Importación"
+msgstr "Create Receipt for This Import"
+
+msgid "Crear Factura de Costos de Importación"
+msgstr "Create Import Cost Invoice"
+
+
 msgid "Articulos de la Orden de Compra"
 msgstr "Purchase Order Items"
 
