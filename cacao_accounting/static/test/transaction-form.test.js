@@ -173,6 +173,56 @@ describe('transaction-form', function () {
     assert.strictEqual(component.submitError, '');
   });
 
+  it('synchronizes selected currency from the submitted hidden input before validation', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'inventory.stock_entry',
+      initialHeader: { currency: '' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.$root = {
+      querySelector(selector) {
+        return selector === '[name="currency"]' ? { value: 'NIO' } : null;
+      },
+    };
+
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    component.prepareSubmit(event);
+
+    assert.strictEqual(event.prevented, false);
+    assert.strictEqual(component.header.currency, 'NIO');
+  });
+
+  it('preserves a selected item code from its hidden smart-select input on submit', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'inventory.stock_entry',
+      requiresLines: true,
+      initialHeader: { currency: 'NIO' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.$root = {
+      querySelector(selector) {
+        if (selector === '[name="item_code_0"]') {
+          return { value: 'ITEM-000001', dispatchEvent() {} };
+        }
+        return null;
+      },
+    };
+
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    component.prepareSubmit(event);
+
+    assert.strictEqual(event.prevented, false);
+    assert.strictEqual(component.lines[0].item_code, 'ITEM-000001');
+  });
+
   it('sends the purchase transaction currency to the fiscal preview', function () {
     const create = loadTransactionForm();
     const component = create({

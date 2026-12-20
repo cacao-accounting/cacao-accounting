@@ -509,6 +509,7 @@
 
         prepareSubmit(event) {
           this.submitError = '';
+          this.syncHeaderInputs();
           this.syncLineInputs();
           if (this.sourceHydrationPending || this.loadingSource) {
             this.submitError = i18n.errorLoadingSourceStep || 'Espere a que termine la carga del documento origen.';
@@ -551,6 +552,7 @@
             for (const field of fields) {
               const input = root.querySelector(`[name="${field}_${index}"]`);
               if (!input) continue;
+              if (field === 'item_code' && input.value) line.item_code = input.value;
               const value = line[field];
               const scale = monetaryScales.get(field);
               const stringValue = scale === undefined ? String(value) : toCurrencyString(value, scale);
@@ -558,6 +560,14 @@
               input.dispatchEvent(new Event('input', { bubbles: true }));
               input.dispatchEvent(new Event('change', { bubbles: true }));
             }
+          }
+        },
+
+        syncHeaderInputs() {
+          const root = this.$root || document;
+          for (const field of ['currency', 'transaction_currency']) {
+            const input = root.querySelector(`[name="${field}"]`);
+            if (input?.value) this.header[field] = input.value;
           }
         },
 
