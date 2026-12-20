@@ -114,7 +114,7 @@
         </div>
         <div class="ca-kv-item">
           <label>{{ _('Forma de pago') }}</label>
-          <p>{{ registro.mode_of_payment or '-' }}</p>
+          <p>{{ {'cash': _('Efectivo'), 'transfer': _('Transferencia'), 'check': _('Cheque')}.get(registro.mode_of_payment, registro.mode_of_payment or '-') }}</p>
         </div>
         <div class="ca-kv-item">
           <label>{{ _('Secuencia') }}</label>

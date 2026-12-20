@@ -91,6 +91,7 @@ def _create_payment_rows(app, prefix: str, accounts: dict[str, str]) -> list[str
             PaymentEntry(
                 company="cacao",
                 payment_type="receive",
+                mode_of_payment="cash",
                 posting_date=date(2026, 5, 15),
                 paid_amount=Decimal("0"),
                 received_amount=Decimal("321.00"),
@@ -101,6 +102,7 @@ def _create_payment_rows(app, prefix: str, accounts: dict[str, str]) -> list[str
             PaymentEntry(
                 company="cacao",
                 payment_type="pay",
+                mode_of_payment="transfer",
                 posting_date=date(2026, 5, 15),
                 paid_amount=Decimal("654.00"),
                 received_amount=Decimal("0"),
@@ -142,6 +144,17 @@ def _create_payment_rows(app, prefix: str, accounts: dict[str, str]) -> list[str
                 received_amount=Decimal("110.00"),
                 party_name="",
                 document_no=f"{prefix}-TR",
+            ),
+            PaymentEntry(
+                company="cacao",
+                payment_type="receive",
+                mode_of_payment="check",
+                posting_date=date(2026, 5, 15),
+                paid_amount=Decimal("0"),
+                received_amount=Decimal("125.00"),
+                transaction_currency="NIO",
+                party_name="Cliente cheque QA",
+                document_no=f"{prefix}-CHECK",
             ),
         ]
         database.session.add_all(payments)
@@ -218,6 +231,9 @@ def _assert_payment_details(client, payment_ids: list[str]) -> None:
         html = response.get_data(as_text=True)
         assert label in html
         assert amount in html
+    assert "Efectivo" in client.get(f"/cash_management/payment/{payment_ids[0]}").get_data(as_text=True)
+    assert "Transferencia" in client.get(f"/cash_management/payment/{payment_ids[1]}").get_data(as_text=True)
+    assert "Cheque" in client.get(f"/cash_management/payment/{payment_ids[5]}").get_data(as_text=True)
 
 
 def _delete_payment_scenario(app, prefix: str, accounts: dict[str, str]) -> None:
