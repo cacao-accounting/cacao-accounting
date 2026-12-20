@@ -272,3 +272,26 @@ def test_alta_costo_importado_exige_orden_de_compra(facturas_por_compania, datos
         assert database.session.execute(database.select(ImportLandedCost)).scalars().all() == []
         assert database.session.execute(database.select(ImportLandedCostItem)).scalars().all() == []
         assert database.session.execute(database.select(ImportLandedCostCharge)).scalars().all() == []
+
+
+def test_el_registry_no_ofrece_crear_expediente_desde_factura():
+    """El expediente de costos de importación solo se inicia desde una orden de compra."""
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
+
+    acciones = [action for action in DOCUMENT_TYPES["purchase_invoice"].create_actions if action.enabled]
+
+    assert all(action.target_type != "import_landed_cost" for action in acciones)
+
+
+def test_detalle_de_factura_no_enlaza_al_formulario_de_costos(facturas_por_compania):
+    """La acción retirada no deja un botón muerto que siempre responde 400."""
+    application, ids = facturas_por_compania
+    client = application.test_client()
+    _login(client, "compras_cacao")
+
+    response = client.get(f"/buying/purchase-invoice/{ids['propia']}")
+    body = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Crear Costo de Importación" not in body
+    assert "import-landed-cost/new?from_invoice=" not in body

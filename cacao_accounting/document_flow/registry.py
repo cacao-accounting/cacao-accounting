@@ -314,12 +314,6 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
         create_actions=(
             DocumentAction(_ACTION_CREAR_PAGO, "payment_entry", _ENDPOINT_PAGO_NUEVO, "from_purchase_invoice"),
             DocumentAction(
-                _l("Crear Costo de Importación"),
-                "import_landed_cost",
-                "compras.compras_import_landed_cost_nuevo",
-                "from_invoice",
-            ),
-            DocumentAction(
                 _ACTION_CREAR_NOTA_CREDITO,
                 "purchase_credit_note",
                 COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO,
