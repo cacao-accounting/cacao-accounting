@@ -26,8 +26,8 @@ from cacao_accounting.database import (
 )
 
 
-@pytest.fixture
-def transferencia_con_origen(app, entorno_contable):
+@pytest.fixture(name="transferencia_con_origen")
+def _transferencia_con_origen(app, entorno_contable):
     """Transferencia con relación de compra y lote en la línea."""
     del entorno_contable
     sufijo = uuid4().hex[:6]
@@ -86,7 +86,7 @@ def transferencia_con_origen(app, entorno_contable):
         database.session.commit()
 
 
-def test_detalle_de_transferencia_muestra_bodegas_origen_y_destino(app, authenticated_client, transferencia_con_origen):
+def test_detalle_de_transferencia_muestra_bodegas_origen_y_destino(authenticated_client, transferencia_con_origen):
     """La cabecera y la línea distinguen origen y destino."""
     ids = transferencia_con_origen
     response = authenticated_client("admin").get(f"/inventory/stock-entry/{ids['entry']}")
@@ -97,9 +97,29 @@ def test_detalle_de_transferencia_muestra_bodegas_origen_y_destino(app, authenti
     assert ids["destino"] in cuerpo
     assert 'data-source-warehouse="BOD01"' in cuerpo
     assert f'data-target-warehouse="{ids["destino"]}"' in cuerpo
+    assert 'badge text-bg-primary ms-2">Abierto</span>' in cuerpo
 
 
-def test_detalle_de_transferencia_adjunta_origen_por_linea_y_lote_legible(app, authenticated_client, transferencia_con_origen):
+@pytest.mark.parametrize(
+    ("docstatus", "label"),
+    [(0, "Borrador"), (1, "Abierto"), (2, "Cancelado")],
+)
+def test_detalle_muestra_estado_real_del_movimiento(app, authenticated_client, transferencia_con_origen, docstatus, label):
+    """El badge del encabezado representa los tres estados persistidos."""
+    entry_id = transferencia_con_origen["entry"]
+    with app.app_context():
+        registro = database.session.get(StockEntry, entry_id)
+        assert registro is not None
+        registro.docstatus = docstatus
+        database.session.commit()
+
+    response = authenticated_client("admin").get(f"/inventory/stock-entry/{entry_id}")
+    assert response.status_code == 200
+    cuerpo = response.get_data(as_text=True)
+    assert f">{label}</span>" in cuerpo
+
+
+def test_detalle_de_transferencia_adjunta_origen_por_linea_y_lote_legible(authenticated_client, transferencia_con_origen):
     """La relación activa llega a la línea y el lote no expone su ULID."""
     ids = transferencia_con_origen
     response = authenticated_client("admin").get(f"/inventory/stock-entry/{ids['entry']}")
