@@ -54,7 +54,7 @@
       (_('Metodo de Prorrateo'), registro.allocation_method),
       (_('Total base'), format_money_with_currency(registro.total_base_amount, registro.base_currency)),
       (_('Total Cargos'), format_money_with_currency(registro.total_charges_amount, registro.transaction_currency)),
-      (_('Valor Inventario'), format_money_with_currency(registro.total_inventory_value, registro.base_currency)),
+      (_('Valor Inventario'), format_money_with_currency(registro.total_inventory_value, registro.transaction_currency)),
       (_('Total'), format_money_with_currency(registro.grand_total, registro.transaction_currency)),
     ],
     'bi-truck'
@@ -85,8 +85,8 @@
         <td>{{ item.uom or "" }}</td>
         <td>{{ format_money_with_currency(item.rate, registro.transaction_currency) }}</td>
         <td>{{ format_money_with_currency(item.amount, registro.transaction_currency) }}</td>
-        <td>{{ format_money_with_currency(item.allocated_amount, registro.base_currency) }}</td>
-        <td>{{ format_money_with_currency(item.final_inventory_cost, registro.base_currency) }}</td>
+        <td>{{ format_money_with_currency(item.allocated_amount, registro.transaction_currency) }}</td>
+        <td>{{ format_money_with_currency(item.final_inventory_cost, registro.transaction_currency) }}</td>
       </tr>
       {%- endfor %}
     </tbody>
