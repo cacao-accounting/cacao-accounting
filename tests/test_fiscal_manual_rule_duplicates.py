@@ -103,6 +103,77 @@ def test_preview_con_identificadores_unicos_conserva_ambas_lineas(fiscal_duplica
     assert result["errors"] == []
 
 
+def test_preview_y_snapshot_respetan_base_capturada_por_linea_manual(fiscal_duplicados):
+    """Las líneas manuales conservan bases independientes al calcular y guardar."""
+    from cacao_accounting.fiscal_preview_service import fiscal_preview
+    from cacao_accounting.fiscal_persistence_service import load_document_fiscal_lines, persist_document_fiscal_snapshot
+
+    tax_lines = [
+        {
+            "source_rule_id": "MANUAL-IVA-15",
+            "manual": True,
+            "concept": "IVA gravado",
+            "type": "tax",
+            "calculation_method": "percentage",
+            "base_amount": "100",
+            "rate": "15",
+            "amount": "15",
+        },
+        {
+            "source_rule_id": "MANUAL-EXENTO",
+            "manual": True,
+            "concept": "Exento",
+            "type": "tax",
+            "calculation_method": "percentage",
+            "base_amount": "200",
+            "rate": "0",
+            "amount": "0",
+        },
+        {
+            "source_rule_id": "MANUAL-TASA-CERO",
+            "manual": True,
+            "concept": "Tasa cero",
+            "type": "tax",
+            "calculation_method": "percentage",
+            "base_amount": "300",
+            "rate": "0",
+            "amount": "0",
+        },
+    ]
+    payload = _payload(tax_lines)
+    payload["lines"] = [{"qty": "1", "rate": "600", "amount": "600"}]
+
+    with fiscal_duplicados.app_context():
+        result = fiscal_preview(payload)
+        assert Decimal(result["summary"]["subtotal"]) == Decimal("600")
+        assert Decimal(result["summary"]["document_tax_total"]) == Decimal("15")
+        assert Decimal(result["summary"]["grand_total"]) == Decimal("615")
+        assert [Decimal(line["base_amount"]) for line in result["tax_lines"]] == [
+            Decimal("100"),
+            Decimal("200"),
+            Decimal("300"),
+        ]
+
+        persist_document_fiscal_snapshot(
+            company="alpha",
+            document_type=DOCUMENTO,
+            document_id="doc-base-manual",
+            currency="NIO",
+            tax_lines=result["tax_lines"],
+            tax_summary=result["summary"],
+            server_subtotal=Decimal("600"),
+        )
+        database.session.commit()
+        persisted = load_document_fiscal_lines(DOCUMENTO, "doc-base-manual")
+        summary = database.session.execute(
+            database.select(DocumentTaxSummary).filter_by(document_id="doc-base-manual")
+        ).scalar_one()
+
+    assert [line.base_amount for line in persisted] == [Decimal("100"), Decimal("200"), Decimal("300")]
+    assert [line.amount for line in persisted] == [Decimal("15"), Decimal("0"), Decimal("0")]
+    assert summary.grand_total == Decimal("615")
+
+
 def test_total_persistible_rechaza_identificadores_duplicados(fiscal_duplicados):
     """El cálculo server-side del total usa la misma validación que el preview."""
     from cacao_accounting.fiscal_persistence_service import calculate_document_total_with_taxes

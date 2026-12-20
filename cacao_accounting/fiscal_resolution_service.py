@@ -571,7 +571,11 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
         rate=rate,
         amount=amount,
         base_amount=base_amount,
-        base_mode=str(raw_line.get("base_mode") or "goods"),
+        base_mode=(
+            "manual"
+            if raw_line.get("base_amount") is not None and not raw_line.get("base_mode")
+            else str(raw_line.get("base_mode") or "goods")
+        ),
         include_concepts=unique_concepts(raw_line.get("include_concepts") or []),
         exclude_concepts=unique_concepts(raw_line.get("exclude_concepts") or []),
         order=order,

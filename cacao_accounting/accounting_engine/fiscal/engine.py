@@ -428,6 +428,8 @@ class FiscalEngine:
         *,
         template_net_bases: Optional[dict[tuple[Any, ...], Decimal]] = None,
     ) -> Decimal:
+        if rule.base_mode == "manual":
+            return rule.base_amount
         if rule.allowed_item_categories:
             return goods_total
         if (
