@@ -284,6 +284,68 @@ def _closure_adjustment_lines(
     return adjustments, stock_adjustments
 
 
+def _closure_invoice_ids(closure: ImportLandedCostChargeClosure) -> set[str]:
+    """Invoice identifiers recorded in a closure snapshot."""
+    try:
+        snapshot = json.loads(closure.invoice_lines_snapshot or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(snapshot, list):
+        return set()
+    return {str(row.get("invoice_id")) for row in snapshot if isinstance(row, dict) and row.get("invoice_id")}
+
+
+def _charge_invoice_closure_ids(invoice_id: str) -> list[str]:
+    """Return the posted closures including one of this invoice's charge lines."""
+    charge_ids = {
+        str(charge_id)
+        for charge_id in database.session.execute(
+            select(PurchaseInvoiceItem.import_landed_cost_charge_id).where(
+                PurchaseInvoiceItem.purchase_invoice_id == invoice_id,
+                PurchaseInvoiceItem.is_superseded.is_(False),
+            )
+        ).scalars()
+        if charge_id
+    }
+    if not charge_ids:
+        return []
+    closures = (
+        database.session.execute(
+            select(ImportLandedCostChargeClosure).where(
+                ImportLandedCostChargeClosure.charge_id.in_(charge_ids),
+                ImportLandedCostChargeClosure.docstatus == 1,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [closure.id for closure in closures if invoice_id in _closure_invoice_ids(closure)]
+
+
+def _assert_closure_is_current(
+    closure: ImportLandedCostChargeClosure, charge: ImportLandedCostCharge, shipment: ImportLandedCost
+) -> None:
+    """Reject a closure whose snapshot or predecessor no longer matches the ledger."""
+    current_rows = _charge_invoice_rows(charge, shipment, closure.posting_date)
+    current_snapshot, _current_total = _charge_invoice_snapshot(current_rows)
+    current_snapshot_json = json.dumps(current_snapshot, ensure_ascii=False, sort_keys=True)
+    if current_snapshot_json != closure.invoice_lines_snapshot:
+        raise ValueError(_("El cierre está obsoleto; prepárelo nuevamente con las facturas vigentes."))
+    latest_posted = database.session.execute(
+        select(ImportLandedCostChargeClosure)
+        .where(
+            ImportLandedCostChargeClosure.charge_id == closure.charge_id,
+            ImportLandedCostChargeClosure.company == closure.company,
+            ImportLandedCostChargeClosure.docstatus == 1,
+            ImportLandedCostChargeClosure.id != closure.id,
+        )
+        .order_by(ImportLandedCostChargeClosure.posting_date.desc(), ImportLandedCostChargeClosure.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if latest_posted is not None and closure.previous_closure_id != latest_posted.id:
+        raise ValueError(_("El cierre está obsoleto; existe un cierre posterior contabilizado para el cargo."))
+
+
 def post_charge_closure(
     closure: ImportLandedCostChargeClosure,
     ledger_code: str | None = None,
@@ -313,6 +375,7 @@ def post_charge_closure(
     currency = company_currency(closure.company)
     if not currency or closure.base_currency != currency:
         raise ValueError(_("El cierre requiere la moneda funcional de la compañía."))
+    _assert_closure_is_current(closure, charge, shipment)
     pending_account = _validated_landed_cost_pending_account(_company_defaults(closure.company), closure.company)
     adjustments, stock_adjustments = _closure_adjustment_lines(closure, shipment, charge, pending_account, currency)
     closure.voucher_type = "import_landed_cost"

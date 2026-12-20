@@ -5933,6 +5933,13 @@ def _cancel_document(
         if active_return is not None:
             raise PostingError(_("No se puede cancelar la recepción porque tiene devoluciones activas."))
 
+    if type(document).__name__ == "PurchaseInvoice" and getattr(document, "import_landed_cost_id", None):
+        from cacao_accounting.compras.landed_cost_closure import _charge_invoice_closure_ids
+
+        closed = _charge_invoice_closure_ids(str(document.id))
+        if closed:
+            raise PostingError(_("Anule primero el cierre de facturación del cargo antes de cancelar esta factura."))
+
     if getattr(document, "is_fiscal_year_closing", False):
         return _cancel_fiscal_year_closing_document(
             document,

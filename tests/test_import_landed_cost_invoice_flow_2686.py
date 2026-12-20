@@ -2422,3 +2422,144 @@ def test_prueba_mixta_flete_comun_y_arancel_dirigido_por_linea(entorno_contable_
         }
         assert adjusted_lines
         assert adjusted_lines <= a_lines
+
+
+def test_cierre_obsoleto_por_factura_nueva_se_rechaza_sin_efectos(entorno_contable_aislado):
+    """Un cierre con facturas nuevas se rechaza y el reproceso aplica solo la diferencia real."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        stale = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert stale.adjustment_base_amount == Decimal("50")
+
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = ids["actor_id"]
+            session["_auth_version"] = actor.auth_version
+            session["_fresh"] = True
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        response = client.post(
+            f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+            data={
+                "supplier_id": str(charge.supplier_id),
+                "supplier_invoice_no": "FRT-STALE-2686",
+                "posting_date": FECHA.isoformat(),
+                "transaction_currency": "NIO",
+                "include_charge": ids["charge_id"],
+                f"item_code_{ids['charge_id']}": ids["service_code"],
+                f"amount_{ids['charge_id']}": "20",
+            },
+        )
+        assert response.status_code == 302
+        late = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="FRT-STALE-2686")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(late, actor.id):
+            submit_document(late)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="obsoleto"):
+            post_charge_closure(stale)
+        database.session.rollback()
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=stale.id)).scalars().all() == []
+        assert database.session.get(ImportLandedCostChargeClosure, stale.id).docstatus == 0
+
+        second = prepare_charge_closure(ids["charge_id"], date(2026, 5, 26))
+        assert second.id != stale.id
+        assert second.adjustment_base_amount == Decimal("70")
+        post_charge_closure(second)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+
+def test_cierre_preparado_antes_de_otro_posteado_se_rechaza(entorno_contable_aislado):
+    """Un borrador anterior no puede contabilizarse después de un cierre posterior del mismo cargo."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        older = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = ids["actor_id"]
+            session["_auth_version"] = actor.auth_version
+            session["_fresh"] = True
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        response = client.post(
+            f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+            data={
+                "supplier_id": str(charge.supplier_id),
+                "supplier_invoice_no": "FRT-CHAIN-2686",
+                "posting_date": date(2026, 5, 26).isoformat(),
+                "transaction_currency": "NIO",
+                "include_charge": ids["charge_id"],
+                f"item_code_{ids['charge_id']}": ids["service_code"],
+                f"amount_{ids['charge_id']}": "20",
+            },
+        )
+        assert response.status_code == 302
+        late = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="FRT-CHAIN-2686")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(late, actor.id):
+            submit_document(late)
+        database.session.commit()
+
+        newer = prepare_charge_closure(ids["charge_id"], date(2026, 5, 26))
+        assert newer.previous_closure_id is None
+        post_charge_closure(newer)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+        with pytest.raises(ValueError, match="posterior"):
+            post_charge_closure(older)
+        database.session.rollback()
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=older.id)).scalars().all() == []
+        assert database.session.get(ImportLandedCostChargeClosure, older.id).docstatus == 0
+
+
+def test_factura_del_cargo_con_cierre_contabilizado_no_se_anula(entorno_contable_aislado):
+    """La factura de un cargo incluido en un cierre contabilizado se anula solo tras anular el cierre."""
+    from cacao_accounting.contabilidad.posting_service import PostingError, cancel_document
+    from cacao_accounting.compras.landed_cost_closure import (
+        cancel_charge_closure,
+        post_charge_closure,
+        prepare_charge_closure,
+    )
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(closure)
+        database.session.commit()
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        assert invoice.docstatus == 1
+
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            with pytest.raises(PostingError, match="cierre"):
+                cancel_document(invoice)
+        database.session.rollback()
+        assert database.session.get(PurchaseInvoice, ids["invoice_id"]).docstatus == 1
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+        with audit_actor(actor.id, actor.name):
+            cancel_charge_closure(
+                closure,
+                reason="Reversa de prueba",
+                cancellation_date=date(2026, 5, 25),
+                actor_user_id=ids["actor_id"],
+            )
+        database.session.commit()
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            cancel_document(
+                invoice,
+                reason="Reversa de prueba",
+                cancellation_date=FECHA,
+                actor_user_id=ids["actor_id"],
+            )
+        database.session.commit()
+        assert database.session.get(PurchaseInvoice, ids["invoice_id"]).docstatus != 1

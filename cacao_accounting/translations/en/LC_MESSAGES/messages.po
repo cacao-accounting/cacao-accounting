@@ -29923,6 +29923,15 @@ msgstr "Closing requires receiving the full merchandise of the shipment file."
 msgid "El cierre requiere una recepción contabilizada del expediente."
 msgstr "Closing requires a posted receipt for the shipment file."
 
+msgid "El cierre está obsoleto; prepárelo nuevamente con las facturas vigentes."
+msgstr "The closure is stale; prepare it again with the current invoices."
+
+msgid "El cierre está obsoleto; existe un cierre posterior contabilizado para el cargo."
+msgstr "The closure is stale; a later closure has already been posted for the charge."
+
+msgid "Anule primero el cierre de facturación del cargo antes de cancelar esta factura."
+msgstr "Cancel the charge billing closure first before cancelling this invoice."
+
 msgid "Falta la cuenta de costo del artículo para ajustar unidades ya consumidas."
 msgstr "The item cost account is missing to adjust already consumed units."
 
