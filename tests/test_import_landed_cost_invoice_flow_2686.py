@@ -2563,3 +2563,147 @@ def test_factura_del_cargo_con_cierre_contabilizado_no_se_anula(entorno_contable
             )
         database.session.commit()
         assert database.session.get(PurchaseInvoice, ids["invoice_id"]).docstatus != 1
+
+
+def test_recepcion_desde_orden_hereda_el_expediente_unico(entorno_contable_aislado):
+    """Una recepción creada desde la OC hereda el único expediente aprobado."""
+    from cacao_accounting.compras.services import _load_landed_cost_receipt_source
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        order_id = landed.purchase_order_id
+
+        inherited = _load_landed_cost_receipt_source(None, None, order_id)
+        assert inherited is not None and inherited.id == landed.id
+
+        second = ImportLandedCost(
+            company=landed.company,
+            supplier_id=landed.supplier_id,
+            supplier_name=landed.supplier_name,
+            purchase_order_id=order_id,
+            posting_date=landed.posting_date,
+            document_date=landed.document_date,
+            docstatus=1,
+            allocation_method="by_value",
+            transaction_currency=landed.transaction_currency,
+            base_currency=landed.base_currency,
+            exchange_rate=landed.exchange_rate,
+        )
+        database.session.add(second)
+        database.session.flush()
+        assert _load_landed_cost_receipt_source(None, None, order_id) is None
+
+        second.docstatus = 0
+        database.session.flush()
+        assert _load_landed_cost_receipt_source(None, None, order_id).id == landed.id
+        database.session.rollback()
+
+
+def test_factura_de_cargo_de_la_pantalla_se_contabiliza_sin_matching_de_mercancia(
+    entorno_contable_aislado,
+):
+    """La factura del cargo creada por la pantalla se postea sin OC ni recepción."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        supplier_id = str(charge.supplier_id)
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id = str(admin.id)
+        auth_version = admin.auth_version
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = admin_id
+            session["_auth_version"] = auth_version
+            session["_fresh"] = True
+
+    response = client.post(
+        f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+        data={
+            "supplier_id": supplier_id,
+            "supplier_invoice_no": "FRT-2686-02",
+            "posting_date": FECHA.isoformat(),
+            "transaction_currency": "NIO",
+            "include_charge": ids["charge_id"],
+            f"item_code_{ids['charge_id']}": ids["service_code"],
+            f"amount_{ids['charge_id']}": "100",
+        },
+    )
+
+    assert response.status_code == 302
+    with env.app.app_context():
+        invoice = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="FRT-2686-02")).scalar_one()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            submit_document(invoice)
+        database.session.commit()
+
+        assert invoice.docstatus == 1
+        entries = database.session.execute(select(GLEntry).filter_by(voucher_id=invoice.id)).scalars().all()
+        pending_debits = {
+            Decimal(str(entry.debit or "0"))
+            for entry in entries
+            if entry.account_id == ids["pending_account_id"] and Decimal(str(entry.debit or "0")) > 0
+        }
+        assert pending_debits == {Decimal("100.00")}
+        assert database.session.execute(select(StockLedgerEntry).filter_by(voucher_id=invoice.id)).scalars().all() == []
+
+
+def test_recepcion_vinculada_relaciona_sus_lineas_con_el_expediente(entorno_contable_aislado):
+    """La recepción heredada del expediente relaciona sus líneas una sola vez."""
+    from cacao_accounting.compras.services import _link_receipt_lines_to_landed_cost
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=True)
+    with env.app.app_context():
+        receipt = database.session.get(PurchaseReceipt, ids["receipt_id"])
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        receipt_item = database.session.execute(
+            select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)
+        ).scalar_one()
+        landed_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        order_item_id = database.session.execute(
+            select(PurchaseOrderItem.id).filter_by(purchase_order_id=landed.purchase_order_id)
+        ).scalar_one()
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=landed.purchase_order_id,
+                source_item_id=order_item_id,
+                target_type="purchase_receipt",
+                target_id=receipt.id,
+                target_item_id=receipt_item.id,
+                company="cacao",
+                qty=receipt_item.qty,
+                qty_in_base_uom=receipt_item.qty,
+                uom=receipt_item.uom,
+                rate=receipt_item.rate,
+                amount=receipt_item.amount,
+                relation_type="receipt",
+                status="active",
+            )
+        )
+        database.session.flush()
+
+        _link_receipt_lines_to_landed_cost(receipt, landed)
+        _link_receipt_lines_to_landed_cost(receipt, landed)
+        database.session.flush()
+
+        relations = (
+            database.session.execute(
+                select(DocumentRelation).where(
+                    DocumentRelation.source_type == "import_landed_cost",
+                    DocumentRelation.target_type == "purchase_receipt",
+                    DocumentRelation.target_item_id == receipt_item.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(relations) == 1
+        assert relations[0].source_item_id == landed_item.id
+        database.session.rollback()

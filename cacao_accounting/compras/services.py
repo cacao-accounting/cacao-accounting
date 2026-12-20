@@ -2799,8 +2799,91 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
     if receipt.purchase_order_id and not receipt.is_return:
         receipt_items = _active_receipt_items(receipt.id)
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
+    if landed_cost_source is not None and not receipt.is_return:
+        _link_receipt_lines_to_landed_cost(receipt, landed_cost_source)
     _set_purchase_receipt_totals(receipt, total)
     return receipt
+
+
+def _link_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
+    """Relaciona cada línea de la recepción con su línea del expediente.
+
+    Una recepción creada desde la OC hereda el expediente único aprobado, pero
+    sus líneas nacen vinculadas solo a la orden. El motor de costos exige que
+    cada línea pertenezca también al expediente para aplicar los cargos. La
+    función es idempotente: la ruta desde el expediente ya crea estas
+    relaciones y no se duplican.
+    """
+    from cacao_accounting.document_flow import create_document_relation
+
+    for receipt_item in _active_receipt_items(receipt.id):
+        exists = database.session.execute(
+            database.select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == landed_cost.id,
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        if exists:
+            continue
+        order_item_id = database.session.execute(
+            database.select(DocumentRelation.source_item_id).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.target_item_id == receipt_item.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalar_one_or_none()
+        landed_item_id = None
+        if order_item_id:
+            landed_item_id = database.session.execute(
+                database.select(DocumentRelation.target_item_id).where(
+                    DocumentRelation.source_type == "purchase_order",
+                    DocumentRelation.source_item_id == order_item_id,
+                    DocumentRelation.target_type == "import_landed_cost",
+                    DocumentRelation.target_id == landed_cost.id,
+                    DocumentRelation.status == "active",
+                )
+            ).scalar_one_or_none()
+        if landed_item_id is None:
+            raise ValueError(_("La línea de la recepción no pertenece al expediente."))
+        create_document_relation(
+            source_type="import_landed_cost",
+            source_id=landed_cost.id,
+            source_item_id=landed_item_id,
+            target_type="purchase_receipt",
+            target_id=receipt.id,
+            target_item_id=receipt_item.id,
+            qty=receipt_item.qty,
+            uom=receipt_item.uom,
+            rate=receipt_item.rate,
+            amount=receipt_item.amount,
+        )
+
+
+def _unique_approved_landed_cost_id(purchase_order_id: str) -> str | None:
+    """Return the order's only approved shipment, or None when ambiguous.
+
+    A purchase order may have several shipments, so the receipt created from
+    the order can only inherit the expediente automatically when there is
+    exactly one approved candidate. With zero or many, the receipt must be
+    created from the expediente screen, which carries the explicit selection.
+    """
+    ids = (
+        database.session.execute(
+            database.select(ImportLandedCost.id).where(
+                ImportLandedCost.purchase_order_id == purchase_order_id,
+                ImportLandedCost.docstatus == 1,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ids[0] if len(ids) == 1 else None
 
 
 def _load_landed_cost_receipt_source(
@@ -2809,6 +2892,8 @@ def _load_landed_cost_receipt_source(
     from_order: str | None,
 ) -> ImportLandedCost | None:
     """Validate and load an approved shipment expediente selected for receipt."""
+    if not landed_cost_id and from_order and not from_receipt:
+        landed_cost_id = _unique_approved_landed_cost_id(from_order)
     if not landed_cost_id:
         return None
     landed_cost = database.session.get(ImportLandedCost, landed_cost_id)
@@ -3582,8 +3667,16 @@ def _validate_supplier_invoice_flags(
     purchase_order_id: str | None,
     purchase_receipt_id: str | None,
     document_type: str | None = None,
+    import_landed_cost_id: str | None = None,
 ) -> None:
-    """S2P-08: Valida flags del proveedor antes de crear/aprobar factura."""
+    """S2P-08: Valida flags del proveedor antes de crear/aprobar factura.
+
+    Una factura de cargos de un expediente aprobado se controla contra el
+    propio expediente (vínculos, importes y duplicados), no contra el matching
+    de mercancía: un servicio de flete no tiene recepción de compra asociada.
+    """
+    if import_landed_cost_id:
+        return
     if not supplier_id or not company:
         return
     from cacao_accounting.database import CompanyParty
@@ -4874,6 +4967,7 @@ def _handle_purchase_invoice_edit_post(registro):
             purchase_order_id,
             purchase_receipt_id,
             getattr(registro, "document_type", None),
+            import_landed_cost_id=getattr(registro, "import_landed_cost_id", None),
         )
         _validate_duplicate_supplier_invoice(
             registro.supplier_id,

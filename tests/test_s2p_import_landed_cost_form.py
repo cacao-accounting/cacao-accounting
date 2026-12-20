@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
 import json
+import re
 
 import pytest
 
@@ -118,6 +119,20 @@ def test_import_landed_cost_invalid_post_prefers_submitted_values_over_query(aut
     header = parser.transaction_config["initialHeader"]
     assert (header["company"], header["posting_date"]) == ("cacao", "2026-10-31")
     assert header["currency"]
+
+
+def test_import_landed_cost_allocation_methods_offered(authenticated_client):
+    """The allocation selector offers value, weight, volume and equal only."""
+    client = authenticated_client("admin")
+
+    response = client.get("/buying/import-landed-cost/new?company=alpha")
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    select = re.search(r'<select[^>]*name="allocation_method"[^>]*>(.*?)</select>', html, re.S)
+    assert select is not None
+    values = re.findall(r'<option[^>]*value="([^"]*)"', select.group(1))
+    assert values == ["by_value", "by_weight", "by_volume", "equal"]
 
 
 CONTRASENA = "costo-importado-2026"

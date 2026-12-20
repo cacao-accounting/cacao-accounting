@@ -139,7 +139,6 @@ class FormularioImportLandedCost(FlaskForm):
         _l("Método de Prorrateo"),
         choices=[
             ("by_value", _l("Por Valor")),
-            ("by_quantity", _l("Por Cantidad")),
             ("by_weight", _l("Por Peso")),
             ("by_volume", _l("Por Volumen")),
             ("equal", _l("Equitativo")),

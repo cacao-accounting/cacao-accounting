@@ -3755,6 +3755,7 @@ def compras_factura_compra_submit(invoice_id: str):
             getattr(registro, "purchase_order_id", None),
             getattr(registro, "purchase_receipt_id", None),
             getattr(registro, "document_type", None),
+            import_landed_cost_id=getattr(registro, "import_landed_cost_id", None),
         )
         _validate_duplicate_supplier_invoice(
             getattr(registro, "supplier_id", None),
