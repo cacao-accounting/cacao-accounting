@@ -132,7 +132,6 @@ from cacao_accounting.bancos.services import (
     create_petty_cash_voucher,
     update_petty_cash_voucher,
     petty_cash_accounts,
-    petty_cash_expenses,
     petty_cash_ledger_balance_in_fund_currency,
     petty_cash_vouchers,
     reconcile_petty_cash,
@@ -1795,15 +1794,21 @@ def caja_chica_vale_liquidar(v_id):
 @verifica_acceso("cash")
 def caja_chica_gasto_lista():
     """Listado de gastos de caja chica."""
-    companies = _cash_company_codes()
-    registros = []
-    for company in companies:
-        registros.extend(petty_cash_expenses(company))
-    fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in registros if registro.petty_cash_id})
+    consulta = _paginate_list(
+        PettyCashExpense,
+        (
+            PettyCashExpense.document_no,
+            PettyCashExpense.beneficiary,
+            PettyCashExpense.concept,
+            PettyCashExpense.expense_account_code,
+            PettyCashExpense.company,
+        ),
+    )
+    fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in consulta.items if registro.petty_cash_id})
     titulo = _("Listado de Gastos de Caja Chica") + " - " + APPNAME
     return render_template(
         "bancos/caja_chica_gasto_lista.html",
-        registros=registros,
+        consulta=consulta,
         fondos=fondos,
         creatable_companies=_cash_creatable_companies(),
         titulo=titulo,

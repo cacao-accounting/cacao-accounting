@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block contenido %}
+{% import "macros.html" as macros %}
 {% set acceso = permisos(modulo=id_modulo("cash"), usuario=usuario.id) %}
 
 {%- if TESTING -%}
@@ -24,6 +25,7 @@
     </a>
     {% endif %}
   </div>
+  {{ macros.list_filters(show_status=True, placeholder=_("Buscar por documento, beneficiario, concepto o cuenta...")) }}
   <table class="ca-table">
     <caption style="display: none;">{{ _('Listado de gastos de caja chica.') }}</caption>
     <thead>
@@ -42,7 +44,7 @@
       </tr>
     </thead>
     <tbody>
-      {% for item in registros -%}
+      {% for item in consulta.items -%}
       <tr>
         <td>{{ item.document_no or item.id }}</td>
         <td>{{ item.company or '-' }}</td>
@@ -74,11 +76,12 @@
       </tr>
       {%- else %}
       <tr>
-        <td colspan="11" class="text-center text-muted">{{ _('No hay gastos de caja chica registrados.') }}</td>
+        <td colspan="11" class="text-center text-muted py-4" role="status">{{ _('No se encontraron gastos para los filtros seleccionados.') }}</td>
       </tr>
       {%- endfor %}
     </tbody>
   </table>
+  <div class="mt-2">{{ macros.rendizar_paginacion(consulta=consulta, vista='bancos.caja_chica_gasto_lista') }}</div>
 </div>
 
 {% endblock %}

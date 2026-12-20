@@ -8365,6 +8365,12 @@ msgstr "Amount"
 msgid "Centro de costo"
 msgstr "Cost Center"
 
+msgid "Buscar por documento, beneficiario, concepto o cuenta..."
+msgstr "Search by document, beneficiary, concept, or account..."
+
+msgid "No se encontraron gastos para los filtros seleccionados."
+msgstr "No expenses matched the selected filters."
+
 #: cacao_accounting/bancos/forms.py:81 cacao_accounting/bancos/forms.py:99
 #: cacao_accounting/bancos/templates/bancos/caja_chica_gasto_nuevo.html:119
 #: cacao_accounting/bancos/templates/bancos/caja_chica_gasto_nuevo.html:123
