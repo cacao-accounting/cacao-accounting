@@ -51,6 +51,7 @@ def _create_target_table() -> None:
             sa.ForeignKey("import_landed_cost_item.id", ondelete="RESTRICT", onupdate="CASCADE"),
             nullable=False,
         ),
+        sa.Column("status", sa.String(50), nullable=True),
         sa.Column("created", UTCDateTime(), nullable=False),
         sa.Column("created_by", sa.String(26), nullable=True),
         sa.Column("modified", UTCDateTime(), nullable=True),

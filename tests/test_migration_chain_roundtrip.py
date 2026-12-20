@@ -11,7 +11,14 @@ from datetime import date
 from decimal import Decimal
 
 from cacao_accounting import alembic, create_app
-from cacao_accounting.database import Entity, ImportLandedCost, ImportLandedCostCharge, ImportLandedCostChargeClosure, database
+from cacao_accounting.database import (
+    Entity,
+    ImportLandedCost,
+    ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
+    ImportLandedCostChargeTarget,
+    database,
+)
 
 
 def test_migracion_cuenta_landed_cost_preserva_compania_y_reversa(tmp_path):
@@ -166,10 +173,29 @@ def test_migracion_cierre_sobre_esquema_completo_preserva_cargos(tmp_path):
         }
         with database.engine.begin() as connection:
             ImportLandedCostChargeClosure.__table__.drop(connection)
+            ImportLandedCostChargeTarget.__table__.drop(connection)
 
         alembic.stamp("20261218_0002")
         alembic.upgrade("head")
         inspector = sa.inspect(database.engine)
+        target_table = ImportLandedCostChargeTarget.__table__
+        assert {column["name"] for column in inspector.get_columns(target_table.name)} == {
+            column.name for column in target_table.columns
+        }
+        assert {index["name"] for index in inspector.get_indexes(target_table.name)} == {
+            index.name for index in target_table.indexes
+        }
+        target_columns = {column["name"]: column for column in inspector.get_columns(target_table.name)}
+        assert all(target_columns[column.name]["nullable"] == column.nullable for column in target_table.columns)
+        target_fks = {
+            (fk["constrained_columns"][0], fk["referred_table"], fk["referred_columns"][0])
+            for fk in inspector.get_foreign_keys(target_table.name)
+        }
+        expected_target_fks = {
+            (foreign_key.parent.name, foreign_key.column.table.name, foreign_key.column.name)
+            for foreign_key in target_table.foreign_keys
+        }
+        assert target_fks == expected_target_fks
         table = ImportLandedCostChargeClosure.__table__
         assert {column["name"] for column in inspector.get_columns(table.name)} == {column.name for column in table.columns}
         assert {index["name"] for index in inspector.get_indexes(table.name)} == {index.name for index in table.indexes}
