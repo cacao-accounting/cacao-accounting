@@ -29887,8 +29887,8 @@ msgstr "Select treatment"
 msgid "Documento de origen"
 msgstr "Source document"
 
-msgid "Seleccione una orden de compra como origen para los costos de importación."
-msgstr "Select a purchase order as the source of the import costs."
+msgid "Seleccione una orden de compra o una factura de compra como origen para los costos de importación."
+msgstr "Select a purchase order or purchase invoice as the source of the import costs."
 
 msgid "Presupuesto, confirmado y facturado"
 msgstr "Budgeted, confirmed and invoiced"
@@ -30072,6 +30072,12 @@ msgstr "Create Import Cost Invoice"
 
 msgid "Articulos de la Orden de Compra"
 msgstr "Purchase Order Items"
+
+msgid "Articulos de la Factura de Compra"
+msgstr "Purchase Invoice Items"
+
+msgid "Seleccione una sola factura u orden de compra como origen del expediente."
+msgstr "Select exactly one purchase invoice or purchase order as the shipment source."
 
 msgid "Cada artículo del expediente debe estar vinculado a su orden de compra."
 msgstr "Each shipment file item must be linked to its purchase order."

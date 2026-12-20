@@ -20,9 +20,10 @@
   </ol>
 </nav>
 
-{% if not from_order_id %}
+{% if not from_order_id and not from_invoice_id %}
 <form method="get" class="ca-card p-3 mb-3">
-  {{ tf_macros.smart_select(doctype="purchase_order", name="from_order", label=_("Orden de Compra"), required=true) }}
+  {{ tf_macros.smart_select(doctype="purchase_order", name="from_order", label=_("Orden de Compra"), required=false) }}
+  {{ tf_macros.smart_select(doctype="purchase_invoice", name="from_invoice", label=_("Factura de Compra"), required=false) }}
   <button type="submit" class="btn btn-sm btn-outline-primary mt-2">{{ _('Continuar') }}</button>
 </form>
 {% endif %}
@@ -30,6 +31,7 @@
 <form method="post" id="form-main" x-data='transactionForm({{ transaction_config | tojson }})'>
   {{ form.csrf_token }}
   {% if edit and registro %}<input type="hidden" name="version" value="{{ registro.version }}">{% endif %}
+  {% if from_invoice_id %}<input type="hidden" name="from_invoice" value="{{ from_invoice_id }}">{% endif %}
   {% if from_order_id %}<input type="hidden" name="from_order" value="{{ from_order_id }}">{% endif %}
   <input type="hidden" name="document_type" value="import_landed_cost">
   {{ tf_macros.transaction_form_header(
@@ -43,19 +45,24 @@
         {{ form.allocation_method(class="form-select") }}
       </div>
       <div class="col-md-6">
-        {% if order_origen %}
+        {% if invoice_origen or order_origen %}
         <div class="alert alert-info">
           <i class="bi bi-info-circle me-1"></i>
           {{ _('Costos de importacion para documento:') }}
-          {{ order_origen.document_no or order_origen.id }}
-          ({{ order_origen.supplier_name or "" }})
+          {{ (invoice_origen or order_origen).document_no or (invoice_origen or order_origen).id }}
+          ({{ (invoice_origen or order_origen).supplier_name or "" }})
         </div>
         {% endif %}
       </div>
     </div>
   </div>
 
-  {% if from_order_id %}
+  {% if from_invoice_id %}
+  <div class="ca-card p-3 mb-3">
+    <h6><i class="bi bi-box-seam me-1"></i> {{ _('Articulos de la Factura de Compra') }}</h6>
+    {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_invoice&target_type=import_landed_cost&source_id=" ~ from_invoice_id ~ "&company=" ~ invoice_origen.company) }}
+  </div>
+  {% elif from_order_id %}
   <div class="ca-card p-3 mb-3">
     <h6><i class="bi bi-box-seam me-1"></i> {{ _('Articulos de la Orden de Compra') }}</h6>
     {{ tf_macros.transaction_grid(source_api_url="/api/document-flow/pending-lines?source_type=purchase_order&target_type=import_landed_cost&source_id=" ~ from_order_id ~ "&company=" ~ order_origen.company) }}
@@ -64,7 +71,7 @@
   <div class="ca-card p-3 mb-3">
     <div class="alert alert-warning">
       <i class="bi bi-exclamation-triangle me-1"></i>
-      {{ _('Seleccione una orden de compra como origen para los costos de importación.') }}
+      {{ _('Seleccione una orden de compra o una factura de compra como origen para los costos de importación.') }}
     </div>
   </div>
   {% endif %}

@@ -4,7 +4,7 @@
 """Modulo de Compras."""
 
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 from datetime import date
 
@@ -3896,28 +3896,59 @@ def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
     return order
 
 
-def _landed_cost_charge_targets(purchase_order_id: str | None) -> list[dict[str, str]]:
-    """List the order lines a charge can be assigned to directly."""
-    if not purchase_order_id:
+def _load_landed_cost_invoice(from_invoice_id: str | None) -> PurchaseInvoice | None:
+    """Carga y autoriza la factura origen del expediente de importación."""
+    if not from_invoice_id:
+        return None
+    invoice = database.session.get(PurchaseInvoice, from_invoice_id)
+    if invoice is None:
+        abort(404)
+    _require_purchase_document_access(invoice, "consultar")
+    if invoice.docstatus != 1 or invoice.document_type != "purchase_invoice":
+        abort(400, description=_("La factura de compra debe estar aprobada para asociar costos de importación."))
+    return invoice
+
+
+def _landed_cost_charge_targets(source_type: str | None, source_id: str | None) -> list[dict[str, str]]:
+    """Lista las líneas del origen a las que se puede dirigir un cargo."""
+    if not source_type or not source_id:
         return []
-    items = (
-        database.session.execute(
-            database.select(PurchaseOrderItem).filter_by(purchase_order_id=purchase_order_id).order_by(PurchaseOrderItem.id)
-        )
-        .scalars()
-        .all()
-    )
+    if source_type == "purchase_order":
+        model, foreign_key = PurchaseOrderItem, "purchase_order_id"
+    else:
+        model, foreign_key = PurchaseInvoiceItem, "purchase_invoice_id"
+    items = database.session.execute(database.select(model).filter_by(**{foreign_key: source_id})).scalars().all()
     return [{"value": str(item.id), "label": f"{item.item_code} - {item.item_name or ''}".strip(" -")} for item in items]
 
 
 def _load_landed_cost_new_source(submitted_values):
-    """Resolve the purchase order that originates a landed-cost draft."""
-    if (submitted_values.get("from_invoice") or "").strip():
-        abort(400, description=_("El costo de importación requiere una orden de compra."))
+    """Resolve exactly one approved invoice or purchase order source."""
+    from_invoice_id = (submitted_values.get("from_invoice") or "").strip() or None
     from_order_id = (submitted_values.get("from_order") or "").strip() or None
+    if from_invoice_id and from_order_id:
+        abort(400, description=_("Seleccione una sola factura u orden de compra como origen."))
+    invoice = _load_landed_cost_invoice(from_invoice_id)
     order = _load_landed_cost_order(from_order_id)
-    source_type = "purchase_order" if order is not None else None
-    return from_order_id, order, source_type, order
+    source_type = "purchase_invoice" if invoice is not None else "purchase_order" if order is not None else None
+    return LandedCostSource(
+        invoice_id=from_invoice_id,
+        order_id=from_order_id,
+        invoice=invoice,
+        order=order,
+        source_type=source_type,
+        document=invoice or order,
+    )
+
+
+class LandedCostSource(NamedTuple):
+    """Resolve a single invoice or order source for a landed-cost draft."""
+
+    invoice_id: str | None
+    order_id: str | None
+    invoice: PurchaseInvoice | None
+    order: PurchaseOrder | None
+    source_type: str | None
+    document: PurchaseInvoice | PurchaseOrder | None
 
 
 def _landed_cost_edit_lines(items):
@@ -3955,13 +3986,15 @@ def _landed_cost_charge_target_source(registro: ImportLandedCost, charge):
         database.select(ImportLandedCostChargeTarget).filter_by(charge_id=charge.id)
     ).scalar_one_or_none()
     target_landed_item_id = str(target.import_landed_cost_item_id) if target else None
-    if not (target_landed_item_id and registro.purchase_order_id):
+    source_type = "purchase_invoice" if registro.purchase_invoice_id else "purchase_order"
+    source_id = registro.purchase_invoice_id or registro.purchase_order_id
+    if not (target_landed_item_id and source_id):
         return ""
     return (
         database.session.execute(
             database.select(DocumentRelation.source_item_id).where(
-                DocumentRelation.source_type == "purchase_order",
-                DocumentRelation.source_id == registro.purchase_order_id,
+                DocumentRelation.source_type == source_type,
+                DocumentRelation.source_id == source_id,
                 DocumentRelation.target_type == "import_landed_cost",
                 DocumentRelation.target_id == registro.id,
                 DocumentRelation.target_item_id == target_landed_item_id,
@@ -4085,9 +4118,9 @@ def compras_import_landed_cost_nuevo():
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
     submitted_values = request.form if request.method == "POST" else request.args
-    from_order_id, order_origen, source_type, source = _load_landed_cost_new_source(submitted_values)
+    source_context = _load_landed_cost_new_source(submitted_values)
     selected_company = (
-        (source.company if source is not None else None)
+        (source_context.document.company if source_context.document is not None else None)
         or submitted_values.get("company")
         or (formulario.company.choices[0][0] if formulario.company.choices else None)
     )
@@ -4103,7 +4136,9 @@ def compras_import_landed_cost_nuevo():
     items_disponibles, uoms_disponibles = _purchase_invoice_catalogs()
     transaction_config = {
         "formKey": "purchases.import_landed_cost",
-        "initialHeader": _landed_cost_initial_header(source, source_type, submitted_values, selected_company),
+        "initialHeader": _landed_cost_initial_header(
+            source_context.document, source_context.source_type, submitted_values, selected_company
+        ),
         "columns": [
             {"key": "item_code", "label": _("Artículo"), "type": "select", "required": True},
             {"key": "item_name", "label": _("Nombre"), "type": "text", "readonly": True},
@@ -4112,8 +4147,10 @@ def compras_import_landed_cost_nuevo():
             {"key": "rate", "label": _("Tasa"), "type": "number"},
             {"key": "amount", "label": _("Monto"), "type": "number"},
         ],
-        "source_api_url": _landed_cost_source_api_url(source_type, from_order_id, source),
-        "source_label": str(LABEL_ORDEN_COMPRA),
+        "source_api_url": _landed_cost_source_api_url(
+            source_context.source_type, source_context.invoice_id or source_context.order_id, source_context.document
+        ),
+        "source_label": str(FACTURA_COMPRA_LABEL if source_context.invoice else LABEL_ORDEN_COMPRA),
         "enableDimensions": True,
     }
 
@@ -4131,14 +4168,18 @@ def compras_import_landed_cost_nuevo():
         "compras/import_landed_cost_nuevo.html",
         form=formulario,
         titulo=titulo,
-        from_order_id=from_order_id,
-        order_origen=order_origen,
+        from_invoice_id=source_context.invoice_id,
+        from_order_id=source_context.order_id,
+        invoice_origen=source_context.invoice,
+        order_origen=source_context.order,
         items_disponibles=items_disponibles,
         uoms_disponibles=uoms_disponibles,
         transaction_config=transaction_config,
         landed_cost_accounts=landed_cost_accounts,
         landed_cost_account_labels=landed_cost_account_labels,
-        charge_targets=_landed_cost_charge_targets(from_order_id),
+        charge_targets=_landed_cost_charge_targets(
+            source_context.source_type, source_context.invoice_id or source_context.order_id
+        ),
     )
 
 
@@ -4191,7 +4232,10 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
         charges=cargos_payload,
         landed_cost_accounts=landed_cost_accounts,
         landed_cost_account_labels=landed_cost_account_labels,
-        charge_targets=_landed_cost_charge_targets(registro.purchase_order_id),
+        charge_targets=_landed_cost_charge_targets(
+            "purchase_invoice" if registro.purchase_invoice_id else "purchase_order",
+            registro.purchase_invoice_id or registro.purchase_order_id,
+        ),
     )
 
 
