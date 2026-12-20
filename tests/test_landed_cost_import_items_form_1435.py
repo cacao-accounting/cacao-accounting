@@ -195,6 +195,34 @@ def _create_landed_cost_draft(client, seed: dict[str, str], *, include_warehouse
         return str(landed_cost.id)
 
 
+def test_totales_del_expediente_separan_base_cargos_y_formatean_moneda(entorno_contable_sqlite_persistente):
+    """El resumen muestra base de mercancía y cargos en renglones monetarios distintos."""
+    app = entorno_contable_sqlite_persistente.app
+    seed = _seed_source_order(app)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = seed["admin_id"]
+        session["_auth_version"] = int(seed["auth_version"])
+        session["_fresh"] = True
+
+    landed_cost_id = _create_landed_cost_draft(client, seed)
+    with app.app_context():
+        landed = database.session.get(ImportLandedCost, landed_cost_id)
+        assert landed is not None
+        assert landed.total_base_amount == Decimal("200")
+        assert landed.total_charges_amount == Decimal("20")
+        assert landed.total_inventory_value == Decimal("220")
+        assert landed.grand_total == Decimal("220")
+
+    response = client.get(f"/buying/import-landed-cost/{landed_cost_id}")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "NIO 200.00" in html
+    assert "NIO 20.00" in html
+    assert "NIO 220.00" in html
+    assert "200.00000000" not in html
+
+
 @pytest.mark.parametrize(
     ("environment_fixture", "desktop_mode"),
     [
