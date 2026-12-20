@@ -893,6 +893,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "petty_cash": "cash",
     "customer": "sales",
     "supplier": "purchases",
+    "purchase_order": "purchases",
     # Catálogos compartidos de terceros/precios: cualquiera de los módulos
     # comerciales que los usan concede la consulta.
     "party": ("sales", "purchases", "inventory", "cash"),
