@@ -698,12 +698,15 @@ def _posted_landed_cost_charge_amounts(
     receipt_rate = _document_exchange_rate(receipt)
     if receipt_rate <= 0:
         raise CalculationContextBuilderError(_("La recepción requiere una tasa de cambio positiva."))
-    return {
-        str(invoice_item.import_landed_cost_charge_id): quantize_currency_amount(
-            _decimal_value(invoice_item.base_amount) / receipt_rate,
-            receipt.transaction_currency,
+    base_amounts_by_charge: dict[str, Decimal] = {}
+    for invoice_item, _invoice in rows:
+        charge_id = str(invoice_item.import_landed_cost_charge_id)
+        base_amounts_by_charge[charge_id] = base_amounts_by_charge.get(charge_id, Decimal("0")) + _decimal_value(
+            invoice_item.base_amount
         )
-        for invoice_item, _invoice in rows
+    return {
+        charge_id: quantize_currency_amount(base_amount / receipt_rate, receipt.transaction_currency)
+        for charge_id, base_amount in base_amounts_by_charge.items()
     }
 
 

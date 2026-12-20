@@ -80,6 +80,33 @@ def _charge_invoice_snapshot(rows: list) -> tuple[list[dict[str, str]], Decimal]
     return snapshot, total
 
 
+def _capitalized_receipt_charge_amount(
+    charge: ImportLandedCostCharge,
+    shipment: ImportLandedCost,
+    posting_date: date,
+    currency: str,
+) -> Decimal:
+    """Return this charge's functional amount already materialized by posted receipts."""
+    from cacao_accounting.accounting_engine.document_builders import (
+        _allocation_detail_amount,
+        _landed_cost_receipt_rows,
+        _receipt_amount_in_functional_currency,
+    )
+
+    receipt_rows = _landed_cost_receipt_rows(shipment, posting_date)
+    return sum(
+        (
+            _receipt_amount_in_functional_currency(
+                receipt,
+                _allocation_detail_amount(allocation, str(charge.id)),
+                currency,
+            )
+            for receipt, _receipt_item, _relation, allocation in receipt_rows
+        ),
+        Decimal("0"),
+    )
+
+
 def prepare_charge_closure(charge_id: str, posting_date: date) -> ImportLandedCostChargeClosure:
     """Prepare a draft in the caller's transaction after the caller authorizes its company."""
     charge = database.session.get(ImportLandedCostCharge, charge_id)
@@ -95,14 +122,7 @@ def prepare_charge_closure(charge_id: str, posting_date: date) -> ImportLandedCo
         raise ValueError(_("El cierre del cargo requiere la moneda funcional de la compañía."))
     rows = _charge_invoice_rows(charge, shipment, posting_date)
     snapshot, invoiced = _charge_invoice_snapshot(rows)
-    if charge.base_amount is not None:
-        recognized = Decimal(str(charge.base_amount))
-    elif shipment.transaction_currency == currency:
-        recognized = Decimal(str(charge.amount))
-    elif shipment.exchange_rate and Decimal(str(shipment.exchange_rate)) > 0:
-        recognized = Decimal(str(charge.amount)) * Decimal(str(shipment.exchange_rate))
-    else:
-        raise ValueError(_("El cargo requiere una tasa de cambio válida para el cierre."))
+    recognized = _capitalized_receipt_charge_amount(charge, shipment, posting_date, currency)
     previous = database.session.execute(
         select(ImportLandedCostChargeClosure)
         .where(
@@ -126,6 +146,7 @@ def prepare_charge_closure(charge_id: str, posting_date: date) -> ImportLandedCo
             ImportLandedCostChargeClosure.previous_closure_id == previous_id,
             ImportLandedCostChargeClosure.posting_date == posting_date,
             ImportLandedCostChargeClosure.invoice_lines_snapshot == snapshot_json,
+            ImportLandedCostChargeClosure.recognized_base_amount == quantize_currency_amount(recognized, currency),
         )
         .order_by(ImportLandedCostChargeClosure.id)
         .limit(1)
@@ -331,6 +352,10 @@ def _assert_closure_is_current(
     current_snapshot_json = json.dumps(current_snapshot, ensure_ascii=False, sort_keys=True)
     if current_snapshot_json != closure.invoice_lines_snapshot:
         raise ValueError(_("El cierre está obsoleto; prepárelo nuevamente con las facturas vigentes."))
+    currency = company_currency(closure.company)
+    current_recognized = _capitalized_receipt_charge_amount(charge, shipment, closure.posting_date, currency)
+    if quantize_currency_amount(current_recognized, currency) != closure.recognized_base_amount:
+        raise ValueError(_("El cierre está obsoleto; cambiaron los importes capitalizados en las recepciones."))
     latest_posted = database.session.execute(
         select(ImportLandedCostChargeClosure)
         .where(
@@ -342,8 +367,9 @@ def _assert_closure_is_current(
         .order_by(ImportLandedCostChargeClosure.posting_date.desc(), ImportLandedCostChargeClosure.id.desc())
         .limit(1)
     ).scalar_one_or_none()
-    if latest_posted is not None and closure.previous_closure_id != latest_posted.id:
-        raise ValueError(_("El cierre está obsoleto; existe un cierre posterior contabilizado para el cargo."))
+    latest_posted_id = str(latest_posted.id) if latest_posted is not None else None
+    if closure.previous_closure_id != latest_posted_id:
+        raise ValueError(_("El cierre está obsoleto; cambió el cierre contabilizado anterior del cargo."))
 
 
 def post_charge_closure(
@@ -368,6 +394,10 @@ def post_charge_closure(
     shipment = database.session.get(ImportLandedCost, charge.import_landed_cost_id) if charge else None
     if charge is None or shipment is None:
         raise ValueError(_("El cierre no pertenece a un expediente de importación válido."))
+    lock_document_flow_document("import_landed_cost", str(shipment.id))
+    database.session.refresh(closure)
+    database.session.refresh(charge)
+    database.session.refresh(shipment)
     if closure.docstatus != 0:
         raise ValueError(_("Solo se puede contabilizar un cierre en borrador."))
     if closure.company != shipment.company or shipment.docstatus != 1:

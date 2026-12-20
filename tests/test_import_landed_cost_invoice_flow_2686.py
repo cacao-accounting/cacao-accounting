@@ -601,9 +601,9 @@ def test_cierre_prepara_snapshot_de_factura_real_sin_contabilizar_borrador(entor
         retried_closure = prepare_charge_closure(ids["charge_id"], FECHA)
         assert retried_closure.id == closure.id
         assert closure.docstatus == 0
-        assert closure.recognized_base_amount == Decimal("100")
+        assert closure.recognized_base_amount == Decimal("0")
         assert closure.invoiced_base_amount == Decimal("150")
-        assert closure.adjustment_base_amount == Decimal("50")
+        assert closure.adjustment_base_amount == Decimal("150")
         snapshot = json.loads(closure.invoice_lines_snapshot)
         assert len(snapshot) == 2
         by_invoice_id = {row["invoice_id"]: row for row in snapshot}
@@ -1426,6 +1426,7 @@ def _flujo_cierre_contabilizado(
     invoice_exchange_rate: Decimal = Decimal("1"),
     sold_qty: Decimal = Decimal("0"),
     post_invoice: bool = True,
+    post_invoice_before_receipt: bool = False,
 ) -> dict[str, str]:
     """Post a full receipt and its charge invoice to exercise closure reversal."""
     ids = _crear_flujo(env, con_recepcion=False)
@@ -1442,6 +1443,17 @@ def _flujo_cierre_contabilizado(
         supplier = database.session.get(Party, landed.supplier_id)
         warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
         actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        if post_invoice_before_receipt:
+            invoice.transaction_currency = invoice_currency
+            invoice.exchange_rate = invoice_exchange_rate
+            invoice_item.amount = invoice_item.rate = invoice_amount
+            invoice_item.base_amount = invoice_item.base_rate = quantize_currency_amount(
+                invoice_amount * invoice_exchange_rate, invoice.base_currency
+            )
+            if post_invoice:
+                with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+                    submit_document(invoice)
+                database.session.commit()
         receipt, receipt_item = _partial_receipt_for_landed_item(
             landed, landed_item, supplier, warehouse, date(2026, 5, 15), Decimal("10"), Decimal("100")
         )
@@ -1506,7 +1518,7 @@ def _flujo_cierre_contabilizado(
         invoice_item.base_amount = invoice_item.base_rate = quantize_currency_amount(
             invoice_amount * invoice_exchange_rate, invoice.base_currency
         )
-        if post_invoice:
+        if post_invoice and not post_invoice_before_receipt:
             with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
                 submit_document(invoice)
             database.session.commit()
@@ -1633,6 +1645,135 @@ def test_cierre_multimoneda_usa_el_importe_funcional_de_la_factura(entorno_conta
         post_charge_closure(closure)
         database.session.commit()
         assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+
+def test_cierre_inicial_parte_del_costo_real_capitalizado_antes_de_la_factura(entorno_contable_aislado):
+    """An invoice posted before receipt leaves no second adjustment after receipt capitalization."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(
+        env,
+        invoice_amount=Decimal("120"),
+        post_invoice_before_receipt=True,
+    )
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert closure.recognized_base_amount == Decimal("120")
+        assert closure.invoiced_base_amount == Decimal("120")
+        assert closure.adjustment_base_amount == Decimal("0")
+        post_charge_closure(closure)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+
+
+def test_cierre_preparado_antes_de_recepcion_se_invalida_al_capitalizar(entorno_contable_aislado):
+    """A draft prepared before receipt cannot post against a changed capitalization baseline."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        landed_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        order_item = database.session.execute(
+            select(PurchaseOrderItem).filter_by(purchase_order_id=landed.purchase_order_id)
+        ).scalar_one()
+        supplier = database.session.get(Party, landed.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
+        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+            submit_document(invoice)
+        database.session.commit()
+
+        stale = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert stale.recognized_base_amount == Decimal("0")
+        assert stale.adjustment_base_amount == Decimal("120")
+        receipt, receipt_item = _partial_receipt_for_landed_item(
+            landed, landed_item, supplier, warehouse, date(2026, 5, 15), Decimal("10"), Decimal("100")
+        )
+        receipt.docstatus = 1
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=landed.purchase_order_id,
+                source_item_id=order_item.id,
+                target_type="purchase_receipt",
+                target_id=receipt.id,
+                target_item_id=receipt_item.id,
+                company="cacao",
+                qty=Decimal("10"),
+                qty_in_base_uom=Decimal("10"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("100"),
+                relation_type="receipt",
+                status="active",
+            )
+        )
+        with audit_actor(actor.id, actor.name), approved_execution(receipt, actor.id):
+            post_purchase_receipt(receipt)
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="capitalizados"):
+            post_charge_closure(stale)
+        database.session.rollback()
+        current = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert current.id != stale.id
+        assert current.recognized_base_amount == Decimal("120")
+        assert current.adjustment_base_amount == Decimal("0")
+
+
+def test_prorrateo_de_recepcion_suma_facturas_parciales_del_mismo_cargo(entorno_contable_aislado):
+    """All posted partial invoice lines contribute before receipt-currency conversion."""
+    from cacao_accounting.accounting_engine.document_builders import _posted_landed_cost_charge_amounts
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        original = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        second = PurchaseInvoice(
+            company=original.company,
+            supplier_id=original.supplier_id,
+            supplier_name=original.supplier_name,
+            supplier_invoice_no="FRT-PARCIAL-2686",
+            import_landed_cost_id=original.import_landed_cost_id,
+            document_type="purchase_invoice",
+            posting_date=date(2026, 5, 21),
+            docstatus=1,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(second)
+        database.session.flush()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=second.id,
+                item_code=ids["service_code"],
+                qty=Decimal("1"),
+                uom="UND",
+                rate=Decimal("50"),
+                amount=Decimal("50"),
+                base_rate=Decimal("50"),
+                base_amount=Decimal("50"),
+                import_landed_cost_charge_id=ids["charge_id"],
+            )
+        )
+        receipt = database.session.execute(
+            select(PurchaseReceipt).filter_by(import_landed_cost_id=ids["landed_cost_id"], docstatus=1)
+        ).scalar_one()
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        receipt.transaction_currency = "USD"
+        receipt.exchange_rate = Decimal("2")
+        database.session.flush()
+        assert _posted_landed_cost_charge_amounts(
+            database.session.get(ImportLandedCost, ids["landed_cost_id"]), [charge], receipt
+        ) == {ids["charge_id"]: Decimal("100")}
+        database.session.rollback()
 
 
 def test_cierre_rechaza_factura_de_otra_compania(entorno_contable_aislado):
@@ -2513,11 +2654,68 @@ def test_cierre_preparado_antes_de_otro_posteado_se_rechaza(entorno_contable_ais
         database.session.commit()
         assert _pending_net(ids["pending_account_id"]) == Decimal("0")
 
-        with pytest.raises(ValueError, match="posterior"):
+        with pytest.raises(ValueError, match="obsoleto"):
             post_charge_closure(older)
         database.session.rollback()
         assert database.session.execute(select(GLEntry).filter_by(voucher_id=older.id)).scalars().all() == []
         assert database.session.get(ImportLandedCostChargeClosure, older.id).docstatus == 0
+
+
+def test_cierre_preparado_se_rechaza_si_se_anula_su_predecesor(entorno_contable_aislado):
+    """A successor draft is stale after its posted predecessor has been cancelled."""
+    from cacao_accounting.compras.landed_cost_closure import (
+        cancel_charge_closure,
+        post_charge_closure,
+        prepare_charge_closure,
+    )
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        actor = database.session.get(User, ids["actor_id"])
+        predecessor = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(predecessor)
+        database.session.commit()
+
+        stale = prepare_charge_closure(ids["charge_id"], date(2026, 5, 24))
+        assert stale.previous_closure_id == predecessor.id
+        with audit_actor(actor.id, actor.name):
+            cancel_charge_closure(
+                predecessor,
+                reason="Cancelación previa a la aprobación del borrador",
+                cancellation_date=date(2026, 5, 25),
+                actor_user_id=ids["actor_id"],
+            )
+        database.session.commit()
+
+        with pytest.raises(ValueError, match="obsoleto"):
+            post_charge_closure(stale)
+        database.session.rollback()
+        assert database.session.execute(select(GLEntry).filter_by(voucher_id=stale.id)).scalars().all() == []
+        assert database.session.get(ImportLandedCostChargeClosure, stale.id).docstatus == 0
+
+
+def test_aprobacion_de_cierre_adquiere_bloqueo_del_expediente(entorno_contable_aislado, monkeypatch):
+    """Closure posting serializes against every transition using the same shipment lock."""
+    import importlib
+
+    closure_service = importlib.import_module("cacao_accounting.compras.landed_cost_closure")
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        closure = closure_service.prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        lock_calls = []
+        original_lock = closure_service.lock_document_flow_document
+
+        def record_lock(document_type: str, document_id: str) -> None:
+            lock_calls.append((document_type, document_id))
+            original_lock(document_type, document_id)
+
+        monkeypatch.setattr(closure_service, "lock_document_flow_document", record_lock)
+        closure_service.post_charge_closure(closure)
+        assert lock_calls == [("import_landed_cost", ids["landed_cost_id"])]
+        database.session.rollback()
 
 
 def test_factura_del_cargo_con_cierre_contabilizado_no_se_anula(entorno_contable_aislado):

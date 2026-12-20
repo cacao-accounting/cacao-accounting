@@ -82,8 +82,8 @@ def test_cierre_reconoce_estimado_crudo_en_moneda_funcional(entorno_contable_ais
         database.session.rollback()
 
 
-def test_cierre_reconoce_estimado_crudo_convertido_por_tasa(entorno_contable_aislado):
-    """El importe crudo de un expediente en moneda extranjera usa su tasa documental."""
+def test_cierre_reconoce_importe_capitalizado_en_la_recepcion(entorno_contable_aislado):
+    """El cierre parte del valor funcional conservado en las asignaciones de recepción."""
     env = entorno_contable_aislado
     ids = _flujo_cierre_contabilizado(env)
     with env.app.app_context():
@@ -94,13 +94,13 @@ def test_cierre_reconoce_estimado_crudo_convertido_por_tasa(entorno_contable_ais
         landed.exchange_rate = Decimal("3")
         database.session.commit()
         closure = prepare_charge_closure(ids["charge_id"], CIERRE)
-        assert closure.recognized_base_amount == Decimal("300")
-        assert closure.adjustment_base_amount == Decimal("-150")
+        assert closure.recognized_base_amount == Decimal("100")
+        assert closure.adjustment_base_amount == Decimal("50")
         database.session.rollback()
 
 
-def test_cierre_rechaza_estimado_crudo_sin_tasa_valida(entorno_contable_aislado):
-    """Sin tasa documental positiva no existe base funcional comparable y se rechaza."""
+def test_cierre_usa_tasa_historica_de_la_recepcion(entorno_contable_aislado):
+    """La tasa inválida del estimado no altera el valor funcional ya capitalizado."""
     env = entorno_contable_aislado
     ids = _flujo_cierre_contabilizado(env)
     with env.app.app_context():
@@ -110,8 +110,9 @@ def test_cierre_rechaza_estimado_crudo_sin_tasa_valida(entorno_contable_aislado)
         landed.transaction_currency = "USD"
         landed.exchange_rate = None
         database.session.commit()
-        with pytest.raises(ValueError, match="tasa de cambio válida"):
-            prepare_charge_closure(ids["charge_id"], CIERRE)
+        closure = prepare_charge_closure(ids["charge_id"], CIERRE)
+        assert closure.recognized_base_amount == Decimal("100")
+        assert closure.adjustment_base_amount == Decimal("50")
         database.session.rollback()
 
 
