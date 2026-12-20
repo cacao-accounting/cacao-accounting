@@ -84,8 +84,8 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                                 account_code=bank_gl_code,
                                 debit=1,
                                 credit=0,
-                                voucher_type="journal_entry",
-                                voucher_id=f"GL-{suffix}",
+                                voucher_type="bank_transaction",
+                                voucher_id=f"BT-{suffix}",
                             ),
                             GLEntry(
                                 posting_date=date(2026, 5, 15),
@@ -95,8 +95,8 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                                 account_code=income_code,
                                 debit=0,
                                 credit=1,
-                                voucher_type="journal_entry",
-                                voucher_id=f"GL-{suffix}",
+                                voucher_type="bank_transaction",
+                                voucher_id=f"BT-{suffix}",
                             ),
                         ]
                     )
@@ -128,7 +128,7 @@ def test_alta_gl_bancaria_espera_el_lock_de_conciliacion():
                     future.result(timeout=20)
                 assert finished.is_set()
 
-                rows = database.session.execute(database.select(GLEntry).filter_by(voucher_id=f"GL-{suffix}")).scalars().all()
+                rows = database.session.execute(database.select(GLEntry).filter_by(voucher_id=f"BT-{suffix}")).scalars().all()
                 assert len(rows) == 2
                 assert {row.account_id for row in rows} == {bank_gl_id, income_id}
                 assert sum((Decimal(str(row.debit)) for row in rows), Decimal("0")) == Decimal("1")
