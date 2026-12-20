@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         _ledger_exchange_rate,
         _lookup_exchange_rate,
         _to_company_currency,
+        assert_purchase_receipt_cancellation_allowed,
         cancel_document,
         post_comprobante_contable,
         submit_document,

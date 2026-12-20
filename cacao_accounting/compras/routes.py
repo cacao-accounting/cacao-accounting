@@ -105,7 +105,12 @@ from cacao_accounting.audit_trail_service import (
     log_update,
 )
 
-from cacao_accounting.contabilidad.posting import PostingError, cancel_document, submit_document
+from cacao_accounting.contabilidad.posting import (
+    PostingError,
+    assert_purchase_receipt_cancellation_allowed,
+    cancel_document,
+    submit_document,
+)
 
 from cacao_accounting.contabilidad.budget_service import BudgetError
 
@@ -3231,6 +3236,11 @@ def compras_recepcion_cancel(receipt_id: str):
     reason = (request.form.get("reason") or "").strip()
     if not reason:
         flash(str(CANCELLATION_REASON_REQUIRED_MSG), "danger")
+        return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=receipt_id))
+    try:
+        assert_purchase_receipt_cancellation_allowed(registro)
+    except PostingError as exc:
+        flash_error(exc)
         return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=receipt_id))
     if has_active_source_relations("purchase_receipt", receipt_id):
         flash(_("No se puede cancelar la recepción de compra porque tiene facturas de compra activas."), "danger")

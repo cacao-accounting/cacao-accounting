@@ -5900,6 +5900,73 @@ def cancel_document(
     )
 
 
+def assert_purchase_receipt_cancellation_allowed(document: PurchaseReceipt) -> None:
+    """Block receipt cancellation while an associated import charge closure is posted."""
+    landed_cost_ids = {str(document.import_landed_cost_id)} if document.import_landed_cost_id else set()
+    relation_ids = database.session.execute(
+        select(DocumentRelation.source_id).where(
+            DocumentRelation.source_type == "import_landed_cost",
+            DocumentRelation.target_type == "purchase_receipt",
+            DocumentRelation.target_id == document.id,
+            DocumentRelation.status == "active",
+        )
+    ).scalars()
+    landed_cost_ids.update(str(source_id) for source_id in relation_ids if source_id)
+    if not landed_cost_ids:
+        return
+
+    charge_ids = list(
+        database.session.execute(
+            select(ImportLandedCostCharge.id).where(ImportLandedCostCharge.import_landed_cost_id.in_(landed_cost_ids))
+        ).scalars()
+    )
+    if not charge_ids:
+        return
+
+    posted_closure = database.session.execute(
+        select(ImportLandedCostChargeClosure.id)
+        .where(
+            ImportLandedCostChargeClosure.charge_id.in_(charge_ids),
+            ImportLandedCostChargeClosure.docstatus == 1,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if posted_closure is not None:
+        raise PostingError(_("Anule primero el cierre contabilizado del cargo de importación antes de cancelar la recepción."))
+
+
+def _assert_document_cancellation_dependencies(document: Any) -> None:
+    """Reject cancellation when another posted document still depends on the source."""
+    if isinstance(document, PurchaseReceipt):
+        from cacao_accounting.database import PurchaseReceiptReturnAllocation
+
+        active_return = database.session.execute(
+            database.select(PurchaseReceiptReturnAllocation.id).where(
+                PurchaseReceiptReturnAllocation.original_receipt_item_id.in_(
+                    database.select(PurchaseReceiptItem.id).where(PurchaseReceiptItem.purchase_receipt_id == document.id)
+                ),
+                PurchaseReceiptReturnAllocation.status == "active",
+            )
+        ).first()
+        if active_return is not None:
+            raise PostingError(_("No se puede cancelar la recepción porque tiene devoluciones activas."))
+        assert_purchase_receipt_cancellation_allowed(document)
+
+    if isinstance(document, PurchaseInvoice) and getattr(document, "import_landed_cost_id", None):
+        from cacao_accounting.compras.landed_cost_closure import _charge_invoice_closure_ids
+
+        if _charge_invoice_closure_ids(str(document.id)):
+            raise PostingError(_("Anule primero el cierre de facturación del cargo antes de cancelar esta factura."))
+
+    if type(document).__name__ == "ComprobanteContable":
+        if getattr(document, "voucher_type", None) == "Capitalización Automática de Proyecto":
+            raise PostingError(_("No se puede anular un comprobante de capitalización automática."))
+        if getattr(document, "capitalized_by_id", None) is not None:
+            raise PostingError(
+                _("No se puede anular una transacción que ya ha sido capitalizada. Bloquear anular pero permitir revertir.")
+            )
+
+
 def _cancel_document(
     document: Any,
     *,
@@ -5919,26 +5986,7 @@ def _cancel_document(
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede cancelar un documento aprobado."))
 
-    if type(document).__name__ == "PurchaseReceipt":
-        from cacao_accounting.database import PurchaseReceiptItem, PurchaseReceiptReturnAllocation
-
-        active_return = database.session.execute(
-            database.select(PurchaseReceiptReturnAllocation.id).where(
-                PurchaseReceiptReturnAllocation.original_receipt_item_id.in_(
-                    database.select(PurchaseReceiptItem.id).where(PurchaseReceiptItem.purchase_receipt_id == document.id)
-                ),
-                PurchaseReceiptReturnAllocation.status == "active",
-            )
-        ).first()
-        if active_return is not None:
-            raise PostingError(_("No se puede cancelar la recepción porque tiene devoluciones activas."))
-
-    if type(document).__name__ == "PurchaseInvoice" and getattr(document, "import_landed_cost_id", None):
-        from cacao_accounting.compras.landed_cost_closure import _charge_invoice_closure_ids
-
-        closed = _charge_invoice_closure_ids(str(document.id))
-        if closed:
-            raise PostingError(_("Anule primero el cierre de facturación del cargo antes de cancelar esta factura."))
+    _assert_document_cancellation_dependencies(document)
 
     if getattr(document, "is_fiscal_year_closing", False):
         return _cancel_fiscal_year_closing_document(
@@ -5948,14 +5996,6 @@ def _cancel_document(
             cancellation_date=cancellation_date,
             requested_at=requested_at,
         )
-
-    if type(document).__name__ == "ComprobanteContable":
-        if getattr(document, "voucher_type", None) == "Capitalización Automática de Proyecto":
-            raise PostingError(_("No se puede anular un comprobante de capitalización automática."))
-        if getattr(document, "capitalized_by_id", None) is not None:
-            raise PostingError(
-                _("No se puede anular una transacción que ya ha sido capitalizada. Bloquear anular pero permitir revertir.")
-            )
 
     voucher_type = _get_voucher_type(document)
     voucher_id = _get_voucher_id(document)
