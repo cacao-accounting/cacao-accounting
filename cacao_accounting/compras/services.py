@@ -283,11 +283,20 @@ def parse_landed_cost_estimates(raw: str | None) -> list[dict[str, str]]:
         return []
     if not isinstance(rows, list):
         return []
-    return [
-        {"concept": str(row["concept"]), "amount": str(row.get("amount", "0")), "currency": str(row.get("currency") or "")}
-        for row in rows
-        if isinstance(row, dict) and row.get("concept")
-    ]
+    estimates = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("concept"):
+            continue
+        estimate: dict[str, Any] = {
+            "concept": str(row["concept"]),
+            "amount": str(row.get("amount", "0")),
+            "currency": str(row.get("currency") or ""),
+        }
+        if row.get("discarded"):
+            estimate["discarded"] = True
+            estimate["reason"] = str(row.get("discard_reason") or "")
+        estimates.append(estimate)
+    return estimates
 
 
 def compare_landed_cost_amounts(
@@ -322,6 +331,8 @@ def compare_landed_cost_amounts(
         row[field] += value
 
     for estimate in estimates:
+        if estimate.get("discarded"):
+            continue
         add(estimate["concept"], estimate["currency"] or currency, "budget", estimate["amount"])
     if confirmed:
         for charge in charges:
@@ -329,6 +340,28 @@ def compare_landed_cost_amounts(
     for item, invoice, charge in invoices:
         add(charge.concept, invoice.transaction_currency or currency, "billed", item.amount)
     return list(totals.values())
+
+
+def discard_landed_cost_estimate(order: PurchaseOrder, index: int, reason: str) -> None:
+    """Mark one informational estimate as discarded while keeping its original values."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError(_("Indique el motivo para descartar el estimado."))
+    try:
+        rows = json.loads(order.landed_cost_estimates_json or "[]")
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(_("Los estimados de la orden no se pueden leer.")) from exc
+    if not isinstance(rows, list) or index < 0 or index >= len(rows) or not isinstance(rows[index], dict):
+        raise ValueError(_("El estimado indicado no existe."))
+    before = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    rows[index]["discarded"] = True
+    rows[index]["discard_reason"] = reason
+    order.landed_cost_estimates_json = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+    log_update(
+        order,
+        before={"landed_cost_estimates_json": before},
+        after={"landed_cost_estimates_json": order.landed_cost_estimates_json},
+    )
 
 
 def landed_cost_applied_summary(

@@ -502,3 +502,27 @@ def test_la_pantalla_de_edicion_se_traduce_al_ingles(landed_cost_edit_scenario):
         "rate": "Rate",
         "amount": "Amount",
     }
+
+
+def test_descartar_estimado_conserva_original_y_motivo(landed_cost_edit_scenario):
+    """Discarding an estimate keeps its amount and records the reason."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        order.landed_cost_estimates_json = '[{"concept":"Flete","amount":"80","currency":"NIO"}]'
+        database.session.commit()
+
+    response = _client(application).post(
+        f"/buying/purchase-order/{ids['order']}/landed-cost-estimate/0/discard",
+        data={"reason": "No se incurrió"},
+    )
+
+    assert response.status_code == 302
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        assert json.loads(order.landed_cost_estimates_json) == [
+            {"concept": "Flete", "amount": "80", "currency": "NIO", "discarded": True, "discard_reason": "No se incurrió"}
+        ]
+    html = _client(application).get(f"/buying/purchase-order/{ids['order']}").get_data(as_text=True)
+    assert "Descartado" in html
+    assert "No se incurrió" in html

@@ -78,7 +78,20 @@
       <strong>{{ _('Landed costs estimados') }}</strong>
       <ul class="mb-0">
         {% for estimate in landed_cost_estimates %}
-        <li>{{ estimate.concept }}: {{ format_money_with_currency(estimate.amount, estimate.currency or currency_code) }}</li>
+        <li class="mb-1">
+          {% if estimate.discarded %}
+          <s>{{ estimate.concept }}: {{ format_money_with_currency(estimate.amount, estimate.currency or currency_code) }}</s>
+          <span class="badge bg-secondary">{{ _('Descartado') }}</span>
+          <span class="text-muted small">{{ estimate.reason }}</span>
+          {% else %}
+          {{ estimate.concept }}: {{ format_money_with_currency(estimate.amount, estimate.currency or currency_code) }}
+          <form method="post" action="{{ url_for('compras.compras_orden_compra_discard_estimate', order_id=registro.id, index=loop.index0) }}" class="d-inline-flex gap-1 ms-2">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="text" class="form-control form-control-sm" name="reason" placeholder="{{ _('Motivo') }}" required>
+            <button type="submit" class="btn btn-sm btn-outline-secondary">{{ _('Descartar') }}</button>
+          </form>
+          {% endif %}
+        </li>
         {% endfor %}
       </ul>
     </div>

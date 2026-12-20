@@ -2058,6 +2058,28 @@ def compras_orden_compra_nuevo():
     )
 
 
+@compras.route("/purchase-order/<order_id>/landed-cost-estimate/<int:index>/discard", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "editar")
+def compras_orden_compra_discard_estimate(order_id: str, index: int):
+    """Descarta un estimado informativo conservando su importe original."""
+    from cacao_accounting.compras.services import discard_landed_cost_estimate
+
+    registro = database.session.get(PurchaseOrder, order_id)
+    if registro is None:
+        abort(404)
+    _require_purchase_document_access(registro, "editar")
+    try:
+        discard_landed_cost_estimate(registro, index, request.form.get("reason") or "")
+        database.session.commit()
+        flash(_("Estimado descartado correctamente."), "success")
+    except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for("compras.compras_orden_compra", order_id=registro.id))
+
+
 @compras.route("/purchase-order/<order_id>")
 @modulo_activo(("purchases", "inventory"))
 @login_required

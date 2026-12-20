@@ -47,3 +47,16 @@ def test_comparison_keeps_different_currencies_separate():
         {"concept": "Flete", "currency": "USD", "budget": Decimal("0"), "confirmed": Decimal("0"), "billed": Decimal("2")},
     ]
     assert compare_landed_cost_amounts(estimates, [charge], [], "NIO", confirmed=False)[0]["confirmed"] == 0
+
+
+def test_comparison_excludes_discarded_estimates():
+    """A discarded estimate keeps its original value but leaves the budget."""
+    estimates = [{"concept": "Flete", "amount": "80", "currency": "NIO", "discarded": True, "reason": "No se incurrió"}]
+
+    assert (
+        parse_landed_cost_estimates(
+            '[{"concept":"Flete","amount":"80","currency":"NIO","discarded":true,"discard_reason":"No se incurrió"}]'
+        )
+        == estimates
+    )
+    assert compare_landed_cost_amounts(estimates, [], [], "NIO", confirmed=False) == []
