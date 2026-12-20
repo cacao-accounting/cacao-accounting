@@ -39,6 +39,7 @@ from cacao_accounting.database import (
     ImportLandedCostItem,
     Item,
     LandedCostAllocation,
+    Modules,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -46,6 +47,9 @@ from cacao_accounting.database import (
     PurchaseOrderItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
+    Roles,
+    RolesAccess,
+    RolesUser,
     StockBin,
     StockLedgerEntry,
     StockEntry,
@@ -53,6 +57,7 @@ from cacao_accounting.database import (
     StockValuationLayer,
     UOM,
     User,
+    UserCompanyAccess,
     Warehouse,
     WarehouseCompanyAccount,
     database,
@@ -2032,3 +2037,51 @@ def test_cierre_de_cargo_confirmado_sin_factura_retira_el_costo(entorno_contable
             select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
         ).scalar_one()
         assert Decimal(str(stock.stock_value)) == Decimal("100")
+
+
+def test_aprobar_cierre_exige_autorizacion(entorno_contable_aislado):
+    """A user allowed to edit but not to authorize cannot post a closure."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        module = database.session.execute(select(Modules).filter_by(module="purchases")).scalar_one()
+        role = Roles(name="cierre-limitado", note="solo edición")
+        database.session.add(role)
+        database.session.flush()
+        database.session.add(
+            RolesAccess(rol_id=role.id, module_id=module.id, access=True, view=True, edit=True, approve=False)
+        )
+        limited = User(
+            id="limited",
+            user="limited",
+            name="Limitado",
+            password=b"x",
+            active=True,
+            company="cacao",
+            classification="user",
+        )
+        database.session.add(limited)
+        database.session.flush()
+        database.session.add_all(
+            [
+                RolesUser(user_id=limited.id, role_id=role.id, active=True),
+                UserCompanyAccess(user_id=limited.id, company_code="cacao"),
+            ]
+        )
+        admin = database.session.get(User, ids["actor_id"])
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        closure.created_by = str(admin.id)
+        database.session.commit()
+        closure_id = closure.id
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = limited.id
+            session["_fresh"] = True
+
+    response = client.post(f"/buying/import-landed-cost/{ids['landed_cost_id']}/closure/{closure_id}/approve")
+
+    assert response.status_code == 403
+    with env.app.app_context():
+        assert database.session.get(ImportLandedCostChargeClosure, closure_id).docstatus == 0
