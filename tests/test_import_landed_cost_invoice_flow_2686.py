@@ -1413,6 +1413,7 @@ def _flujo_cierre_contabilizado(
     invoice_currency: str = "NIO",
     invoice_exchange_rate: Decimal = Decimal("1"),
     sold_qty: Decimal = Decimal("0"),
+    post_invoice: bool = True,
 ) -> dict[str, str]:
     """Post a full receipt and its charge invoice to exercise closure reversal."""
     ids = _crear_flujo(env, con_recepcion=False)
@@ -1493,9 +1494,10 @@ def _flujo_cierre_contabilizado(
         invoice_item.base_amount = invoice_item.base_rate = quantize_currency_amount(
             invoice_amount * invoice_exchange_rate, invoice.base_currency
         )
-        with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
-            submit_document(invoice)
-        database.session.commit()
+        if post_invoice:
+            with audit_actor(actor.id, actor.name), approved_execution(invoice, actor.id):
+                submit_document(invoice)
+            database.session.commit()
         return {
             **ids,
             "actor_id": actor.id,
@@ -1993,3 +1995,40 @@ def test_detalle_muestra_costo_aplicado_y_pendiente(entorno_contable_aislado):
     assert "Parcial" in html
     assert "NIO 100.00" in html
     assert html.count("NIO 50.00") >= 2
+
+
+def test_cierre_reduce_costo_cuando_la_factura_es_menor(entorno_contable_aislado):
+    """A lower final invoice credits stock and clears the pending debit."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env, invoice_amount=Decimal("60"))
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert closure.adjustment_base_amount == Decimal("-40")
+        post_charge_closure(closure)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+        stock = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
+        ).scalar_one()
+        assert Decimal(str(stock.stock_value)) == Decimal("160")
+
+
+def test_cierre_de_cargo_confirmado_sin_factura_retira_el_costo(entorno_contable_aislado):
+    """A confirmed charge never invoiced is removed from stock without residual pending."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env, post_invoice=False)
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        assert closure.invoiced_base_amount == Decimal("0")
+        assert closure.adjustment_base_amount == Decimal("-100")
+        post_charge_closure(closure)
+        database.session.commit()
+        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+        stock = database.session.execute(
+            select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
+        ).scalar_one()
+        assert Decimal(str(stock.stock_value)) == Decimal("100")
