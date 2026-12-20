@@ -588,7 +588,7 @@ def _bank_transaction_currency_map(transactions: list[BankTransaction]) -> dict[
     rows = database.session.execute(
         database.select(BankAccount.id, BankAccount.currency).where(BankAccount.id.in_(account_ids))
     ).all()
-    return {account_id: currency for account_id, currency in rows}
+    return dict(rows)
 
 
 @bancos.route("/bank-reconciliation/<bank_account_id>")

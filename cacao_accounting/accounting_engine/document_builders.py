@@ -64,6 +64,10 @@ from cacao_accounting.tax_rule_service import resolve_item_category_ids
 from cacao_accounting.i18n import _
 from cacao_accounting.party_control_accounts import validate_party_control_account
 
+_MISSING_LANDED_COST_CLEARING_ACCOUNT = (
+    "Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía."
+)
+
 FALTA_LA_CUENTA_DE_INVENTARIO_PARA_UNA_LINEA_DE_ = "Falta la cuenta de inventario para una línea de recepción de compra."
 LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG = "La compañía requiere una moneda funcional configurada."
 
@@ -568,9 +572,7 @@ def _validated_landed_cost_pending_account(defaults: CompanyDefaultAccount | Non
     account_id = getattr(defaults, "landed_cost_pending_account_id", None)
     account = database.session.get(Accounts, account_id) if account_id else None
     if account is None or account.entity != company:
-        raise CalculationContextBuilderError(
-            _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
-        )
+        raise CalculationContextBuilderError(_(_MISSING_LANDED_COST_CLEARING_ACCOUNT))
     if not account.active or not account.enabled or account.group or account.account_type != "bridge":
         raise CalculationContextBuilderError(
             _("La cuenta de costos de importación pendientes debe ser una cuenta puente activa y de detalle.")
@@ -1180,9 +1182,7 @@ def _landed_cost_purchase_invoice_account_lines(
         charge = charges_by_id[charge_id]
         if _landed_cost_charge_is_capitalizable(charge):
             if pending_account is None:
-                raise CalculationContextBuilderError(
-                    _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
-                )
+                raise CalculationContextBuilderError(_(_MISSING_LANDED_COST_CLEARING_ACCOUNT))
             account_id = str(pending_account.id)
             party_id = None
         else:
@@ -1265,7 +1265,6 @@ def _landed_cost_adjustment_account_lines(
 def _landed_cost_planned_item_contexts(
     landed_items: list[ImportLandedCostItem],
     relation_by_landed_item: dict[str, DocumentRelation],
-    functional_currency: str,
     landed_cost: ImportLandedCost,
 ) -> list[ItemContext]:
     """Build functional-currency goods bases for the shipment allocation."""
@@ -1747,9 +1746,7 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
         # cuenta existente de la misma compañía antes de construir el GL.
         pending_account = database.session.get(Accounts, pending_account_id) if pending_account_id else None
         if pending_account is None or pending_account.entity != company:
-            raise CalculationContextBuilderError(
-                _("Falta la cuenta puente de costos de importación pendientes de facturar configurada para la compañía.")
-            )
+            raise CalculationContextBuilderError(_(_MISSING_LANDED_COST_CLEARING_ACCOUNT))
         if not pending_account.active or not pending_account.enabled or pending_account.group:
             raise CalculationContextBuilderError(_("La cuenta contable debe estar activa, habilitada y ser una cuenta hoja."))
         account_lines.append(

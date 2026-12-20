@@ -53,6 +53,8 @@ _UNIT_CODE_FK = "unit.code"
 _PROJECT_CODE_FK = "project.code"
 _PURCHASE_RECEIPT_ITEM_ID_FK = "purchase_receipt_item.id"
 _PURCHASE_INVOICE_ITEM_ID_FK = "purchase_invoice_item.id"
+_IMPORT_LANDED_COST_ID_FK = "import_landed_cost.id"
+_IMPORT_LANDED_COST_CHARGE_ID_FK = "import_landed_cost_charge.id"
 
 # ---------------------------------------------------------------------------------------
 # Recursos locales
@@ -2617,7 +2619,7 @@ class PurchaseReceipt(database.Model, DocBase):  # type: ignore[name-defined]
     )
     import_landed_cost_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
@@ -2722,7 +2724,7 @@ class PurchaseInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     )
     import_landed_cost_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
@@ -2805,7 +2807,7 @@ class PurchaseInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defin
     )
     import_landed_cost_charge_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost_charge.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_CHARGE_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=True,
         index=True,
     )
@@ -2872,7 +2874,7 @@ class ImportLandedCostItem(database.Model, BaseTabla):  # type: ignore[name-defi
     )
     import_landed_cost_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -2914,7 +2916,7 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     __table_args__ = (database.CheckConstraint(AMOUNT_NON_NEGATIVE_CHECK, name="ck_ilcc_amount_non_negative"),)
     import_landed_cost_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -2946,7 +2948,7 @@ class ImportLandedCostChargeTarget(database.Model, BaseTabla):  # type: ignore[n
     __table_args__ = (database.UniqueConstraint("charge_id", name="uq_import_landed_cost_charge_target_charge"),)
     charge_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost_charge.id", ondelete=FK_CASCADE, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_CHARGE_ID_FK, ondelete=FK_CASCADE, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
@@ -2964,7 +2966,7 @@ class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[na
     __tablename__ = "import_landed_cost_charge_closure"
     charge_id = database.Column(
         database.String(26),
-        database.ForeignKey("import_landed_cost_charge.id", ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        database.ForeignKey(_IMPORT_LANDED_COST_CHARGE_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
         nullable=False,
         index=True,
     )
