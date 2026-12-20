@@ -43,6 +43,7 @@ from cacao_accounting.database import (
     DocumentRelation,
     ImportLandedCost,
     ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
     ImportLandedCostChargeTarget,
     ImportLandedCostItem,
     Item,
@@ -364,13 +365,26 @@ def discard_landed_cost_estimate(order: PurchaseOrder, index: int, reason: str) 
     )
 
 
+def _landed_cost_allocation_details(allocation: LandedCostAllocation) -> list[dict[str, Any]]:
+    """Read one allocation's audit details without trusting historical JSON."""
+    try:
+        details = json.loads(allocation.allocation_detail_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(details, list):
+        return []
+    return [detail for detail in details if isinstance(detail, dict)]
+
+
 def landed_cost_applied_summary(
     landed_cost_id: str,
     company: str,
     charges: Sequence[ImportLandedCostCharge],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Summarize capitalized receipt shares and the pending future share per charge."""
-    rows = database.session.execute(
+    """Summarize receipt shares, later adjustments and the pending future share per charge."""
+    from cacao_accounting.contabilidad.posting_service import LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE
+
+    receipt_rows = database.session.execute(
         database.select(LandedCostAllocation, PurchaseReceipt)
         .join(PurchaseReceipt, PurchaseReceipt.id == LandedCostAllocation.document_id)
         .where(
@@ -381,16 +395,23 @@ def landed_cost_applied_summary(
         )
         .order_by(PurchaseReceipt.posting_date, PurchaseReceipt.id, LandedCostAllocation.id)
     ).all()
+    adjustment_rows = database.session.execute(
+        database.select(LandedCostAllocation, ImportLandedCostChargeClosure)
+        .join(ImportLandedCostChargeClosure, ImportLandedCostChargeClosure.id == LandedCostAllocation.document_id)
+        .join(ImportLandedCostCharge, ImportLandedCostCharge.id == ImportLandedCostChargeClosure.charge_id)
+        .where(
+            LandedCostAllocation.company == company,
+            LandedCostAllocation.document_type == LANDED_COST_INVOICE_ADJUSTMENT_VOUCHER_TYPE,
+            ImportLandedCostCharge.import_landed_cost_id == landed_cost_id,
+        )
+        .order_by(LandedCostAllocation.posting_date, LandedCostAllocation.id)
+    ).all()
     applied_by_charge: dict[str, Decimal] = {}
     applied_rows = []
-    for allocation, receipt in rows:
+    for allocation, receipt in receipt_rows:
         rate = Decimal(str(receipt.exchange_rate or "1"))
-        try:
-            details = json.loads(allocation.allocation_detail_json or "[]")
-        except (TypeError, json.JSONDecodeError):
-            details = []
         breakdown = []
-        for detail in details:
+        for detail in _landed_cost_allocation_details(allocation):
             charge_id = str(detail.get("source_rule_id") or "")
             amount = Decimal(str(detail.get("amount") or "0"))
             if charge_id and amount:
@@ -398,12 +419,34 @@ def landed_cost_applied_summary(
                 breakdown.append(f"{detail.get('concept') or charge_id}: {amount}")
         applied_rows.append(
             {
-                "receipt": receipt.document_no or receipt.id,
+                "origin": _("Prorrateo original"),
+                "reference": receipt.document_no or receipt.id,
                 "posting_date": receipt.posting_date,
                 "item_code": allocation.item_code,
                 "warehouse": allocation.warehouse,
                 "amount": Decimal(str(allocation.allocated_amount or "0")),
                 "currency": receipt.transaction_currency or "",
+                "breakdown": "; ".join(breakdown),
+            }
+        )
+    for allocation, closure in adjustment_rows:
+        breakdown = []
+        signed_amount = Decimal("0")
+        for detail in _landed_cost_allocation_details(allocation):
+            charge_id = str(detail.get("source_rule_id") or "")
+            amount = Decimal(str(detail.get("amount") or "0"))
+            if charge_id and amount:
+                signed_amount += amount
+                breakdown.append(f"{detail.get('concept') or charge_id}: {amount}")
+        applied_rows.append(
+            {
+                "origin": _("Ajuste posterior"),
+                "reference": closure.document_no or closure.id,
+                "posting_date": allocation.posting_date,
+                "item_code": allocation.item_code,
+                "warehouse": allocation.warehouse,
+                "amount": signed_amount,
+                "currency": closure.base_currency or "",
                 "breakdown": "; ".join(breakdown),
             }
         )

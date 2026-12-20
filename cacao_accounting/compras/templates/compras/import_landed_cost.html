@@ -94,6 +94,7 @@
 </div>
 
 <h5 class="mt-4 mb-2"><i class="bi bi-receipt me-1"></i> {{ _('Cargos') }}</h5>
+<p class="text-muted small mb-1">{{ _('Confirmado por:') }} {{ confirmed_by or _('Sin evidencia') }}</p>
 <div class="table-responsive">
   <table class="ca-table">
     <caption class="visually-hidden">{{ _('Cargos del costo de importacion') }}</caption>
@@ -199,7 +200,8 @@
   <table class="ca-table">
     <thead>
       <tr>
-        <th scope="col">{{ _('Recepción') }}</th>
+        <th scope="col">{{ _('Origen') }}</th>
+        <th scope="col">{{ _('Referencia') }}</th>
         <th scope="col">{{ _('Fecha') }}</th>
         <th scope="col">{{ _('Artículo') }}</th>
         <th scope="col">{{ _('Bodega') }}</th>
@@ -210,7 +212,8 @@
     <tbody>
       {% for row in applied_rows %}
       <tr>
-        <td>{{ row.receipt }}</td>
+        <td>{{ row.origin }}</td>
+        <td>{{ row.reference }}</td>
         <td>{{ row.posting_date }}</td>
         <td>{{ row.item_code }}</td>
         <td>{{ row.warehouse }}</td>
@@ -232,7 +235,7 @@
       <tr>
         <th scope="col">{{ _('Concepto') }}</th>
         <th scope="col">{{ _('Confirmado') }}</th>
-        <th scope="col">{{ _('Aplicado') }}</th>
+        <th scope="col">{{ _('Aplicado en recepciones') }}</th>
         <th scope="col">{{ _('Pendiente de recibir') }}</th>
       </tr>
     </thead>

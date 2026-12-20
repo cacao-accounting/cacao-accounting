@@ -1985,6 +1985,10 @@ def test_detalle_muestra_costo_aplicado_y_pendiente(entorno_contable_aislado):
         invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
         with audit_actor(admin.id, admin.name), approved_execution(invoice, admin.id):
             submit_document(invoice)
+        from cacao_accounting.audit_trail_service import log_submit
+
+        with audit_actor(admin.id, "Admin QA"):
+            log_submit(database.session.get(ImportLandedCost, ids["landed_cost_id"]))
         database.session.commit()
         client = env.app.test_client()
         with client.session_transaction() as session:
@@ -1996,10 +2000,33 @@ def test_detalle_muestra_costo_aplicado_y_pendiente(entorno_contable_aislado):
     assert "Costo aplicado en recepciones" in html
     assert "Resumen por cargo" in html
     assert "Facturas del cargo" in html
+    assert "Admin QA" in html
     assert f"/buying/purchase-invoice/{ids['invoice_id']}" in html
     assert "Parcial" in html
     assert "NIO 100.00" in html
     assert html.count("NIO 50.00") >= 2
+
+
+def test_detalle_distingue_prorrateo_original_y_ajuste_posterior(entorno_contable_aislado):
+    """The applied cost table separates receipt proration from closure adjustments."""
+    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+
+    env = entorno_contable_aislado
+    ids = _flujo_cierre_contabilizado(env)
+    with env.app.app_context():
+        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        post_charge_closure(closure)
+        database.session.commit()
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(admin.id)
+            session["_auth_version"] = admin.auth_version
+            session["_fresh"] = True
+    html = client.get(f"/buying/import-landed-cost/{ids['landed_cost_id']}").get_data(as_text=True)
+
+    assert "Prorrateo original" in html
+    assert "Ajuste posterior" in html
 
 
 def test_cierre_reduce_costo_cuando_la_factura_es_menor(entorno_contable_aislado):

@@ -4215,6 +4215,19 @@ def compras_import_landed_cost(landed_cost_id: str):
         .all()
     )
     applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
+    from cacao_accounting.database import AuditTrail
+
+    approval_event = database.session.execute(
+        database.select(AuditTrail)
+        .where(
+            AuditTrail.document_type == "import_landed_cost",
+            AuditTrail.document_id == registro.id,
+            AuditTrail.action == "submitted",
+        )
+        .order_by(AuditTrail.timestamp.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    confirmed_by = (approval_event.actor_name or approval_event.actor_user_id) if approval_event else None
     closures_by_charge: dict[str, list] = {}
     for closure in closures:
         closures_by_charge.setdefault(str(closure.charge_id), []).append(closure)
@@ -4229,6 +4242,7 @@ def compras_import_landed_cost(landed_cost_id: str):
         invoice_view=invoice_view,
         applied_rows=applied_rows,
         applied_summary=applied_summary,
+        confirmed_by=confirmed_by,
         closures_by_charge=closures_by_charge,
         today=date.today(),
         titulo=titulo,
