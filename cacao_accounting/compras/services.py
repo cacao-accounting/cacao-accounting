@@ -46,6 +46,7 @@ from cacao_accounting.database import (
     ImportLandedCostChargeTarget,
     ImportLandedCostItem,
     Item,
+    LandedCostAllocation,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -328,6 +329,64 @@ def compare_landed_cost_amounts(
     for item, invoice, charge in invoices:
         add(charge.concept, invoice.transaction_currency or currency, "billed", item.amount)
     return list(totals.values())
+
+
+def landed_cost_applied_summary(
+    landed_cost_id: str,
+    company: str,
+    charges: Sequence[ImportLandedCostCharge],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Summarize capitalized receipt shares and the pending future share per charge."""
+    rows = database.session.execute(
+        database.select(LandedCostAllocation, PurchaseReceipt)
+        .join(PurchaseReceipt, PurchaseReceipt.id == LandedCostAllocation.document_id)
+        .where(
+            LandedCostAllocation.company == company,
+            LandedCostAllocation.document_type == "purchase_receipt",
+            PurchaseReceipt.import_landed_cost_id == landed_cost_id,
+            PurchaseReceipt.company == company,
+        )
+        .order_by(PurchaseReceipt.posting_date, PurchaseReceipt.id, LandedCostAllocation.id)
+    ).all()
+    applied_by_charge: dict[str, Decimal] = {}
+    applied_rows = []
+    for allocation, receipt in rows:
+        rate = Decimal(str(receipt.exchange_rate or "1"))
+        try:
+            details = json.loads(allocation.allocation_detail_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            details = []
+        breakdown = []
+        for detail in details:
+            charge_id = str(detail.get("source_rule_id") or "")
+            amount = Decimal(str(detail.get("amount") or "0"))
+            if charge_id and amount:
+                applied_by_charge[charge_id] = applied_by_charge.get(charge_id, Decimal("0")) + amount * rate
+                breakdown.append(f"{detail.get('concept') or charge_id}: {amount}")
+        applied_rows.append(
+            {
+                "receipt": receipt.document_no or receipt.id,
+                "posting_date": receipt.posting_date,
+                "item_code": allocation.item_code,
+                "warehouse": allocation.warehouse,
+                "amount": Decimal(str(allocation.allocated_amount or "0")),
+                "currency": receipt.transaction_currency or "",
+                "breakdown": "; ".join(breakdown),
+            }
+        )
+    summary = []
+    for charge in charges:
+        confirmed = Decimal(str(charge.base_amount if charge.base_amount is not None else charge.amount or "0"))
+        applied = applied_by_charge.get(str(charge.id), Decimal("0"))
+        summary.append(
+            {
+                "concept": charge.concept,
+                "confirmed": confirmed,
+                "applied": applied,
+                "pending": max(confirmed - applied, Decimal("0")),
+            }
+        )
+    return applied_rows, summary
 
 
 def _parse_date(value: str | None) -> date | None:

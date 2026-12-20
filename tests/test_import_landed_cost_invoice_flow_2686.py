@@ -1967,3 +1967,29 @@ def test_cierre_lo_aprueba_un_usuario_distinto(entorno_contable_aislado):
     assert "usuario distinto" in response.get_data(as_text=True)
     with env.app.app_context():
         assert database.session.get(ImportLandedCostChargeClosure, closure_id).docstatus == 0
+
+
+def test_detalle_muestra_costo_aplicado_y_pendiente(entorno_contable_aislado):
+    """The shipment view shows the applied receipt share and what remains future."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=True)
+    with env.app.app_context():
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        with audit_actor(admin.id, admin.name), approved_execution(invoice, admin.id):
+            submit_document(invoice)
+        database.session.commit()
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(admin.id)
+            session["_auth_version"] = admin.auth_version
+            session["_fresh"] = True
+    html = client.get(f"/buying/import-landed-cost/{ids['landed_cost_id']}").get_data(as_text=True)
+
+    assert "Costo aplicado en recepciones" in html
+    assert "Resumen por cargo" in html
+    assert "Facturas del cargo" in html
+    assert f"/buying/purchase-invoice/{ids['invoice_id']}" in html
+    assert "Parcial" in html
+    assert "NIO 100.00" in html
+    assert html.count("NIO 50.00") >= 2

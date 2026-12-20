@@ -4134,7 +4134,11 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 @login_required
 def compras_import_landed_cost(landed_cost_id: str):
     """Detalle de un costo de importacion."""
-    from cacao_accounting.compras.services import compare_landed_cost_amounts, parse_landed_cost_estimates
+    from cacao_accounting.compras.services import (
+        compare_landed_cost_amounts,
+        landed_cost_applied_summary,
+        parse_landed_cost_estimates,
+    )
 
     registro = database.session.get(ImportLandedCost, landed_cost_id)
     if not registro:
@@ -4163,6 +4167,21 @@ def compras_import_landed_cost(landed_cost_id: str):
         registro.transaction_currency or "",
         confirmed=registro.docstatus == 1,
     )
+    invoice_view = [
+        {
+            "invoice_id": str(invoice.id),
+            "invoice_no": invoice.document_no or invoice.id,
+            "supplier": invoice.supplier_name or invoice.supplier_id,
+            "posting_date": invoice.posting_date,
+            "charge_id": str(charge.id),
+            "charge": charge.concept,
+            "item": item.item_name or item.item_code,
+            "amount": item.amount,
+            "currency": invoice.transaction_currency or "",
+            "exchange_rate": invoice.exchange_rate,
+        }
+        for item, invoice, charge in invoice_rows
+    ]
     closures = (
         database.session.execute(
             database.select(ImportLandedCostChargeClosure)
@@ -4173,6 +4192,7 @@ def compras_import_landed_cost(landed_cost_id: str):
         .scalars()
         .all()
     )
+    applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
     closures_by_charge: dict[str, list] = {}
     for closure in closures:
         closures_by_charge.setdefault(str(closure.charge_id), []).append(closure)
@@ -4184,6 +4204,9 @@ def compras_import_landed_cost(landed_cost_id: str):
         items=items,
         cargos=cargos,
         comparison=comparison,
+        invoice_view=invoice_view,
+        applied_rows=applied_rows,
+        applied_summary=applied_summary,
         closures_by_charge=closures_by_charge,
         today=date.today(),
         titulo=titulo,
@@ -4242,7 +4265,10 @@ def compras_import_landed_cost_closure_approve(landed_cost_id: str, closure_id: 
             getattr(current_user, "id", None)
         ):
             raise ValueError(_("El cierre debe ser aprobado por un usuario distinto de quien lo preparó."))
-        post_charge_closure(closure)
+        from cacao_accounting.internal_control_service import audit_actor
+
+        with audit_actor(getattr(current_user, "id", None), current_user.name or current_user.user):
+            post_charge_closure(closure)
         database.session.commit()
         flash(_("Cierre de facturación contabilizado correctamente."), "success")
     except ValueError as exc:
@@ -4367,8 +4393,11 @@ def compras_import_landed_cost_submit(landed_cost_id: str):
 
         if ApprovalEngine.handle_submission(registro, current_user, "Costo de importacion"):
             return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
-        submit_document(registro)  # type: ignore[misc]
-        log_submit(registro)
+        from cacao_accounting.internal_control_service import audit_actor
+
+        with audit_actor(getattr(current_user, "id", None), current_user.name or current_user.user):
+            submit_document(registro)  # type: ignore[misc]
+            log_submit(registro)
         database.session.commit()
     except PostingError as exc:  # type: ignore[misc]
         database.session.rollback()

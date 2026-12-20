@@ -154,6 +154,101 @@
   </table>
 </div>
 
+<h5 class="mt-4 mb-2">{{ _('Facturas del cargo') }}</h5>
+{% if invoice_view %}
+<div class="table-responsive">
+  <table class="ca-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Factura') }}</th>
+        <th scope="col">{{ _('Proveedor') }}</th>
+        <th scope="col">{{ _('Fecha') }}</th>
+        <th scope="col">{{ _('Cargo') }}</th>
+        <th scope="col">{{ _('Línea') }}</th>
+        <th scope="col">{{ _('Monto') }}</th>
+        <th scope="col">{{ _('Moneda') }}</th>
+        <th scope="col">{{ _('Tasa') }}</th>
+        <th scope="col">{{ _('Estado') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in invoice_view %}
+      {% set posted = closures_by_charge.get(row.charge_id, []) | selectattr('docstatus', 'equalto', 1) | list %}
+      <tr>
+        <td><a href="{{ url_for('compras.compras_factura_compra', invoice_id=row.invoice_id) }}">{{ row.invoice_no }}</a></td>
+        <td>{{ row.supplier }}</td>
+        <td>{{ row.posting_date }}</td>
+        <td>{{ row.charge }}</td>
+        <td>{{ row.item }}</td>
+        <td>{{ row.amount }}</td>
+        <td>{{ row.currency }}</td>
+        <td>{{ row.exchange_rate }}</td>
+        <td>{{ _('Cerrada') if posted else _('Parcial') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="text-muted">{{ _('Sin facturas contabilizadas del cargo.') }}</p>
+{% endif %}
+
+<h5 class="mt-4 mb-2">{{ _('Costo aplicado en recepciones') }}</h5>
+{% if applied_rows %}
+<div class="table-responsive">
+  <table class="ca-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Recepción') }}</th>
+        <th scope="col">{{ _('Fecha') }}</th>
+        <th scope="col">{{ _('Artículo') }}</th>
+        <th scope="col">{{ _('Bodega') }}</th>
+        <th scope="col">{{ _('Monto aplicado') }}</th>
+        <th scope="col">{{ _('Desglose') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in applied_rows %}
+      <tr>
+        <td>{{ row.receipt }}</td>
+        <td>{{ row.posting_date }}</td>
+        <td>{{ row.item_code }}</td>
+        <td>{{ row.warehouse }}</td>
+        <td>{{ format_money_with_currency(row.amount, row.currency) }}</td>
+        <td>{{ row.breakdown }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="text-muted">{{ _('Sin recepciones contabilizadas.') }}</p>
+{% endif %}
+
+<h5 class="mt-4 mb-2">{{ _('Resumen por cargo') }}</h5>
+<div class="table-responsive">
+  <table class="ca-table">
+    <thead>
+      <tr>
+        <th scope="col">{{ _('Concepto') }}</th>
+        <th scope="col">{{ _('Confirmado') }}</th>
+        <th scope="col">{{ _('Aplicado') }}</th>
+        <th scope="col">{{ _('Pendiente de recibir') }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in applied_summary %}
+      <tr>
+        <td>{{ row.concept }}</td>
+        <td>{{ format_money_with_currency(row.confirmed, registro.base_currency) }}</td>
+        <td>{{ format_money_with_currency(row.applied, registro.base_currency) }}</td>
+        <td>{{ format_money_with_currency(row.pending, registro.base_currency) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
 {% if comparison %}
 <h5 class="mt-4 mb-2">{{ _('Presupuesto, confirmado y facturado') }}</h5>
 <div class="table-responsive">
