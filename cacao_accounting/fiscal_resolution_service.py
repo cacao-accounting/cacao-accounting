@@ -562,6 +562,8 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
     if has_negative_tax_amounts(base_amount, rate, amount):
         raise FiscalResolutionError(negative_manual_tax_amount_message())
     concept = str(raw_line.get("concept") or raw_line.get("name") or f"rule_{order}")
+    raw_base_amount = raw_line.get("base_amount")
+    has_captured_base = raw_base_amount is not None and str(raw_base_amount).strip() != ""
     return TaxRuleContext(
         rule_id=rule_id or f"MANUAL-{order:03}",
         name=concept,
@@ -571,11 +573,7 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
         rate=rate,
         amount=amount,
         base_amount=base_amount,
-        base_mode=(
-            "manual"
-            if raw_line.get("base_amount") is not None and not raw_line.get("base_mode")
-            else str(raw_line.get("base_mode") or "goods")
-        ),
+        base_mode="manual" if has_captured_base else str(raw_line.get("base_mode") or "goods"),
         include_concepts=unique_concepts(raw_line.get("include_concepts") or []),
         exclude_concepts=unique_concepts(raw_line.get("exclude_concepts") or []),
         order=order,

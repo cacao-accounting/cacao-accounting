@@ -115,6 +115,7 @@ def test_preview_y_snapshot_respetan_base_capturada_por_linea_manual(fiscal_dupl
             "concept": "IVA gravado",
             "type": "tax",
             "calculation_method": "percentage",
+            "base_mode": "goods",
             "base_amount": "100",
             "rate": "15",
             "amount": "15",
@@ -125,6 +126,7 @@ def test_preview_y_snapshot_respetan_base_capturada_por_linea_manual(fiscal_dupl
             "concept": "Exento",
             "type": "tax",
             "calculation_method": "percentage",
+            "base_mode": "goods",
             "base_amount": "200",
             "rate": "0",
             "amount": "0",
@@ -135,6 +137,7 @@ def test_preview_y_snapshot_respetan_base_capturada_por_linea_manual(fiscal_dupl
             "concept": "Tasa cero",
             "type": "tax",
             "calculation_method": "percentage",
+            "base_mode": "goods",
             "base_amount": "300",
             "rate": "0",
             "amount": "0",
@@ -172,6 +175,32 @@ def test_preview_y_snapshot_respetan_base_capturada_por_linea_manual(fiscal_dupl
     assert [line.base_amount for line in persisted] == [Decimal("100"), Decimal("200"), Decimal("300")]
     assert [line.amount for line in persisted] == [Decimal("15"), Decimal("0"), Decimal("0")]
     assert summary.grand_total == Decimal("615")
+
+
+def test_linea_manual_sin_base_capturada_conserva_base_de_mercaderia(fiscal_duplicados):
+    """Una línea manual heredada sin base usa el total de mercadería como antes."""
+    from cacao_accounting.fiscal_preview_service import fiscal_preview
+
+    payload = _payload(
+        [
+            {
+                "source_rule_id": "MANUAL-SIN-BASE",
+                "manual": True,
+                "concept": "IVA legacy",
+                "type": "tax",
+                "calculation_method": "percentage",
+                "rate": "15",
+                "amount": "30",
+            }
+        ]
+    )
+    payload["lines"] = [{"qty": "1", "rate": "100", "amount": "100"}, {"qty": "1", "rate": "100", "amount": "100"}]
+
+    with fiscal_duplicados.app_context():
+        result = fiscal_preview(payload)
+
+    assert Decimal(result["summary"]["document_tax_total"]) == Decimal("30")
+    assert Decimal(result["tax_lines"][0]["base_amount"]) == Decimal("200")
 
 
 def test_total_persistible_rechaza_identificadores_duplicados(fiscal_duplicados):

@@ -1014,6 +1014,7 @@
             type: line.type || 'tax',
             calculation_method: line.calculation_method || 'percentage',
             base_mode: line.base_mode || 'goods',
+            base_amount: toCurrencyString(line.base_amount, 4),
             include_concepts: line.include_concepts || [],
             exclude_concepts: line.exclude_concepts || [],
             rate: toCurrencyString(line.rate, 4),

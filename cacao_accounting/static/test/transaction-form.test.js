@@ -783,7 +783,7 @@ describe('transaction-form', function () {
     component.taxCharges.summary = { subtotal: '100', document_tax_total: '15', grand_total: '115' };
     component.taxCharges.lines = [
       { concept: 'Old computed tax', amount: 15, manual: false },
-      { concept: 'Manual freight', amount: 3, manual: true, type: 'charge' },
+      { concept: 'Manual freight', amount: 3, manual: true, type: 'charge', base_amount: 40 },
     ];
 
     await component.fetchTaxPreview();
@@ -795,6 +795,7 @@ describe('transaction-form', function () {
     assert.strictEqual(component.taxCharges.summary.grand_total, '103');
     assert.strictEqual(component.taxCharges.loading, false);
     assert.deepStrictEqual(component.mapTaxLinesToPayload().map((line) => line.concept), ['Manual freight']);
+    assert.strictEqual(component.mapTaxLinesToPayload()[0].base_amount, '40');
   });
 
   it('adds manual tax or charge lines and updates fiscal totals', function () {
