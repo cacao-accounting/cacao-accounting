@@ -271,3 +271,10 @@ Esta política fue aprobada por la persona responsable durante la investigación
   enfocarla con teclado muestra las etiquetas temporalmente. El ajuste solo dura mientras la página está abierta.
   En móvil se conserva el menú colapsable existente.
 
+
+## SonarCloud issues (2026-12-19)
+- Consulta publica de SonarCloud devolvio 14 issues OPEN en el proyecto.
+- Deduplicados en compras y ventas los literales de idempotencia y descuento; el auditor de indices se dividio para reducir complejidad y smart-select usa encadenamiento opcional.
+- La ruta de serie contable retorna abort(404) explicitamente para cortar el acceso a la serie ausente.
+- Las rutas de cash forecast ya usan safe_internal_redirect_path; los tests de seguridad lo verifican. El issue S930 apunta a una llamada que no existe en el codigo actual.
+- Pruebas dirigidas: 143 pytest pasaron; 48 tests JavaScript pasaron. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. Pylint conserva hallazgos preexistentes en modulos grandes y en el bootstrap del script.

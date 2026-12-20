@@ -267,6 +267,11 @@ DOCUMENT_REQUIRES_LINE_MSG = _l("El documento requiere al menos una línea.")
 
 SOLICITUD_CANCELACION_PENDIENTE_MSG = _l("Solicitud de cancelación enviada para aprobación (Pendiente de Cancelación).")
 
+_IDEMPOTENCY_KEY_LENGTH_ERROR = _l("La clave de idempotencia debe contener entre 1 y 128 caracteres.")
+_IDEMPOTENCY_KEY_REUSE_ERROR = _l("La clave de idempotencia ya se usó con datos distintos.")
+_IDEMPOTENCY_CREATED_PREFIX = "created|"
+_MUTUALLY_EXCLUSIVE_DISCOUNT_ERROR = _l("Indique descuento por porcentaje o por importe, no ambos.")
+
 
 def _sales_logistics_values(source: Any = None, form: Any = None) -> dict[str, Any]:
     """Obtiene los datos logísticos comerciales desde un origen o formulario."""
@@ -1215,7 +1220,7 @@ def _form_line_discount(
     if percentage < 0 or percentage > 100 or amount < 0:
         raise ValueError(_("El descuento de línea debe estar entre 0% y 100% y no puede ser negativo."))
     if percentage and amount:
-        raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
+        raise ValueError(str(_MUTUALLY_EXCLUSIVE_DISCOUNT_ERROR))
     if percentage:
         from cacao_accounting.currency_precision import quantize_currency_amount
 
@@ -2257,7 +2262,7 @@ def _create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     order_id = _required_delivery_mcp_text(payload.get("sales_order_id"), "sales_order_id", maximum=26)
     posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
@@ -2275,10 +2280,10 @@ def _create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_d_n_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_delivery_note(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     values: dict[str, Any] = {
         "company": company,
         "from_order": order_id,
@@ -2295,7 +2300,7 @@ def _create_delivery_note_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
         note.created_by = user_id
         note.modified_by = user_id
         log_create(note, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
-        set_config_value(config_key, f"created|{note.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{note.id}|{fingerprint}")
         database.session.flush()
         database.session.commit()
     return _mcp_delivery_note_result(note)
@@ -2408,7 +2413,7 @@ def _existing_mcp_delivery_note(reservation: str, fingerprint: str) -> dict[str,
     """Return an earlier delivery draft only for an identical request."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     note = database.session.get(DeliveryNote, parts[1])
     if note is None:
         raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
@@ -2439,7 +2444,7 @@ def _create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     delivery_id = _required_delivery_mcp_text(payload.get("delivery_note_id"), "delivery_note_id", maximum=26)
     posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
@@ -2457,10 +2462,10 @@ def _create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_s_i_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_sales_invoice(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     source = database.session.get(DeliveryNote, delivery_id)
     if source is None or source.docstatus != 1 or source.is_return or source.company != company:
         raise ValueError(
@@ -2482,7 +2487,7 @@ def _create_sales_invoice_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
         invoice.created_by = user_id
         invoice.modified_by = user_id
         log_create(invoice, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
-        set_config_value(config_key, f"created|{invoice.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{invoice.id}|{fingerprint}")
         database.session.flush()
         database.session.commit()
     return _mcp_sales_invoice_result(invoice)
@@ -2586,7 +2591,7 @@ def _existing_mcp_sales_invoice(reservation: str, fingerprint: str) -> dict[str,
     """Return a prior sales invoice only when actor and request match."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     invoice = database.session.get(SalesInvoice, parts[1])
     if invoice is None:
         raise ValueError(_("La solicitud de creación ya fue consumida; contacte a un administrador."))
@@ -3138,7 +3143,7 @@ def _create_sales_request_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     posting_date_text = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
     currency = _required_delivery_mcp_text(payload.get("transaction_currency"), "transaction_currency", maximum=3)
@@ -3160,10 +3165,10 @@ def _create_sales_request_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_s_r_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_sales_request(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
 
     posting_date = _parse_date(posting_date_text)
     if posting_date is None:
@@ -3196,7 +3201,7 @@ def _create_sales_request_draft_via_mcp(payload: Mapping[str, Any], *, idempoten
         total_qty, total = _save_sales_request_items(request_document.id, form_values)
         _set_sales_document_totals(request_document, total)
         log_create(request_document, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
-        set_config_value(config_key, f"created|{request_document.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{request_document.id}|{fingerprint}")
         database.session.commit()
     return _mcp_sales_request_result(request_document, total_qty)
 
@@ -3211,7 +3216,7 @@ def _normalize_sales_request_line(line: Any) -> dict[str, Any]:
         raise ValueError(_("El descuento porcentual no puede superar el 100%."))
     discount_amount = coerce_decimal(line.get("discount_amount", 0), "discount_amount", non_negative=True)
     if percentage and discount_amount:
-        raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
+        raise ValueError(str(_MUTUALLY_EXCLUSIVE_DISCOUNT_ERROR))
     return {
         "item_code": _required_delivery_mcp_text(line.get("item_code"), "item_code", maximum=26),
         "qty": str(coerce_decimal(line.get("qty"), "cantidad", positive=True)),
@@ -3261,7 +3266,7 @@ def _existing_mcp_sales_request(reservation: str, fingerprint: str) -> dict[str,
     """Return an earlier sales request only for an identical retry."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     document = database.session.get(SalesRequest, parts[1])
     if document is None:
         raise ValueError(_("El pedido de venta asociado a la clave ya no existe."))
@@ -3301,7 +3306,7 @@ def _create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency
     if not user_id or not getattr(current_user, "is_authenticated", False):
         abort(403)
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
-        raise ValueError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_LENGTH_ERROR))
     company = _required_delivery_mcp_text(payload.get("company_id"), "company_id", maximum=10)
     customer_id = _required_delivery_mcp_text(payload.get("customer_id"), "customer_id", maximum=26)
     posting_date = _required_delivery_mcp_text(payload.get("posting_date"), "posting_date", maximum=10)
@@ -3323,10 +3328,10 @@ def _create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency
     key_digest = sha256(f"{user_id}\0{company}\0{idempotency_key}".encode()).hexdigest()[:40]
     config_key = f"mcp_s_o_{key_digest}"
     reservation = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
-    if reservation.startswith("created|"):
+    if reservation.startswith(_IDEMPOTENCY_CREATED_PREFIX):
         return _existing_mcp_sales_order(reservation, fingerprint)
     if reservation != f"pending|{fingerprint}":
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     parsed_date = _parse_date(posting_date)
     if parsed_date is None:
         raise ValueError(_("La fecha de la orden de venta debe ser válida."))
@@ -3344,7 +3349,7 @@ def _create_sales_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency
         order.created_by = user_id
         order.modified_by = user_id
         log_create(order, comment=f"source=mcp; operation=create_draft; idempotency_sha256={key_digest}")
-        set_config_value(config_key, f"created|{order.id}|{fingerprint}")
+        set_config_value(config_key, f"{_IDEMPOTENCY_CREATED_PREFIX}{order.id}|{fingerprint}")
         database.session.flush()
         database.session.commit()
     return _mcp_sales_order_result(order)
@@ -3372,7 +3377,7 @@ def _existing_mcp_sales_order(reservation: str, fingerprint: str) -> dict[str, A
     """Return a prior order draft for an identical idempotent retry."""
     parts = reservation.split("|", 2)
     if len(parts) != 3 or parts[2] != fingerprint:
-        raise ValueError(_("La clave de idempotencia ya se usó con datos distintos."))
+        raise ValueError(str(_IDEMPOTENCY_KEY_REUSE_ERROR))
     order = database.session.get(SalesOrder, parts[1])
     if order is None:
         raise ValueError(_("La orden de venta asociada a la clave de idempotencia ya no existe."))
@@ -3468,7 +3473,7 @@ def _structured_line_discount(
     if percentage < 0 or percentage > 100 or amount < 0:
         raise ValueError(_("El descuento de línea debe estar entre 0% y 100% y no puede ser negativo."))
     if percentage and amount:
-        raise ValueError(_("Indique descuento por porcentaje o por importe, no ambos."))
+        raise ValueError(str(_MUTUALLY_EXCLUSIVE_DISCOUNT_ERROR))
     if percentage:
         from cacao_accounting.currency_precision import quantize_currency_amount
 

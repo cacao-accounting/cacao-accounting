@@ -248,7 +248,7 @@ def _enforce_counter_series_scope(naming_series_id: str | None, company: str | N
 
     serie = database.session.get(NamingSeries, naming_series_id)
     if serie is None:
-        abort(404)
+        return abort(404)
     if serie.company and serie.company != company:
         abort(403)
 
