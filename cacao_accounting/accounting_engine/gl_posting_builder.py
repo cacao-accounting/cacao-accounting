@@ -82,7 +82,14 @@ def _rounding_entries_if_needed(
         return []
 
     source_difference = sum((line.debit - line.credit for line in proforma.lines), Decimal("0"))
-    if source_difference != 0:
+    try:
+        source_difference_at_book_precision = quantize_money(
+            source_difference,
+            currency_decimals(ledger_context.company_currency),
+        )
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+    if source_difference_at_book_precision != 0:
         raise PostingError(_("El asiento pro-forma no balancea antes de cuantizarlo."))  # type: ignore[misc]
 
     quantized_line_count = sum(1 for line in proforma.lines if line.debit or line.credit)

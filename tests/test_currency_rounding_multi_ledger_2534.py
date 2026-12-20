@@ -92,6 +92,69 @@ def test_final_book_currency_residual_uses_rounding_account(entorno_contable_ais
         assert result[0].company_currency == "USD"
 
 
+def test_infinitesimal_source_residual_rounds_at_book_precision(entorno_contable_aislado):
+    """A decimal division residue below book precision does not block rounding."""
+    env = entorno_contable_aislado
+    with env.app.app_context():
+        rounding = Accounts(
+            entity="cacao",
+            code=f"RND{uuid4().hex[:6].upper()}",
+            name="Ajuste de redondeo",
+            classification="expense",
+            account_type="expense",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(rounding)
+        database.session.flush()
+        context = CalculationContext(
+            company_id="cacao",
+            document_type="purchase_receipt",
+            event_type="purchase_receipt_confirmed",
+            transaction_direction="purchase",
+            transaction_date=date(2026, 5, 15),
+            posting_date=date(2026, 5, 15),
+            party_type="supplier",
+            party_id="party-test",
+            currency="NIO",
+            company_currency="NIO",
+            references=AccountingReferences(custom_references={"default_rounding_account_id": rounding.id}),
+        )
+        ledger = LedgerContext(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            ledger_id=str(env.book_secondary.id),
+            voucher_type="purchase_receipt",
+            voucher_id=uuid4().hex[:26],
+            document_no="ROUNDING-EPSILON",
+            naming_series_id=None,
+            accounting_period_id=None,
+            fiscal_year_id=None,
+            transaction_currency="NIO",
+            company_currency="USD",
+            document_base_currency="NIO",
+            exchange_rate=Decimal("1") / Decimal("36"),
+            document_remarks=None,
+        )
+        proforma = JournalEntryProforma(
+            lines=[
+                JournalEntryLineProforma(account_id="debit", debit=Decimal("1")),
+                JournalEntryLineProforma(account_id="credit", credit=Decimal("1.00000000000000000000000001")),
+            ]
+        )
+        result = _rounding_entries_if_needed(
+            [GLEntry(debit=Decimal("1.00"), credit=Decimal("0.99"))],
+            proforma,
+            context,
+            ledger,
+        )
+
+    assert len(result) == 1
+    assert result[0].account_id == rounding.id
+    assert result[0].credit == Decimal("0.01")
+
+
 def test_material_book_imbalance_is_not_hidden_by_rounding(entorno_contable_aislado):
     """A difference larger than the line rounding bound must still fail."""
     env = entorno_contable_aislado
