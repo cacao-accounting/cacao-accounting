@@ -1929,8 +1929,14 @@ def caja_chica_gasto_nuevo():
     formulario.company.choices = companies
     fondos = _obtener_fondos_compania()
     formulario.petty_cash_id.choices = [(f.id, f"{f.company} - {f.name}") for f in fondos]
-    from cacao_accounting.database import TaxRule
+    from cacao_accounting.database import Currency, TaxRule
 
+    formulario.transaction_currency.choices = [("", _("Moneda del fondo"))] + [
+        (currency.code, f"{currency.code} - {currency.name}")
+        for currency in database.session.execute(
+            database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)
+        ).scalars()
+    ]
     formulario.withholding_rule_id.choices = [("", "")] + [
         (str(rule.id), f"{rule.company} - {rule.name}")
         for rule in database.session.execute(
@@ -2008,6 +2014,8 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
                 naming_series_id=request.form.get("naming_series") or None,
                 overdraft_reason=request.form.get("overdraft_reason") or None,
                 withholding_tax_rule_id=request.form.get("withholding_rule_id") or None,
+                transaction_currency=request.form.get("transaction_currency") or None,
+                exchange_rate=(_form_decimal("exchange_rate", "0") if request.form.get("exchange_rate") else None),
                 tax_lines=_tax_lines_from_form(),
             ),
         )

@@ -30447,3 +30447,18 @@ msgstr "Tax lines must match the expense amount."
 
 msgid "La base o la tasa de la línea fiscal no es válida."
 msgstr "The tax line base or rate is not valid."
+
+msgid "Moneda del gasto"
+msgstr "Expense currency"
+
+msgid "Moneda del fondo"
+msgstr "Fund currency"
+
+msgid "Automática si se deja vacía"
+msgstr "Automatic when left empty"
+
+msgid "Las líneas fiscales no se pueden combinar con un gasto en otra moneda."
+msgstr "Tax lines cannot be combined with an expense in another currency."
+
+msgid "Las líneas fiscales no se pueden combinar con una rendición multilínea."
+msgstr "Tax lines cannot be combined with a multi-line rendition."

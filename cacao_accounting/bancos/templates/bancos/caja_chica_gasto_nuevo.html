@@ -77,6 +77,14 @@
       <input class="form-control form-control-sm" type="text" id="pc_currency" readonly>
     </div>
     <div class="col-md-4">
+      <label class="form-label" for="transaction_currency">{{ _('Moneda del gasto') }}</label>
+      {{ form.transaction_currency(class="form-select form-select-sm", id="transaction_currency") }}
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="exchange_rate">{{ _('Tasa de cambio') }}</label>
+      <input class="form-control form-control-sm" type="number" step="0.000000001" min="0" name="exchange_rate" id="exchange_rate" value="{{ form.exchange_rate.data or request.form.get('exchange_rate', '') }}" placeholder="{{ _('Automática si se deja vacía') }}">
+    </div>
+    <div class="col-md-4">
       <label class="form-label" for="posting_date">{{ _('Fecha') }}</label>
       <input class="form-control form-control-sm" type="date" name="posting_date" id="posting_date" value="{{ form.posting_date.data or '' }}">
     </div>

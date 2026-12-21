@@ -15,7 +15,16 @@ from cacao_accounting.bancos.services import (
     create_petty_cash_expense,
     petty_cash_pending_replenishment_total,
 )
-from cacao_accounting.database import Accounts, Book, CostCenter, GLEntry, PettyCashAccount, User, database
+from cacao_accounting.database import (
+    Accounts,
+    Book,
+    CostCenter,
+    GLEntry,
+    PettyCashAccount,
+    PettyCashExpense,
+    User,
+    database,
+)
 
 FECHA = date(2026, 5, 15)
 
@@ -68,6 +77,15 @@ def _escenario() -> dict[str, str]:
     return {"fund": fund.id, "cost_center": cost_center.code, "fund_account": fund_account.id, "admin": admin_id}
 
 
+def _authenticated_client(app, user_id: str):
+    """Autentica un cliente de prueba como el usuario indicado."""
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = user_id
+        session["_fresh"] = True
+    return client
+
+
 def test_gasto_en_usd_conserva_tasa_y_equivalente_en_fondo(entorno_contable_aislado):
     """10 USD a 37 afectan el fondo por 370 NIO y el asiento queda balanceado."""
     del entorno_contable_aislado
@@ -100,3 +118,41 @@ def test_gasto_en_usd_conserva_tasa_y_equivalente_en_fondo(entorno_contable_aisl
     assert by_account[expense_account.id].debit == Decimal("370.00")
     assert by_account[fund.account_id].credit == Decimal("370.00")
     assert petty_cash_pending_replenishment_total(fund) == Decimal("370.00000000")
+
+
+def test_interfaz_registra_gasto_en_moneda_extranjera(entorno_contable_aislado):
+    """El formulario expone moneda y tasa y persiste el gasto en USD con equivalente NIO."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ids = _escenario()
+        admin_id = ids["admin"]
+
+    client = _authenticated_client(app, admin_id)
+    response = client.get("/cash_management/petty-cash-expense/new")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert 'name="transaction_currency"' in html
+    assert 'name="exchange_rate"' in html
+
+    response = client.post(
+        "/cash_management/petty-cash-expense/new",
+        data={
+            "company": "cacao",
+            "petty_cash_id": ids["fund"],
+            "posting_date": FECHA.isoformat(),
+            "concept": "Compra en USD desde la interfaz",
+            "expense_account_code": "5201",
+            "amount": "10",
+            "transaction_currency": "USD",
+            "exchange_rate": "37",
+            "cost_center_code": ids["cost_center"],
+        },
+    )
+
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with app.app_context():
+        expense = database.session.execute(select(PettyCashExpense)).scalar_one()
+        assert expense.transaction_currency == "USD"
+        assert expense.exchange_rate == Decimal("37.000000000")
+        assert expense.amount == Decimal("10.00000000")
+        assert expense.net_cash_amount == Decimal("370.00000000")

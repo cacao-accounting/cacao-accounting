@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.bancos.services import (
@@ -22,6 +23,7 @@ from cacao_accounting.database import (
     CostCenter,
     GLEntry,
     PettyCashAccount,
+    PettyCashExpense,
     PettyCashExpenseTaxLine,
     User,
     database,
@@ -89,6 +91,7 @@ def _escenario() -> dict[str, str]:
     admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
     return {
         "fund": fund.id,
+        "fund_account": fund_account.id,
         "tax_account": tax_account.id,
         "cost_center": cost_center.code,
         "admin": admin_id,
@@ -123,19 +126,13 @@ def test_iva_incluido_se_descompone_en_gasto_e_impuesto(entorno_contable_aislado
     )
 
     fund = database.session.get(PettyCashAccount, ids["fund"])
-    entries = (
-        database.session.execute(select(GLEntry).where(GLEntry.voucher_id == expense.journal_id))
-        .scalars()
-        .all()
-    )
+    entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == expense.journal_id)).scalars().all()
     by_account = {entry.account_id: entry for entry in entries}
     expense_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
     assert by_account[expense_account.id].debit == Decimal("100.00")
     assert by_account[ids["tax_account"]].debit == Decimal("15.00")
     assert by_account[fund.account_id].credit == Decimal("115.00")
-    tax_line = database.session.execute(
-        select(PettyCashExpenseTaxLine).filter_by(expense_id=expense.id)
-    ).scalar_one()
+    tax_line = database.session.execute(select(PettyCashExpenseTaxLine).filter_by(expense_id=expense.id)).scalar_one()
     assert tax_line.base_amount == Decimal("100.00000000")
     assert tax_line.amount == Decimal("15.00000000")
 
@@ -167,9 +164,93 @@ def test_linea_exenta_no_genera_impuesto(entorno_contable_aislado):
         ),
     )
 
+    entries = database.session.execute(select(GLEntry).where(GLEntry.voucher_id == expense.journal_id)).scalars().all()
+    assert all(entry.account_id != ids["tax_account"] for entry in entries)
+
+
+def test_comprobante_mixto_gravado_y_exento_separa_lineas_fiscales(entorno_contable_aislado):
+    """155 = 115 con IVA incluido al 15 % más 40 exentos: gasto 140, IVA 15 y caja 155."""
+    del entorno_contable_aislado
+    ids = _escenario()
+
+    expense = create_petty_cash_expense(
+        company="cacao",
+        petty_cash_id=ids["fund"],
+        expense_account_code="5201",
+        concept="Compra mixta",
+        amount=Decimal("155"),
+        cost_center_code=ids["cost_center"],
+        details=PettyCashExpenseDetails(
+            posted_date=FECHA,
+            actor_id=ids["admin"],
+            tax_lines=(
+                PettyCashExpenseTaxLineInput(
+                    concept="IVA 15% incluido",
+                    base_amount=Decimal("115"),
+                    rate=Decimal("15"),
+                    account_id=ids["tax_account"],
+                    is_included=True,
+                ),
+                PettyCashExpenseTaxLineInput(
+                    concept="Suministros exentos",
+                    base_amount=Decimal("40"),
+                    rate=Decimal("0"),
+                    account_id=ids["tax_account"],
+                    is_exempt=True,
+                ),
+            ),
+        ),
+    )
+
+    book_id = database.session.execute(select(Book.id).filter_by(is_primary=True)).scalar_one()
     entries = (
-        database.session.execute(select(GLEntry).where(GLEntry.voucher_id == expense.journal_id))
+        database.session.execute(select(GLEntry).where(GLEntry.voucher_id == expense.journal_id, GLEntry.ledger_id == book_id))
         .scalars()
         .all()
     )
-    assert all(entry.account_id != ids["tax_account"] for entry in entries)
+    expense_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="5201")).scalar_one()
+    assert sum(entry.debit for entry in entries if entry.account_id == expense_account.id) == Decimal("140.00")
+    tax_entries = [entry for entry in entries if entry.account_id == ids["tax_account"]]
+    assert sum(entry.debit for entry in tax_entries) == Decimal("15.00")
+    fund_entries = [entry for entry in entries if entry.account_id == ids["fund_account"]]
+    assert sum(entry.credit for entry in fund_entries) == Decimal("155.00")
+    tax_lines = database.session.execute(select(PettyCashExpenseTaxLine).filter_by(expense_id=expense.id)).scalars().all()
+    assert {(line.base_amount, line.amount, line.is_exempt) for line in tax_lines} == {
+        (Decimal("100.00000000"), Decimal("15.00000000"), False),
+        (Decimal("40.00000000"), Decimal("0.00000000"), True),
+    }
+
+
+def test_lineas_fiscales_rechazan_gasto_en_otra_moneda_sin_efectos(entorno_contable_aislado):
+    """No se mezclan líneas fiscales en moneda del fondo con un gasto en USD."""
+    del entorno_contable_aislado
+    ids = _escenario()
+    gl_before = database.session.execute(select(GLEntry.id)).scalars().all()
+
+    with pytest.raises(ValueError, match="otra moneda"):
+        create_petty_cash_expense(
+            company="cacao",
+            petty_cash_id=ids["fund"],
+            expense_account_code="5201",
+            concept="Compra mixta en USD",
+            amount=Decimal("10"),
+            cost_center_code=ids["cost_center"],
+            details=PettyCashExpenseDetails(
+                posted_date=FECHA,
+                actor_id=ids["admin"],
+                transaction_currency="USD",
+                exchange_rate=Decimal("37"),
+                tax_lines=(
+                    PettyCashExpenseTaxLineInput(
+                        concept="IVA 15%",
+                        base_amount=Decimal("10"),
+                        rate=Decimal("15"),
+                        account_id=ids["tax_account"],
+                        is_included=True,
+                    ),
+                ),
+            ),
+        )
+
+    assert database.session.execute(select(GLEntry.id)).scalars().all() == gl_before
+    assert database.session.execute(select(PettyCashExpense.id)).scalars().all() == []

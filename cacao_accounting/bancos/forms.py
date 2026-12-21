@@ -102,6 +102,8 @@ class FormularioPettyCashExpense(FlaskForm):
     concept = StringField(_l("Concepto"), validators=[DataRequired()])
     expense_account_code = SelectField(_l("Cuenta de gasto"), choices=[], validators=[DataRequired()])
     amount = StringField(_l("Importe"), validators=[DataRequired()])
+    transaction_currency = SelectField(_l("Moneda del gasto"), choices=[], validators=[Optional()])
+    exchange_rate = StringField(_l("Tasa de cambio"), validators=[Optional()])
     withholding_rule_id = SelectField(_l("Retención"), choices=[], validators=[Optional()])
     cost_center_code = SelectField(_l("Centro de costo"), choices=[], validators=[DataRequired()])
     unit_code = SelectField(_l("Unidad de negocio"), choices=[], validators=[Optional()])
