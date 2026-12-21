@@ -2557,14 +2557,18 @@ def _revaluation_document_net(
 
     from cacao_accounting.contabilidad.exchange_revaluation_service import EXCHANGE_REVALUATION_STATUS_POSTED
 
-    active_run_ids = (
-        select(ExchangeRevaluation.id)
-        .join(ExchangeRevaluationItem, ExchangeRevaluationItem.revaluation_id == ExchangeRevaluation.id)
+    # #2708: no basta con filtrar la corrida; el GL de la misma corrida y
+    # cuenta puede contener los ajustes de otros documentos del mismo tercero.
+    # Se suman únicamente las líneas vinculadas a los ítems de este documento.
+    document_line_ids = (
+        select(ExchangeRevaluationItem.journal_line_id)
+        .join(ExchangeRevaluation, ExchangeRevaluation.id == ExchangeRevaluationItem.revaluation_id)
         .where(
             ExchangeRevaluation.company == company,
             ExchangeRevaluation.status == EXCHANGE_REVALUATION_STATUS_POSTED,
             ExchangeRevaluationItem.source_document_type == document_type,
             ExchangeRevaluationItem.source_document_id == document_id,
+            ExchangeRevaluationItem.journal_line_id.is_not(None),
         )
     )
     reval_row = database.session.execute(
@@ -2573,7 +2577,7 @@ def _revaluation_document_net(
             GLEntry.ledger_id == ledger_id,
             GLEntry.account_id == party_account_id,
             GLEntry.voucher_type == "exchange_revaluation",
-            GLEntry.voucher_id.in_(active_run_ids),
+            GLEntry.id.in_(document_line_ids),
             GLEntry.is_cancelled.is_(False),
         )
     ).scalar_one()
