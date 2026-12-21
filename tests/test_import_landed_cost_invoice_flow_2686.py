@@ -66,6 +66,9 @@ from cacao_accounting.database import (
     StockEntry,
     StockEntryItem,
     StockValuationLayer,
+    Tax,
+    TaxTemplate,
+    TaxTemplateItem,
     UOM,
     User,
     UserCompanyAccess,
@@ -1276,6 +1279,40 @@ def test_pantalla_crea_factura_del_proveedor_del_cargo_sin_exigir_recepcion(ento
         database.session.commit()
         charge_id = str(charge.id)
         supplier_id = str(original_charge.supplier_id)
+        iva_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="2105")).scalar_one()
+        tax = Tax(
+            name="IVA 15 cargos",
+            rate=Decimal("15"),
+            tax_type="percentage",
+            applies_to="purchase",
+            account_id=iva_account.id,
+            is_active=True,
+        )
+        database.session.add(tax)
+        database.session.flush()
+        template = TaxTemplate(
+            name="IVA compras cargos",
+            company="cacao",
+            template_type="buying",
+            currency="NIO",
+            is_active=True,
+        )
+        database.session.add(template)
+        database.session.flush()
+        database.session.add(
+            TaxTemplateItem(
+                tax_template_id=template.id,
+                tax_id=tax.id,
+                sequence=10,
+                calculation_base="net_document",
+                behavior="additive",
+            )
+        )
+        supplier_settings = database.session.execute(
+            select(CompanyParty).filter_by(company="cacao", party_id=supplier_id)
+        ).scalar_one()
+        supplier_settings.tax_template_id = template.id
+        database.session.commit()
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         admin_id = str(admin.id)
         auth_version = admin.auth_version
@@ -1310,6 +1347,9 @@ def test_pantalla_crea_factura_del_proveedor_del_cargo_sin_exigir_recepcion(ento
         assert invoice.supplier_id == supplier_id
         assert invoice.import_landed_cost_id == ids["landed_cost_id"]
         assert invoice.total == Decimal("80.00")
+        # #2737: el cargo ya contiene su tratamiento fiscal; no se reaplica IVA.
+        assert invoice.tax_template_id is None
+        assert invoice.grand_total == Decimal("80.00")
         assert invoice_item.import_landed_cost_charge_id == charge_id
         assert database.session.execute(select(GLEntry).filter_by(voucher_id=invoice.id)).scalars().all() == []
         period = database.session.get(AccountingPeriod, "P2026-05")

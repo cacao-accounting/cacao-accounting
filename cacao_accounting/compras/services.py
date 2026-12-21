@@ -4624,12 +4624,11 @@ def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCos
     base_currency = company_currency(landed_cost.company)
     if not base_currency:
         raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
-    tax_template_id = _resolve_purchase_tax_template(
-        company=landed_cost.company,
-        supplier_id=supplier_id,
-        explicit_template_id=None,
-        transaction_currency=transaction_currency,
-    )
+    # #2737: los cargos ya llevan su tratamiento fiscal (capitalizable,
+    # cuenta separada) y sus importes pueden incluir el impuesto. Reaplicar la
+    # plantilla del proveedor duplicaría el IVA; una plantilla explícita
+    # requeriría un selector propio en esta pantalla.
+    tax_template_id = None
     invoice = PurchaseInvoice(
         supplier_id=supplier_id,
         supplier_name=supplier.name if supplier else None,
