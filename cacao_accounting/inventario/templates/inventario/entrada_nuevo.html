@@ -35,6 +35,8 @@
               label=_("Bodega Origen"),
               filters={"company": {"selector": "#company"}},
           filter_sources=["#company"],
+          initial_value_expr="header.from_warehouse",
+          initial_label_expr="header.from_warehouse",
           x_model="header.from_warehouse"
           ) }}
         </div>
@@ -46,6 +48,8 @@
               label=_("Bodega Destino"),
               filters={"company": {"selector": "#company"}},
           filter_sources=["#company"],
+          initial_value_expr="header.to_warehouse",
+          initial_label_expr="header.to_warehouse",
           x_model="header.to_warehouse"
           ) }}
         </div>

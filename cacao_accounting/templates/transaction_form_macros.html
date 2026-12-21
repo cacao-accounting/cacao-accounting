@@ -335,6 +335,7 @@
                         error: "{{ _('No se pudo buscar') }}"
                       }
                     })'>
+                    <div x-effect="if (line.item_code && selectedValue !== line.item_code) { selectedValue = line.item_code; selectedLabel = line.item_name || line.item_code; search = line.item_name || line.item_code; }"></div>
                     <input type="hidden" :name="'item_code_' + index" x-model="selectedValue">
                     <div class="ca-smart-select-input-wrap">
                       <input class="form-control form-control-sm ca-smart-select-input" type="text" x-model="search" role="combobox" aria-autocomplete="list" :aria-expanded="open" :aria-controls="name + '-listbox'" :aria-activedescendant="open && highlightedIndex >= 0 ? name + '-option-' + highlightedIndex : null" @input="onInput"
