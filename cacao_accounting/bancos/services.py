@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import json
 
-from typing import Any, TypedDict, cast
+from typing import Any, Sequence, TypedDict, cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
@@ -1358,7 +1358,17 @@ def _active_book(company: str):
     return book
 
 
-def post_petty_cash_expense_journal(
+@dataclass(frozen=True)
+class PettyCashExpenseLine:
+    """Línea contable de una rendición de vale de caja chica."""
+
+    expense_account_code: str
+    amount: Decimal
+    cost_center_code: str
+    remarks: str | None = None
+
+
+def _petty_cash_expense_journal_lines(
     *,
     company: str,
     petty_cash: PettyCashAccount,
@@ -1366,29 +1376,13 @@ def post_petty_cash_expense_journal(
     concept: str,
     amount: Decimal,
     cost_center_code: str,
-    posted_date,
-    actor_id: str | None = None,
-    reference: str | None = None,
-    commit: bool = True,
-) -> "ComprobanteContable":
-    """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor."""
-    from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
-
-    if not _active_book(company):
-        raise ValueError(_("La compañía no tiene un libro contable activo para postear el gasto."))
-
-    _validate_petty_cash_expense_account(company, expense_account_code)
-
+    expense_lines: Sequence[PettyCashExpenseLine] | None,
+) -> list[dict[str, Any]]:
+    """Construye las líneas del asiento de gasto o de una rendición consolidada."""
     petty_cash_account_code = _petty_cash_gl_account_code(petty_cash)
-    transaction_currency = petty_cash.currency or _company_currency(company)
-
-    payload = {
-        "company": company,
-        "posting_date": posted_date.isoformat() if hasattr(posted_date, "isoformat") else str(posted_date),
-        "reference": reference or "",
-        "memo": f"{concept} (Caja Chica)",
-        "transaction_currency": transaction_currency,
-        "lines": [
+    if not expense_lines:
+        _validate_petty_cash_expense_account(company, expense_account_code)
+        return [
             {
                 "order": 1,
                 "account": expense_account_code,
@@ -1404,7 +1398,79 @@ def post_petty_cash_expense_journal(
                 "credit": str(amount),
                 "remarks": "Caja chica",
             },
-        ],
+        ]
+    total = sum((line.amount for line in expense_lines), Decimal("0"))
+    if total != amount:
+        raise ValueError(_("El total de la rendición debe coincidir con el importe del gasto."))
+    lines: list[dict[str, Any]] = []
+    for order, expense_line in enumerate(expense_lines, start=1):
+        if expense_line.amount <= 0:
+            raise ValueError(_("Cada línea de la rendición debe tener un importe mayor que cero."))
+        _validate_petty_cash_expense_account(company, expense_line.expense_account_code)
+        lines.append(
+            {
+                "order": order,
+                "account": expense_line.expense_account_code,
+                "cost_center": expense_line.cost_center_code,
+                "debit": str(expense_line.amount),
+                "credit": "",
+                "remarks": expense_line.remarks or concept,
+            }
+        )
+    lines.append(
+        {
+            "order": len(lines) + 1,
+            "account": petty_cash_account_code,
+            "debit": "",
+            "credit": str(total),
+            "remarks": "Caja chica",
+        }
+    )
+    return lines
+
+
+def post_petty_cash_expense_journal(
+    *,
+    company: str,
+    petty_cash: PettyCashAccount,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    posted_date,
+    actor_id: str | None = None,
+    reference: str | None = None,
+    commit: bool = True,
+    expense_lines: Sequence[PettyCashExpenseLine] | None = None,
+) -> "ComprobanteContable":
+    """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
+
+    ``expense_lines`` permite que una rendición consolide varias líneas de gasto
+    en un solo comprobante; sin ellas se conserva el asiento simple histórico.
+    """
+    from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
+
+    if not _active_book(company):
+        raise ValueError(_("La compañía no tiene un libro contable activo para postear el gasto."))
+
+    journal_lines = _petty_cash_expense_journal_lines(
+        company=company,
+        petty_cash=petty_cash,
+        expense_account_code=expense_account_code,
+        concept=concept,
+        amount=amount,
+        cost_center_code=cost_center_code,
+        expense_lines=expense_lines,
+    )
+    transaction_currency = petty_cash.currency or _company_currency(company)
+
+    payload = {
+        "company": company,
+        "posting_date": posted_date.isoformat() if hasattr(posted_date, "isoformat") else str(posted_date),
+        "reference": reference or "",
+        "memo": f"{concept} (Caja Chica)",
+        "transaction_currency": transaction_currency,
+        "lines": journal_lines,
     }
     try:
         journal = create_journal_draft(payload, user_id=actor_id or "", commit=commit)
