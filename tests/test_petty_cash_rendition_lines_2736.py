@@ -13,10 +13,23 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.bancos.services import (
+    PettyCashExpenseDetails,
     PettyCashExpenseLine,
+    create_petty_cash_expense,
     post_petty_cash_expense_journal,
 )
-from cacao_accounting.database import Accounts, ComprobanteContableDetalle, CostCenter, PettyCashAccount, User, database
+from cacao_accounting.database import (
+    Accounts,
+    Book,
+    ComprobanteContableDetalle,
+    CostCenter,
+    GLEntry,
+    PettyCashAccount,
+    PettyCashExpense,
+    PettyCashVoucher,
+    User,
+    database,
+)
 
 FECHA = date(2026, 5, 15)
 
@@ -64,6 +77,24 @@ def _escenario() -> dict[str, str]:
         is_active=True,
     )
     database.session.add(fund)
+    database.session.flush()
+    book_id = database.session.execute(select(Book.id).filter_by(is_primary=True)).scalar_one()
+    database.session.add(
+        GLEntry(
+            company="cacao",
+            ledger_id=book_id,
+            account_id=fund_account.id,
+            posting_date=FECHA,
+            debit=Decimal("1000"),
+            credit=Decimal("0"),
+            debit_in_account_currency=Decimal("1000"),
+            credit_in_account_currency=Decimal("0"),
+            account_currency="NIO",
+            company_currency="NIO",
+            voucher_type="journal_entry",
+            voucher_id=f"FUND-{suffix}",
+        )
+    )
     database.session.commit()
     admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
     return {
@@ -132,3 +163,116 @@ def test_rendicion_rechaza_total_distinto(entorno_contable_aislado):
             commit=False,
             expense_lines=[PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"])],
         )
+
+
+def _vale(fund_id: str, amount: Decimal = Decimal("200")) -> str:
+    """Vale entregado al custodio del escenario."""
+    voucher = PettyCashVoucher(
+        company="cacao",
+        petty_cash_id=fund_id,
+        posting_date=FECHA,
+        delivered_to="Ana QA",
+        concept="Rendición CC-045",
+        amount=amount,
+        transaction_currency="NIO",
+        voucher_status="entregado",
+        docstatus=1,
+    )
+    database.session.add(voucher)
+    database.session.commit()
+    return str(voucher.id)
+
+
+def test_rendicion_liquida_el_vale_una_sola_vez(entorno_contable_aislado):
+    """70 + 100 de un vale de 200: un gasto de 170 y remanente 30 trazable."""
+    del entorno_contable_aislado
+    ids = _escenario()
+    voucher_id = _vale(ids["fund"])
+
+    expense = create_petty_cash_expense(
+        company="cacao",
+        petty_cash_id=ids["fund"],
+        expense_account_code="5201",
+        concept="Rendición CC-045",
+        amount=Decimal("170"),
+        cost_center_code=ids["cost_center"],
+        details=PettyCashExpenseDetails(
+            beneficiary="Ana QA",
+            posted_date=FECHA,
+            voucher_id=voucher_id,
+            actor_id=ids["admin"],
+            expense_lines=(
+                PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"], "Comprobante A"),
+                PettyCashExpenseLine(ids["second_expense"], Decimal("100"), ids["cost_center"], "Comprobante B"),
+            ),
+            remainder_confirmed_by=ids["admin"],
+            remainder_confirmed_at=FECHA,
+        ),
+    )
+
+    voucher = database.session.get(PettyCashVoucher, voucher_id)
+    assert expense.docstatus == 1
+    assert expense.amount == Decimal("170.00000000")
+    assert voucher is not None and voucher.voucher_status == "liquidado"
+    assert voucher.expense_id == expense.id
+    assert "30.00" in (expense.remarks or "")
+    details = (
+        database.session.execute(
+            select(ComprobanteContableDetalle).where(ComprobanteContableDetalle.transaction_id == expense.journal_id)
+        )
+        .scalars()
+        .all()
+    )
+    assert len(details) == 3
+    assert sum((detail.value for detail in details), Decimal("0")) == Decimal("0")
+
+    with pytest.raises(ValueError, match="no esta disponible"):
+        create_petty_cash_expense(
+            company="cacao",
+            petty_cash_id=ids["fund"],
+            expense_account_code="5201",
+            concept="Segunda rendición",
+            amount=Decimal("170"),
+            cost_center_code=ids["cost_center"],
+            details=PettyCashExpenseDetails(
+                beneficiary="Ana QA",
+                posted_date=FECHA,
+                voucher_id=voucher_id,
+                actor_id=ids["admin"],
+                expense_lines=(PettyCashExpenseLine("5201", Decimal("170"), ids["cost_center"]),),
+                remainder_confirmed_by=ids["admin"],
+            ),
+        )
+
+
+def test_rendicion_sin_confirmar_remanente_no_tiene_efectos(entorno_contable_aislado):
+    """El vale sigue entregado y no se crea gasto si el remanente no se confirma."""
+    del entorno_contable_aislado
+    ids = _escenario()
+    voucher_id = _vale(ids["fund"])
+    expenses_before = database.session.execute(select(PettyCashExpense.id)).scalars().all()
+
+    with pytest.raises(ValueError, match="remanente"):
+        create_petty_cash_expense(
+            company="cacao",
+            petty_cash_id=ids["fund"],
+            expense_account_code="5201",
+            concept="Rendición incompleta",
+            amount=Decimal("170"),
+            cost_center_code=ids["cost_center"],
+            details=PettyCashExpenseDetails(
+                beneficiary="Ana QA",
+                posted_date=FECHA,
+                voucher_id=voucher_id,
+                actor_id=ids["admin"],
+                expense_lines=(
+                    PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"]),
+                    PettyCashExpenseLine(ids["second_expense"], Decimal("100"), ids["cost_center"]),
+                ),
+            ),
+        )
+
+    voucher = database.session.get(PettyCashVoucher, voucher_id)
+    assert voucher is not None and voucher.voucher_status == "entregado"
+    assert voucher.expense_id is None
+    assert database.session.execute(select(PettyCashExpense.id)).scalars().all() == expenses_before

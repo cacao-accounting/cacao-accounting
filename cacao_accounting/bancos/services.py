@@ -1556,6 +1556,9 @@ class PettyCashExpenseDetails:
     naming_series_id: str | None = None
     allow_inactive_fund: bool = False
     overdraft_reason: str | None = None
+    expense_lines: tuple[PettyCashExpenseLine, ...] = ()
+    remainder_confirmed_by: str | None = None
+    remainder_confirmed_at: date | None = None
 
 
 def create_petty_cash_expense(
@@ -1581,21 +1584,21 @@ def create_petty_cash_expense(
         database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
     ).scalar_one()
     _validate_petty_cash_expense_precision(amount, fund)
-    _validate_petty_cash_expense_request(
+    rendition_lines, expense_account_code, cost_center_code = _validate_expense_or_rendition_lines(
         company=company,
-        expense_account_code=expense_account_code,
         concept=concept,
         amount=amount,
+        expense_account_code=expense_account_code,
         cost_center_code=cost_center_code,
-        unit_code=details.unit_code,
-        project_code=details.project_code,
+        details=details,
     )
-    try:
-        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
-        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
-    except Exception:
-        database.session.rollback()
-        raise
+    voucher = _lock_petty_cash_voucher_for_expense(
+        details=details,
+        company=company,
+        petty_cash_id=petty_cash_id,
+        amount=amount,
+        rendition_lines=rendition_lines,
+    )
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
@@ -1605,78 +1608,201 @@ def create_petty_cash_expense(
         overdraft_reason=details.overdraft_reason,
         actor_id=details.actor_id,
     )
-    # #1992: honrar la serie elegida en el formulario de gasto; rechazar una
-    # serie ajena o inactiva sin consumir el contador default.
-    if details.naming_series_id:
-        _validate_naming_series_default(
-            company=company,
-            naming_series_id=details.naming_series_id,
-            entity_type="petty_cash_expense",
-            error_prefix="La serie del gasto",
-            entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
-        )
-
+    _validate_expense_naming_series(company, details.naming_series_id)
     try:
-        journal = post_petty_cash_expense_journal(
+        return _persist_petty_cash_expense(
             company=company,
-            petty_cash=fund,
+            petty_cash_id=petty_cash_id,
+            fund=fund,
+            details=details,
+            voucher=voucher,
+            rendition_lines=rendition_lines,
+            expense_account_code=expense_account_code,
+            cost_center_code=cost_center_code,
+            concept=concept,
+            amount=amount,
+            posted_date=posted_date,
+            overdraft_authorized_by=overdraft_authorized_by,
+        )
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _validate_expense_or_rendition_lines(
+    *,
+    company: str,
+    concept: str,
+    amount: Decimal,
+    expense_account_code: str,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails,
+) -> tuple[tuple[PettyCashExpenseLine, ...], str, str]:
+    """Valida una rendición multilínea o el gasto simple histórico."""
+    rendition_lines = tuple(details.expense_lines)
+    if not rendition_lines:
+        _validate_petty_cash_expense_request(
+            company=company,
             expense_account_code=expense_account_code,
             concept=concept,
             amount=amount,
             cost_center_code=cost_center_code,
-            posted_date=posted_date,
-            actor_id=details.actor_id,
-            reference="",
-            commit=False,
+            unit_code=details.unit_code,
+            project_code=details.project_code,
         )
-
-        expense = PettyCashExpense(
+        return rendition_lines, expense_account_code, cost_center_code
+    if details.voucher_id is None:
+        raise ValueError(_("La rendición requiere un vale de origen."))
+    if sum((line.amount for line in rendition_lines), Decimal("0")) != amount:
+        raise ValueError(_("El total de la rendición debe coincidir con el importe del gasto."))
+    for rendition_line in rendition_lines:
+        _validate_petty_cash_expense_request(
             company=company,
-            petty_cash_id=petty_cash_id,
-            voucher_id=details.voucher_id or None,
-            beneficiary=details.beneficiary or None,
-            concept=concept.strip(),
-            expense_account_code=expense_account_code,
-            amount=amount,
-            cost_center_code=cost_center_code or None,
-            unit_code=details.unit_code or None,
-            project_code=details.project_code or None,
-            remarks=details.remarks or None,
-            overdraft_reason=(details.overdraft_reason or "").strip() or None,
-            overdraft_authorized_by=overdraft_authorized_by,
-            posting_date=posted_date,
-            transaction_currency=fund.currency or _company_currency(company),
-            journal_id=str(journal.id),
-            docstatus=0,
-            naming_series_id=details.naming_series_id,
+            expense_account_code=rendition_line.expense_account_code,
+            concept=concept,
+            amount=rendition_line.amount,
+            cost_center_code=rendition_line.cost_center_code,
+            unit_code=details.unit_code,
+            project_code=details.project_code,
         )
-        database.session.add(expense)
-        database.session.flush()
-        try:
-            assign_document_identifier(
-                document=expense,
-                entity_type="petty_cash_expense",
-                posting_date_raw=posted_date,
-                naming_series_id=details.naming_series_id,
-            )
-        except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
-            pass
-        # Assign the immutable identifier while the expense is still a draft.
-        # The journal is posted in this same transaction; mark the subledger
-        # document posted only after its numbering fields are finalized.
-        expense.docstatus = 1
-        if voucher is not None:
-            from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
+    return rendition_lines, rendition_lines[0].expense_account_code, rendition_lines[0].cost_center_code
 
-            with petty_cash_voucher_liquidation(voucher):
-                voucher.voucher_status = "liquidado"
-                voucher.expense_id = expense.id
-                database.session.commit()
-        else:
-            database.session.commit()
+
+def _lock_petty_cash_voucher_for_expense(
+    *,
+    details: PettyCashExpenseDetails,
+    company: str,
+    petty_cash_id: str,
+    amount: Decimal,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+) -> PettyCashVoucher | None:
+    """Bloquea el vale y exige confirmar el remanente antes de liquidarlo."""
+    try:
+        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
+        if voucher is not None and rendition_lines:
+            remainder = Decimal(str(voucher.amount or 0)) - amount
+            if remainder > 0 and not details.remainder_confirmed_by:
+                raise ValueError(_("Confirme la devolución del remanente del vale antes de liquidarlo."))
+        return voucher
     except Exception:
         database.session.rollback()
         raise
+
+
+def _validate_expense_naming_series(company: str, naming_series_id: str | None) -> None:
+    """Rechaza una serie ajena o inactiva sin consumir el contador default."""
+    if not naming_series_id:
+        return
+    _validate_naming_series_default(
+        company=company,
+        naming_series_id=naming_series_id,
+        entity_type="petty_cash_expense",
+        error_prefix="La serie del gasto",
+        entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
+    )
+
+
+def _rendition_remarks(
+    details: PettyCashExpenseDetails,
+    voucher: PettyCashVoucher | None,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+    amount: Decimal,
+    fund: PettyCashAccount,
+    company: str,
+    posted_date: date,
+) -> str | None:
+    """Agrega a las observaciones la trazabilidad del remanente confirmado."""
+    remarks = details.remarks
+    if voucher is None or not rendition_lines:
+        return remarks
+    remainder = Decimal(str(voucher.amount or 0)) - amount
+    confirmed_user = database.session.get(User, details.remainder_confirmed_by) if details.remainder_confirmed_by else None
+    confirmed_label = (
+        (confirmed_user.name or confirmed_user.user) if confirmed_user is not None else (details.remainder_confirmed_by or "")
+    )
+    trace = _("Rendición del vale %(voucher)s: remanente %(remainder)s confirmado por %(user)s el %(date)s.") % {
+        "voucher": voucher.document_no or voucher.id,
+        "remainder": quantize_currency_amount(remainder, fund.currency or _company_currency(company)),
+        "user": confirmed_label,
+        "date": details.remainder_confirmed_at or posted_date,
+    }
+    return f"{remarks}\n{trace}" if remarks else trace
+
+
+def _persist_petty_cash_expense(
+    *,
+    company: str,
+    petty_cash_id: str,
+    fund: PettyCashAccount,
+    details: PettyCashExpenseDetails,
+    voucher: PettyCashVoucher | None,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+    expense_account_code: str,
+    cost_center_code: str,
+    concept: str,
+    amount: Decimal,
+    posted_date: date,
+    overdraft_authorized_by: str | None,
+) -> PettyCashExpense:
+    """Postea el asiento y persiste el gasto consolidado con su vale."""
+    journal = post_petty_cash_expense_journal(
+        company=company,
+        petty_cash=fund,
+        expense_account_code=expense_account_code,
+        concept=concept,
+        amount=amount,
+        cost_center_code=cost_center_code,
+        posted_date=posted_date,
+        actor_id=details.actor_id,
+        reference="",
+        commit=False,
+        expense_lines=rendition_lines or None,
+    )
+    expense = PettyCashExpense(
+        company=company,
+        petty_cash_id=petty_cash_id,
+        voucher_id=details.voucher_id or None,
+        beneficiary=details.beneficiary or None,
+        concept=concept.strip(),
+        expense_account_code=expense_account_code,
+        amount=amount,
+        cost_center_code=cost_center_code or None,
+        unit_code=details.unit_code or None,
+        project_code=details.project_code or None,
+        remarks=_rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date),
+        overdraft_reason=(details.overdraft_reason or "").strip() or None,
+        overdraft_authorized_by=overdraft_authorized_by,
+        posting_date=posted_date,
+        transaction_currency=fund.currency or _company_currency(company),
+        journal_id=str(journal.id),
+        docstatus=0,
+        naming_series_id=details.naming_series_id,
+    )
+    database.session.add(expense)
+    database.session.flush()
+    try:
+        assign_document_identifier(
+            document=expense,
+            entity_type="petty_cash_expense",
+            posting_date_raw=posted_date,
+            naming_series_id=details.naming_series_id,
+        )
+    except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
+        pass
+    # Assign the immutable identifier while the expense is still a draft.
+    # The journal is posted in this same transaction; mark the subledger
+    # document posted only after its numbering fields are finalized.
+    expense.docstatus = 1
+    if voucher is None:
+        database.session.commit()
+        return expense
+    from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
+
+    with petty_cash_voucher_liquidation(voucher):
+        voucher.voucher_status = "liquidado"
+        voucher.expense_id = expense.id
+        database.session.commit()
     return expense
 
 
