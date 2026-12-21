@@ -3402,6 +3402,7 @@ def _validate_petty_cash_bank_target(
     replenishment: PettyCashReplenishment,
     transaction_type: str,
     bank_account_id: str,
+    valuation_date: date | None = None,
 ) -> tuple[PettyCashAccount, BankAccount, Decimal, Decimal, str | None]:
     """Validate the fund and bank, then resolve the amount in bank currency."""
     fund = _validate_petty_cash_fund(
@@ -3430,7 +3431,7 @@ def _validate_petty_cash_bank_target(
         fund_currency,
         bank.currency,
         base_currency,
-        replenishment.request_date,
+        valuation_date or replenishment.request_date,
     )
     return fund, bank, bank_amount, exchange_rate, base_currency
 
@@ -3531,7 +3532,10 @@ def replenish_petty_cash(
     if transaction_type not in {"opening", "replenishment", "closing"}:
         raise ValueError(_("El tipo de transacción de caja chica no es válido."))
     fund, bank, bank_amount, exchange_rate, base_currency = _validate_petty_cash_bank_target(
-        replenishment, transaction_type, bank_account_id
+        replenishment,
+        transaction_type,
+        bank_account_id,
+        valuation_date=disbursement_date or replenishment.request_date,
     )
     payment = _create_petty_cash_bank_payment(
         replenishment,

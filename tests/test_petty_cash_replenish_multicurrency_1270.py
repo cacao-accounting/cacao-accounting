@@ -218,6 +218,34 @@ def test_residuo_de_cuantizacion_se_registra_en_redondeo(entorno_contable_aislad
     assert by_account[rounding_id].debit == Decimal("0.02000000")
 
 
+def test_reposicion_resuelve_tasa_a_la_fecha_de_desembolso(entorno_contable_aislado):
+    """La conversión bancaria usa la tasa vigente a la fecha real del desembolso."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ids = _escenario()
+        database.session.add(ExchangeRate(origin="USD", destination="NIO", rate=Decimal("40"), date=date(2026, 5, 16)))
+        database.session.commit()
+        admin = database.session.get(User, ids["admin"])
+
+    with app.test_request_context("/"):
+        login_user(admin)
+        with app.app_context():
+            replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
+            result = replenish_petty_cash(
+                replenishment,
+                bank_account_id=ids["bank"],
+                actor_id=ids["admin"],
+                disbursement_date=date(2026, 5, 16),
+            )
+            payment = database.session.get(PaymentEntry, result.bank_debit_note_id)
+
+    assert payment is not None
+    assert payment.posting_date == date(2026, 5, 16)
+    assert payment.exchange_rate == Decimal("40")
+    assert payment.paid_amount == Decimal("9")
+    assert payment.base_paid_amount == Decimal("360")
+
+
 def test_reposicion_sin_tasa_se_bloquea(entorno_contable_aislado):
     """Banco USD y fondo NIO sin tasa vigente no generan un pago parcial."""
     app = entorno_contable_aislado.app
