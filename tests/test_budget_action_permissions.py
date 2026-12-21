@@ -250,6 +250,26 @@ def test_lista_presupuestos_pagina_y_busqueda(escenario_presupuesto):
     assert 'href="/accounting/presupuestos/list?page=2&amp;search=Presupuesto+de+prueba"' in body
 
 
+def test_detalle_y_lista_presupuesto_muestran_dimensiones_legibles(escenario_presupuesto):
+    """Book code and fiscal year name replace internal IDs in budget views."""
+    application, ids = escenario_presupuesto
+    budget_id, _ = _crear_presupuesto(application, ids)
+    client = _login(application, ids["lector"])
+
+    detail = client.get(f"{PREFIJO}/{budget_id}")
+    listing = client.get(f"{PREFIJO}/list")
+
+    assert detail.status_code == listing.status_code == 200
+    detail_body = detail.get_data(as_text=True)
+    list_body = listing.get_data(as_text=True)
+    assert "DEFAULT_BOOK" in detail_body
+    assert ids["suffix"] in detail_body
+    assert ids["book"] not in detail_body
+    assert ids["fiscal"] not in detail_body
+    assert ids["suffix"] in list_body
+    assert ids["fiscal"] not in list_body
+
+
 def test_vistas_presupuesto_formatean_montos_con_filtro_registrado(escenario_presupuesto):
     """Detalle y previsualización de importación renderizan importes monetarios."""
     application, ids = escenario_presupuesto

@@ -105,9 +105,19 @@ def listar():
         max_per_page=10,
         count=True,
     )
+    books = database.session.execute(
+        database.select(Book).where(Book.id.in_({item.ledger_id for item in consulta.items}))
+    ).scalars()
+    fiscal_years = database.session.execute(
+        database.select(FiscalYear).where(FiscalYear.id.in_({item.fiscal_year_id for item in consulta.items}))
+    ).scalars()
+    book_codes = {book.id: book.code for book in books}
+    fiscal_year_names = {fiscal_year.id: fiscal_year.name for fiscal_year in fiscal_years}
     return render_template(
         "contabilidad/presupuestos/list.html",
         consulta=consulta,
+        book_codes=book_codes,
+        fiscal_year_names=fiscal_year_names,
         titulo=_("Administrar Presupuestos") + " - " + APPNAME,
     )
 
@@ -153,6 +163,8 @@ def detalle(budget_id):
     if not budget:
         flash(_("Presupuesto no encontrado."), "warning")
         return redirect(url_for(_ENDPOINT_LISTAR))
+    ledger = database.session.get(Book, budget.ledger_id)
+    fiscal_year = database.session.get(FiscalYear, budget.fiscal_year_id)
 
     lines = (
         database.session.query(BudgetLine, Accounts, CostCenter, AccountingPeriod, Unit, Project)
@@ -179,6 +191,8 @@ def detalle(budget_id):
     return render_template(
         "contabilidad/presupuestos/detail.html",
         budget=budget,
+        ledger=ledger,
+        fiscal_year=fiscal_year,
         lines=lines,
         totals=totals,
         periods=periods,
