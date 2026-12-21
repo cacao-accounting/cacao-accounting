@@ -52,7 +52,7 @@
       (_('Proveedor'), registro.supplier_name or registro.supplier_id),
       (_('Factura de Importacion'), registro.purchase_invoice_id),
       (_('Metodo de Prorrateo'), registro.allocation_method),
-      (_('Total base'), format_money_with_currency(registro.total_base_amount, registro.base_currency)),
+      (_('Total base'), format_money_with_currency(total_base_amount if total_base_amount is defined else registro.total_base_amount, registro.base_currency)),
       (_('Total Cargos'), format_money_with_currency(registro.total_charges_amount, registro.transaction_currency)),
       (_('Valor Inventario'), format_money_with_currency(registro.total_inventory_value, registro.transaction_currency)),
       (_('Total'), format_money_with_currency(registro.grand_total, registro.transaction_currency)),

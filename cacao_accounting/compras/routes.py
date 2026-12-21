@@ -4317,6 +4317,9 @@ def compras_import_landed_cost(landed_cost_id: str):
         for item, invoice, charge in invoice_rows
     ]
     applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
+    total_base_amount = sum((Decimal(str(item.base_amount or "0")) for item in items), Decimal("0"))
+    if not items or any(getattr(item, "base_amount", None) is None for item in items):
+        total_base_amount = registro.total_base_amount
     from cacao_accounting.database import AuditTrail
 
     approval_event = database.session.execute(
@@ -4339,6 +4342,7 @@ def compras_import_landed_cost(landed_cost_id: str):
         "compras/import_landed_cost.html",
         registro=registro,
         items=items,
+        total_base_amount=total_base_amount,
         cargos=cargos,
         comparison=comparison,
         invoice_view=invoice_view,
