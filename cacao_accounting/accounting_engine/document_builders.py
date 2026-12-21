@@ -1132,6 +1132,11 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
         document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
     )
     already_capitalized = _already_capitalized_component_ids(document, company)
+    landed_inventory_accounts = {
+        str(item.id): str(account_id)
+        for item in items
+        if (account_id := inventory_account_id_for_document_line(document, item, company))
+    }
     return CalculationContext(
         company_id=company,
         document_type=document.document_type or "purchase_invoice",
@@ -1155,6 +1160,7 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
             custom_references={
                 "already_capitalized_components": sorted(already_capitalized),
                 "landed_cost_stock_adjustments": getattr(document, "_landed_cost_stock_adjustments", []),
+                "landed_inventory_accounts": landed_inventory_accounts,
             },
         ),
     )

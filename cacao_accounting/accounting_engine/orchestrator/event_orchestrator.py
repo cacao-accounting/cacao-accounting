@@ -58,8 +58,7 @@ class BusinessEventOrchestrator:
                 and (
                     not is_invoice
                     or (
-                        line_item.type == "tax"
-                        and f"rule:{line_item.source_rule_id}" not in already_capitalized
+                        f"rule:{line_item.source_rule_id}" not in already_capitalized
                         and f"concept:{line_item.concept}" not in already_capitalized
                     )
                 )

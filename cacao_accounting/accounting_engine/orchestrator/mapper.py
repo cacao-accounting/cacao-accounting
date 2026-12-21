@@ -44,7 +44,7 @@ class AccountingMapper:
         elif settlement and context.event_type in {"payment_confirmed", "collection_confirmed", "refund_confirmed"}:
             lines = self._map_settlement_event(context, settlement)
         else:
-            lines = self._map_document_event(context, fiscal, settlement)
+            lines = self._map_document_event(context, fiscal, settlement, landed)
         return self._finalize_proforma(context, lines)
 
     def _map_treasury_transfer(self, context: CalculationContext) -> list[JournalEntryLineProforma]:
@@ -111,7 +111,18 @@ class AccountingMapper:
     ) -> list[JournalEntryLineProforma]:
         """Map the landed-cost proration to inventory debits against the bridge."""
         lines = self._map_explicit_account_lines(context)
+        lines.extend(self._map_landed_inventory_lines(context, landed))
+        lines.extend(self._map_fiscal_lines(context, fiscal, skip_capitalizable=True))
+        return lines
+
+    def _map_landed_inventory_lines(
+        self,
+        context: CalculationContext,
+        landed: LandedCostResult,
+    ) -> list[JournalEntryLineProforma]:
+        """Debita a inventario el prorrateo capitalizable del expediente."""
         inventory_accounts = context.references.get("landed_inventory_accounts", {}) or {}
+        lines: list[JournalEntryLineProforma] = []
         for allocation in landed.allocations:
             account_id = inventory_accounts.get(str(allocation.item_line_id))
             amount = allocation.allocated_total
@@ -127,7 +138,6 @@ class AccountingMapper:
                     exchange_rate=self._document_exchange_rate(context),
                 )
             )
-        lines.extend(self._map_fiscal_lines(context, fiscal, skip_capitalizable=True))
         return lines
 
     def _map_document_event(
@@ -135,6 +145,7 @@ class AccountingMapper:
         context: CalculationContext,
         fiscal: Optional[FiscalResult],
         settlement: Optional[SettlementResult],
+        landed: Optional[LandedCostResult] = None,
     ) -> list[JournalEntryLineProforma]:
         """Map invoice-like events such as purchase or sales confirmations."""
         explicit_lines = self._map_explicit_account_lines(
@@ -142,7 +153,10 @@ class AccountingMapper:
             included_tax_total=self._mapped_included_tax_total(fiscal),
         )
         lines = list(explicit_lines)
-        lines.extend(self._map_fiscal_lines(context, fiscal))
+        has_landed_allocation = bool(landed and landed.allocations)
+        lines.extend(self._map_fiscal_lines(context, fiscal, skip_capitalizable=has_landed_allocation))
+        if landed and has_landed_allocation:
+            lines.extend(self._map_landed_inventory_lines(context, landed))
         if not explicit_lines:
             total_goods = (
                 fiscal.net_goods_total
