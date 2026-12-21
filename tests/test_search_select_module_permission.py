@@ -203,6 +203,16 @@ def test_selector_rejects_bank_catalog_without_cash_permission(selector_module_s
     assert response.status_code == 403
 
 
+def test_selector_rejects_book_id_catalog_without_accounting_permission(selector_module_scenario):
+    """The book primary-key selector keeps the accounting permission of ``book``."""
+    app, ids = selector_module_scenario
+    client = _authenticated_client(app, ids["purchases_only"])
+
+    response = client.get(f"/api/search-select?doctype=book_id&company={ids['company_alpha']}")
+
+    assert response.status_code == 403
+
+
 def test_selector_lists_only_authorized_purchase_orders(selector_module_scenario):
     """The landed-cost source selector resolves orders within the selected company."""
     app, ids = selector_module_scenario

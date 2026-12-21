@@ -864,6 +864,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "account_id": "accounting",
     "account_code": "accounting",
     "book": "accounting",
+    "book_id": "accounting",
     "accounting_period": "accounting",
     # El selector de período de los listados operativos (#2142) consume este
     # doctype vía /api/search-select: lo conceden la contabilidad y los módulos
