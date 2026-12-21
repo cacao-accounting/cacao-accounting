@@ -4608,10 +4608,26 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
         except (ValueError, DocumentFlowError) as exc:
             database.session.rollback()
             flash_error(exc)
+    from cacao_accounting.database import TaxTemplate
+
+    tax_templates = (
+        database.session.execute(
+            database.select(TaxTemplate)
+            .where(
+                TaxTemplate.company == landed_cost.company,
+                TaxTemplate.template_type == "buying",
+                TaxTemplate.is_active.is_(True),
+            )
+            .order_by(TaxTemplate.name)
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         "compras/import_landed_cost_factura_nueva.html",
         form=form,
         landed_cost=landed_cost,
+        tax_templates=tax_templates,
         supplier_choices=supplier_choices,
         selected_supplier_id=selected_supplier_id,
         charges=supplier_charges,

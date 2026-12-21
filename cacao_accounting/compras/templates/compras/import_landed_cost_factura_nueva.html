@@ -90,6 +90,17 @@
         </tbody>
       </table>
     </div>
+    <div class="row g-2 mb-3">
+      <div class="col-md-6">
+        <label class="form-label" for="tax_template_id">{{ _('Plantilla de impuestos') }}</label>
+        <select class="form-select form-select-sm" name="tax_template_id" id="tax_template_id">
+          <option value="">{{ _('Sin plantilla (los cargos ya incluyen su tratamiento)') }}</option>
+          {% for template in tax_templates %}
+          <option value="{{ template.id }}" {% if template.id == request.form.get('tax_template_id') %}selected{% endif %}>{{ template.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
     <button class="btn btn-primary" type="submit">{{ _('Crear factura') }}</button>
     <a class="btn btn-outline-secondary" href="{{ url_for('compras.compras_import_landed_cost', landed_cost_id=landed_cost.id) }}">{{ _('Cancelar') }}</a>
   </div>
