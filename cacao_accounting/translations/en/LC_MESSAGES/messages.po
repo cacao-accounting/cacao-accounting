@@ -30465,3 +30465,6 @@ msgstr "Tax lines cannot be combined with a multi-line rendition."
 
 msgid "La generación de PDF no está disponible en este entorno; verifique WeasyPrint y sus dependencias."
 msgstr "PDF generation is not available in this environment; check WeasyPrint and its dependencies."
+
+msgid "Seleccione una sola recepción por factura de compra."
+msgstr "Select a single purchase receipt per purchase invoice."

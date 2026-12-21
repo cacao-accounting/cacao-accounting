@@ -4810,9 +4810,29 @@ def _finalize_purchase_invoice(
     log_create(factura, comment=audit_comment)
 
 
+def _receipt_source_ids(form: Mapping[str, Any]) -> set[str]:
+    """Recepciones distintas referenciadas por las líneas del formulario."""
+    receipt_ids: set[str] = set()
+    for key, value in form.items():
+        if not str(key).startswith("source_type_") or str(value) != "purchase_receipt":
+            continue
+        index = str(key).rsplit("_", 1)[-1]
+        source_id = str(form.get(f"source_id_{index}") or "").strip()
+        if source_id:
+            receipt_ids.add(source_id)
+    return receipt_ids
+
+
+def _reject_multiple_receipt_sources(form: Mapping[str, Any]) -> None:
+    """Evita consolidar varias recepciones mientras el flujo no lo soporte."""
+    if len(_receipt_source_ids(form)) > 1:
+        raise ValueError(_("Seleccione una sola recepción por factura de compra."))
+
+
 def _create_purchase_invoice_from_request():
     """Create a purchase invoice from the submitted form."""
     try:
+        _reject_multiple_receipt_sources(request.form)
         context = _purchase_invoice_creation_context()
         factura = _build_purchase_invoice(context)
         _total_qty, total = _save_purchase_invoice_items(factura.id)
