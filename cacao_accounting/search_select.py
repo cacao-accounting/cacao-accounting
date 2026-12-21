@@ -412,6 +412,15 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         allowed_filters={"company": "entity", "is_primary": "is_primary"},
         default_filters={},
     ),
+    "book_id": SearchSelectSpec(
+        doctype="book_id",
+        model=Book,
+        search_fields=("code", "name"),
+        value_field="id",
+        label_builder=_book_label,
+        allowed_filters={"company": "entity", "is_primary": "is_primary"},
+        default_filters={},
+    ),
     "accounting_period": SearchSelectSpec(
         doctype="accounting_period",
         model=AccountingPeriod,
