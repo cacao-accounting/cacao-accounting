@@ -30462,3 +30462,6 @@ msgstr "Tax lines cannot be combined with an expense in another currency."
 
 msgid "Las líneas fiscales no se pueden combinar con una rendición multilínea."
 msgstr "Tax lines cannot be combined with a multi-line rendition."
+
+msgid "La generación de PDF no está disponible en este entorno; verifique WeasyPrint y sus dependencias."
+msgstr "PDF generation is not available in this environment; check WeasyPrint and its dependencies."

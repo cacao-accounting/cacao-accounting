@@ -812,7 +812,12 @@ class PrintService:
 
     def _render_pdf_document(self, html_string: str) -> bytes:
         """Render a PDF without allowing WeasyPrint to make network requests."""
-        from weasyprint import HTML
+        try:
+            from weasyprint import HTML
+        except (ImportError, OSError) as exc:
+            raise TemplateValidationError(
+                _("La generación de PDF no está disponible en este entorno; verifique WeasyPrint y sus dependencias.")
+            ) from exc
 
         base_url = self._base_url()
         fetcher = _PrintPDFURLFetcher(base_url, current_app.static_folder)
