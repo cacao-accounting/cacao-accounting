@@ -16,7 +16,9 @@ from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
     PettyCashExpenseLine,
     create_petty_cash_expense,
+    get_petty_cash_rendition_draft,
     post_petty_cash_expense_journal,
+    save_petty_cash_rendition_draft,
 )
 from cacao_accounting.database import (
     Accounts,
@@ -276,3 +278,44 @@ def test_rendicion_sin_confirmar_remanente_no_tiene_efectos(entorno_contable_ais
     assert voucher is not None and voucher.voucher_status == "entregado"
     assert voucher.expense_id is None
     assert database.session.execute(select(PettyCashExpense.id)).scalars().all() == expenses_before
+
+
+def test_borrador_de_rendicion_se_reabre_y_actualiza_sin_liquidar(entorno_contable_aislado):
+    """Guardar dos veces mantiene una sola rendición borrador y el vale entregado."""
+    del entorno_contable_aislado
+    ids = _escenario()
+    voucher_id = _vale(ids["fund"])
+
+    first = save_petty_cash_rendition_draft(
+        voucher_id=voucher_id,
+        lines=(
+            PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"], "Comprobante A"),
+            PettyCashExpenseLine(ids["second_expense"], Decimal("100"), ids["cost_center"], "Comprobante B"),
+        ),
+        actor_id=ids["admin"],
+    )
+
+    voucher = database.session.get(PettyCashVoucher, voucher_id)
+    assert voucher is not None and voucher.voucher_status == "entregado"
+    assert voucher.expense_id is None
+    assert get_petty_cash_rendition_draft(voucher_id) == first
+
+    second = save_petty_cash_rendition_draft(
+        voucher_id=voucher_id,
+        lines=(
+            PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"], "Comprobante A"),
+            PettyCashExpenseLine(ids["second_expense"], Decimal("120"), ids["cost_center"], "Comprobante B corregido"),
+        ),
+        remainder_confirmed_by=ids["admin"],
+        remainder_confirmed_at=FECHA,
+        actor_id=ids["admin"],
+    )
+
+    assert second.expense_id == first.expense_id
+    assert [line.amount for line in second.lines] == [Decimal("70"), Decimal("120")]
+    assert second.remainder_confirmed_by == ids["admin"]
+    drafts = (
+        database.session.execute(select(PettyCashExpense).where(PettyCashExpense.voucher_id == voucher_id)).scalars().all()
+    )
+    assert len(drafts) == 1 and drafts[0].docstatus == 0
+    assert database.session.execute(select(GLEntry).where(GLEntry.voucher_id == drafts[0].id)).scalars().all() == []

@@ -1806,6 +1806,155 @@ def _persist_petty_cash_expense(
     return expense
 
 
+_RENDITION_REMARKS_PREFIX = "petty-cash-rendition:"
+
+
+@dataclass(frozen=True)
+class PettyCashRenditionDraft:
+    """Borrador reabrible de rendición de un vale."""
+
+    expense_id: str
+    voucher_id: str
+    lines: tuple[PettyCashExpenseLine, ...]
+    remainder_confirmed_by: str | None
+    remainder_confirmed_at: date | None
+    remarks: str | None
+
+
+def _serialize_rendition_draft(
+    lines: Sequence[PettyCashExpenseLine],
+    remainder_confirmed_by: str | None,
+    remainder_confirmed_at: date | None,
+    remarks: str | None,
+) -> str:
+    """Serializa el borrador en el campo de observaciones del gasto."""
+    payload = {
+        "lines": [
+            {
+                "expense_account_code": line.expense_account_code,
+                "amount": str(line.amount),
+                "cost_center_code": line.cost_center_code,
+                "remarks": line.remarks,
+            }
+            for line in lines
+        ],
+        "remainder_confirmed_by": remainder_confirmed_by,
+        "remainder_confirmed_at": remainder_confirmed_at.isoformat() if remainder_confirmed_at else None,
+        "remarks": remarks,
+    }
+    return _RENDITION_REMARKS_PREFIX + json.dumps(payload, ensure_ascii=False)
+
+
+def _parse_rendition_draft(expense: PettyCashExpense) -> PettyCashRenditionDraft | None:
+    """Lee un borrador serializado; devuelve None si la fila no lo es."""
+    raw = str(expense.remarks or "")
+    if not raw.startswith(_RENDITION_REMARKS_PREFIX):
+        return None
+    payload = json.loads(raw[len(_RENDITION_REMARKS_PREFIX) :])
+    return PettyCashRenditionDraft(
+        expense_id=str(expense.id),
+        voucher_id=str(expense.voucher_id or ""),
+        lines=tuple(
+            PettyCashExpenseLine(
+                expense_account_code=str(line["expense_account_code"]),
+                amount=Decimal(str(line["amount"])),
+                cost_center_code=str(line["cost_center_code"]),
+                remarks=line.get("remarks"),
+            )
+            for line in payload.get("lines", [])
+        ),
+        remainder_confirmed_by=payload.get("remainder_confirmed_by"),
+        remainder_confirmed_at=(
+            date.fromisoformat(payload["remainder_confirmed_at"]) if payload.get("remainder_confirmed_at") else None
+        ),
+        remarks=payload.get("remarks"),
+    )
+
+
+def get_petty_cash_rendition_draft(voucher_id: str) -> PettyCashRenditionDraft | None:
+    """Recupera el borrador de rendición vigente de un vale."""
+    expense = database.session.execute(
+        database.select(PettyCashExpense)
+        .where(PettyCashExpense.voucher_id == voucher_id, PettyCashExpense.docstatus == 0)
+        .order_by(PettyCashExpense.created.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _parse_rendition_draft(expense) if expense is not None else None
+
+
+def save_petty_cash_rendition_draft(
+    *,
+    voucher_id: str,
+    lines: Sequence[PettyCashExpenseLine],
+    remainder_confirmed_by: str | None = None,
+    remainder_confirmed_at: date | None = None,
+    remarks: str | None = None,
+    actor_id: str | None = None,
+) -> PettyCashRenditionDraft:
+    """Guarda o actualiza el borrador multilínea sin liquidar el vale."""
+    try:
+        _begin_sqlite_write_transaction()
+        voucher = cast(PettyCashVoucher, _lock_row_for_transition(PettyCashVoucher, voucher_id))
+        if (voucher.voucher_status or "borrador") != "entregado" or voucher.expense_id:
+            raise ValueError(_("El vale origen no esta disponible para rendir."))
+        fund = _validate_petty_cash_fund(voucher.petty_cash_id, voucher.company or "")
+        rendition_lines = tuple(lines)
+        if not rendition_lines:
+            raise ValueError(_("La rendición requiere al menos una línea."))
+        total = Decimal("0")
+        for line in rendition_lines:
+            _validate_petty_cash_expense_request(
+                company=voucher.company or "",
+                expense_account_code=line.expense_account_code,
+                concept=voucher.concept or _("Rendición de vale"),
+                amount=line.amount,
+                cost_center_code=line.cost_center_code,
+                unit_code=voucher.unit_code,
+                project_code=voucher.project_code,
+            )
+            total += line.amount
+        if total > Decimal(str(voucher.amount or 0)):
+            raise ValueError(_("El importe de la rendición no puede exceder el importe del vale."))
+        expense = database.session.execute(
+            database.select(PettyCashExpense)
+            .where(PettyCashExpense.voucher_id == voucher.id, PettyCashExpense.docstatus == 0)
+            .order_by(PettyCashExpense.created.desc())
+            .limit(1)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if expense is None:
+            expense = PettyCashExpense(
+                company=voucher.company,
+                petty_cash_id=voucher.petty_cash_id,
+                voucher_id=voucher.id,
+                beneficiary=voucher.delivered_to,
+                concept=voucher.concept or _("Rendición de vale"),
+                expense_account_code=rendition_lines[0].expense_account_code,
+                amount=total,
+                cost_center_code=rendition_lines[0].cost_center_code,
+                posting_date=date.today(),
+                transaction_currency=fund.currency or _company_currency(str(voucher.company)),
+                docstatus=0,
+                created_by=actor_id,
+                modified_by=actor_id,
+            )
+            database.session.add(expense)
+            database.session.flush()
+        else:
+            expense.amount = total
+            expense.expense_account_code = rendition_lines[0].expense_account_code
+            expense.cost_center_code = rendition_lines[0].cost_center_code
+            expense.modified_by = actor_id
+        expense.remarks = _serialize_rendition_draft(rendition_lines, remainder_confirmed_by, remainder_confirmed_at, remarks)
+        database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
+    draft = _parse_rendition_draft(expense)
+    assert draft is not None
+    return draft
+
+
 def _validate_petty_cash_expense_request(
     *,
     company: str,
