@@ -284,6 +284,7 @@ def test_stock_entry_edit_renderer_reuses_rejected_post_lines(app):
 
         parser = TransactionFormParser()
         parser.feed(response)
+        assert "/static/js/transaction-form.js?v=20261220-1" in response
         rendered_config = json.loads(parser.config[parser.config.index("(") + 1 : -1])
         assert rendered_config["initialHeader"]["remarks"] == "Rejected draft"
         assert rendered_config["initialHeader"]["naming_series"] == "SERIES-2"
