@@ -26,6 +26,7 @@ from cacao_accounting.bancos.reconciliation_service import (
     BankReconciliationMatch,
     BankReconciliationRequest,
     bank_transaction_pending_amount,
+    pending_bank_book_items,
     reconcile_bank_items,
 )
 
@@ -558,12 +559,14 @@ def bancos_conciliacion_bancaria():
         transactions = database.session.execute(query.order_by(BankTransaction.posting_date)).scalars().all()
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
     transaction_currencies = _bank_transaction_currency_map(transactions)
+    pending_book = pending_bank_book_items(company) if company else []
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
         transaction_currencies=transaction_currencies,
         suggestions=suggestions,
+        pending_book_items=pending_book,
         company=company,
         companies=companies,
         reconciliation_date=date.today().isoformat(),
@@ -616,6 +619,7 @@ def bancos_conciliacion_bancaria_cuenta(bank_account_id: str):
         transactions=transactions,
         transaction_currencies=transaction_currencies,
         suggestions=suggestions,
+        pending_book_items=pending_bank_book_items(bank_account.company, bank_account_id=bank_account_id),
         company=bank_account.company,
         companies=_reconciliation_companies(),
         reconciliation_date=date.today().isoformat(),

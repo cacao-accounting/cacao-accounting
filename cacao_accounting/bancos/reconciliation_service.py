@@ -60,6 +60,18 @@ class BankCandidate:
 
 
 @dataclass(frozen=True)
+class PendingBankBookItem:
+    """Partida del libro bancario aún no aplicada a una línea del extracto."""
+
+    item_type: str
+    reference: str
+    posting_date: date | None
+    amount: Decimal
+    currency: str | None
+    status: str
+
+
+@dataclass(frozen=True)
 class BankReconciliationMatch:
     """Linea solicitada para conciliar banco contra un documento destino."""
 
@@ -763,6 +775,100 @@ def _gl_reconciliation_candidates(
             amount_tolerance=amount_tolerance,
         )
     return candidates
+
+
+def pending_bank_book_items(
+    company: str,
+    *,
+    as_of_date: date | None = None,
+    bank_account_id: str | None = None,
+) -> list[PendingBankBookItem]:
+    """Lista pagos y partidas GL del banco con importe aún no conciliado."""
+    accounts_query = select(BankAccount).where(BankAccount.company == company)
+    if bank_account_id:
+        accounts_query = accounts_query.where(BankAccount.id == bank_account_id)
+    accounts = database.session.execute(accounts_query.order_by(BankAccount.account_name)).scalars().all()
+    pair_usage: Counter[tuple[str, str]] = Counter(
+        (str(account.gl_account_id), str(account.currency or "")) for account in accounts if account.gl_account_id
+    )
+    ledger_id = primary_ledger_id(company)
+    items: list[PendingBankBookItem] = []
+    for account in accounts:
+        items.extend(_pending_payment_items(account, company, as_of_date))
+        items.extend(_pending_gl_items(account, company, as_of_date, pair_usage, ledger_id))
+    return sorted(items, key=lambda item: (item.posting_date or date.min, item.reference, item.item_type))
+
+
+def _pending_payment_items(account: BankAccount, company: str, as_of_date: date | None) -> list[PendingBankBookItem]:
+    """Partidas pendientes de pagos posteados sobre la cuenta."""
+    query = select(PaymentEntry).where(
+        PaymentEntry.company == company,
+        PaymentEntry.docstatus == 1,
+        database.or_(
+            PaymentEntry.bank_account_id == account.id,
+            PaymentEntry.target_bank_account_id == account.id,
+        ),
+    )
+    if as_of_date is not None:
+        query = query.where(PaymentEntry.posting_date <= as_of_date)
+    items: list[PendingBankBookItem] = []
+    for payment in database.session.execute(query.order_by(PaymentEntry.posting_date)).scalars():
+        amount = _payment_amount(payment, account.id)
+        pending = amount - _allocated_for_target("payment_entry", payment.id, bank_account_id=account.id)
+        if pending <= 0:
+            continue
+        items.append(
+            PendingBankBookItem(
+                item_type="payment_entry",
+                reference=str(payment.document_no or payment.id),
+                posting_date=payment.posting_date,
+                amount=pending,
+                currency=_payment_leg_currency(payment, account.id) or account.currency,
+                status=str(payment.payment_type or "posted"),
+            )
+        )
+    return items
+
+
+def _pending_gl_items(
+    account: BankAccount,
+    company: str,
+    as_of_date: date | None,
+    pair_usage: Counter[tuple[str, str]],
+    ledger_id: str | None,
+) -> list[PendingBankBookItem]:
+    """Partidas GL del banco sin espejo de pago y con importe no conciliado."""
+    if not account.gl_account_id:
+        return []
+    query = select(GLEntry).where(GLEntry.company == company, GLEntry.account_id == account.gl_account_id)
+    query = query.where(*effective_gl_scope(as_of_date))
+    if ledger_id:
+        query = query.where(GLEntry.ledger_id == ledger_id)
+    if as_of_date is not None:
+        query = query.where(GLEntry.posting_date <= as_of_date)
+    items: list[PendingBankBookItem] = []
+    for entry in database.session.execute(query.order_by(GLEntry.posting_date)).scalars():
+        if _is_active_payment_gl_mirror(entry, account.id):
+            continue
+        if entry.bank_account_id and entry.bank_account_id != account.id:
+            continue
+        if not entry.bank_account_id and pair_usage[(str(account.gl_account_id), str(account.currency or ""))] != 1:
+            continue
+        amount = _gl_amount(entry)
+        pending = amount - _allocated_for_target("gl_entry", entry.id)
+        if pending <= 0:
+            continue
+        items.append(
+            PendingBankBookItem(
+                item_type="gl_entry",
+                reference=str(entry.document_no or entry.voucher_id or entry.id),
+                posting_date=entry.posting_date,
+                amount=pending,
+                currency=entry.account_currency or account.currency,
+                status="pending",
+            )
+        )
+    return items
 
 
 def find_bank_reconciliation_candidates(
