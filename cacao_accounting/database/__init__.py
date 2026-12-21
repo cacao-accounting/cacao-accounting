@@ -3616,6 +3616,30 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
     )
 
 
+class PettyCashExpenseTaxLine(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Línea fiscal de un gasto de caja chica (IVA, exenta o retención)."""
+
+    __tablename__ = "petty_cash_expense_tax_line"
+    expense_id = database.Column(
+        database.String(26),
+        database.ForeignKey("petty_cash_expense.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tax_rule_id = database.Column(
+        database.String(26), database.ForeignKey("tax_rule.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
+    )
+    concept = database.Column(database.String(100), nullable=False)
+    base_amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    rate = database.Column(ExactNumeric(20, 9), nullable=True)
+    amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    account_id = database.Column(
+        database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete="RESTRICT", onupdate="CASCADE"), nullable=True
+    )
+    is_included = database.Column(database.Boolean(), default=False, nullable=False)
+    is_exempt = database.Column(database.Boolean(), default=False, nullable=False)
+
+
 class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-defined]
     """Conciliacion de efectivo fisico contra el fondo de caja chica."""
 
