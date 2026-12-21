@@ -1654,11 +1654,92 @@ def _sourced_line_rate(source_item: Any, qty: Decimal, line_base_qty: Decimal) -
         raise DocumentFlowError(_("No se puede convertir la tarifa del documento origen a la UOM de la devolución."), 400)
     # La línea origen fija el valor por unidad base; la tarifa destino se deriva
     # de esa misma unidad para que amount = qty * rate no mezcle presentaciones.
-    base_rate = source_amount / source_base_qty
+    if getattr(source_item, "discount_percentage", None) or getattr(source_item, "discount_amount", None):
+        # La tarifa de una línea con descuento comercial es la referencia bruta
+        # antes del descuento; usar el importe neto la aplicaría dos veces.
+        base_rate = source_rate * source_qty / source_base_qty
+    else:
+        base_rate = source_amount / source_base_qty
     # La tarifa se persiste en columnas Numeric(24, 8): el cociente se ajusta a
     # la escala de la columna en esta frontera; el importe de la línea se
     # recalcula y cuantiza por moneda aguas abajo.
     return quantize_scale(base_rate * line_base_qty / qty, 8)
+
+
+_PURCHASE_SOURCE_LINE_MODELS: dict[str, tuple[type[Any], str]] = {
+    "purchase_order": (PurchaseOrderItem, "purchase_order_id"),
+    "purchase_receipt": (PurchaseReceiptItem, "purchase_receipt_id"),
+    "purchase_invoice": (PurchaseInvoiceItem, "purchase_invoice_id"),
+}
+
+
+def _purchase_source_line_discount(
+    index: int,
+    gross_amount: Decimal,
+    currency: str,
+    values: Mapping[str, Any] | None = None,
+) -> tuple[Decimal | None, Decimal | None, Decimal] | None:
+    """Resuelve el descuento comercial de la línea de compra de origen."""
+    form = _purchase_form(values)
+    source_type = form.get(f"source_type_{index}")
+    source_id = form.get(f"source_id_{index}")
+    source_item_id = form.get(f"source_item_id_{index}")
+    if not (source_type and source_id and source_item_id):
+        return None
+    model_data = _PURCHASE_SOURCE_LINE_MODELS.get(str(source_type))
+    if model_data is None:
+        return None
+    source_item: Any = database.session.get(model_data[0], source_item_id)
+    if source_item is None or getattr(source_item, model_data[1]) != source_id:
+        return None
+    percentage = Decimal(str(getattr(source_item, "discount_percentage", None) or "0"))
+    if percentage:
+        amount = quantize_currency_amount(gross_amount * percentage / Decimal("100"), currency)
+    else:
+        source_gross = Decimal(str(getattr(source_item, "qty", 0) or 0)) * Decimal(str(getattr(source_item, "rate", 0) or 0))
+        stored_discount = Decimal(str(getattr(source_item, "discount_amount", None) or "0"))
+        amount = (
+            quantize_currency_amount(gross_amount * stored_discount / source_gross, currency) if source_gross else Decimal("0")
+        )
+    if amount > gross_amount:
+        raise DocumentFlowError(_("El descuento de línea no puede exceder el importe bruto."), 400)
+    return percentage or None, amount or None, gross_amount - amount
+
+
+def _purchase_form_line_discount(
+    index: int,
+    gross_amount: Decimal,
+    currency: str,
+    values: Mapping[str, Any] | None = None,
+) -> tuple[Decimal | None, Decimal | None, Decimal]:
+    """Valida y calcula el descuento comercial capturado en la grilla."""
+    percentage = _form_decimal(f"discount_percentage_{index}", "0", max_fractional_digits=4, values=values)
+    amount = _form_decimal(f"discount_amount_{index}", "0", max_fractional_digits=8, values=values)
+    if not (Decimal("0") <= percentage <= Decimal("100")) or amount < 0:
+        raise DocumentFlowError(_("El descuento de la línea no es válido."), 400)
+    if amount > gross_amount:
+        raise DocumentFlowError(_("El descuento de línea no puede exceder el importe bruto."), 400)
+    if percentage > 0:
+        amount = quantize_currency_amount(gross_amount * percentage / Decimal("100"), currency)
+    return percentage or None, amount or None, gross_amount - amount
+
+
+def _purchase_line_discount(
+    index: int,
+    gross_amount: Decimal,
+    currency: str,
+    values: Mapping[str, Any] | None = None,
+) -> tuple[Decimal | None, Decimal | None, Decimal]:
+    """Resuelve descuento y neto de una línea de compra con fuente autoritativa."""
+    gross_amount = quantize_currency_amount(gross_amount, currency)
+    discount = _purchase_source_line_discount(index, gross_amount, currency, values) or _purchase_form_line_discount(
+        index, gross_amount, currency, values
+    )
+    percentage, amount, net = discount
+    if amount is not None:
+        amount = quantize_currency_amount(amount, currency)
+        net = gross_amount - amount
+    return percentage, amount or None, quantize_currency_amount(net, currency)
 
 
 def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
@@ -1681,7 +1762,9 @@ def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | No
     for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
             qty = _form_decimal(f"qty_{i}", "1", values=form)
-            if qty <= 0:
+            if qty < 0:
+                raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
+            if qty == 0:
                 # #2741: una línea del embarque puede excluirse dejándola en cero.
                 continue
             uom = form.get(f"uom_{i}") or None
@@ -1707,20 +1790,14 @@ def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | No
                 if source_rate is not None
                 else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
             )
-            discount_percentage = _form_decimal(f"discount_percentage_{i}", "0", max_fractional_digits=4, values=form)
-            discount_amount = _form_decimal(f"discount_amount_{i}", "0", max_fractional_digits=8, values=form)
-            gross_amount = qty * rate
-            if discount_percentage > 0:
-                gross_amount = gross_amount * (Decimal("100") - discount_percentage) / Decimal("100")
-            elif discount_amount > 0:
-                gross_amount = max(gross_amount - discount_amount, Decimal("0"))
-            amount = gross_amount
+            gross_amount = quantize_currency_amount(qty * rate, receipt.transaction_currency)
+            discount_percentage, discount_amount, amount = _purchase_line_discount(
+                i, gross_amount, receipt.transaction_currency, form
+            )
             linea.rate = rate
             linea.amount = amount
-            linea.discount_percentage = discount_percentage or None
-            linea.discount_amount = discount_amount or None
-            amount = quantize_currency_amount(amount, receipt.transaction_currency)
-            linea.amount = amount
+            linea.discount_percentage = discount_percentage
+            linea.discount_amount = discount_amount
             linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
             database.session.add(linea)
             database.session.flush()
@@ -1787,13 +1864,10 @@ def _save_purchase_invoice_items(
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
             rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
-            discount_percentage = _form_decimal(f"discount_percentage_{i}", "0", max_fractional_digits=4, values=form)
-            discount_amount = _form_decimal(f"discount_amount_{i}", "0", max_fractional_digits=8, values=form)
-            amount = _line_amount(i, form)
-            if discount_percentage > 0:
-                amount = amount * (Decimal("100") - discount_percentage) / Decimal("100")
-            elif discount_amount > 0:
-                amount = max(amount - discount_amount, Decimal("0"))
+            gross_amount = quantize_currency_amount(qty * rate, invoice.transaction_currency)
+            discount_percentage, discount_amount, amount = _purchase_line_discount(
+                i, gross_amount, invoice.transaction_currency, form
+            )
             uom = form.get(f"uom_{i}") or None
             linea = PurchaseInvoiceItem(
                 purchase_invoice_id=invoice_id,
@@ -1804,14 +1878,13 @@ def _save_purchase_invoice_items(
                 uom=uom,
                 rate=rate,
                 amount=amount,
-                discount_percentage=discount_percentage or None,
-                discount_amount=discount_amount or None,
+                discount_percentage=discount_percentage,
+                discount_amount=discount_amount,
                 warehouse=_purchase_invoice_line_warehouse(i, item_code, form),
                 batch_id=form.get(f"batch_id_{i}") or None,
                 serial_no=form.get(f"serial_no_{i}") or None,
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
-            amount = quantize_currency_amount(amount, invoice.transaction_currency)
             linea.amount = amount
             linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, invoice.base_currency)
             database.session.add(linea)
@@ -2849,8 +2922,82 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
     if landed_cost_source is not None and not receipt.is_return:
         _link_receipt_lines_to_landed_cost(receipt, landed_cost_source)
+        _close_unreceived_landed_cost_relations(receipt, landed_cost_source)
     _set_purchase_receipt_totals(receipt, total)
     return receipt
+
+
+def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
+    """Libera el remanente OC→ILC de las líneas que no llegaron en la recepción.
+
+    La relación original nunca se borra: se revierte y, si hubo recepción
+    parcial, se agrega una revisión nueva por la cantidad efectivamente
+    recibida. Así un segundo embarque puede tomar el remanente.
+    """
+    from cacao_accounting.internal_control_service import flow_evidence_transition
+
+    received = {
+        str(item_id): Decimal(str(qty or 0))
+        for item_id, qty in database.session.execute(
+            database.select(
+                DocumentRelation.source_item_id,
+                database.func.coalesce(database.func.sum(DocumentRelation.qty_in_base_uom), 0),
+            )
+            .where(
+                DocumentRelation.source_type == "import_landed_cost",
+                DocumentRelation.source_id == landed_cost.id,
+                DocumentRelation.target_type == "purchase_receipt",
+                DocumentRelation.target_id == receipt.id,
+                DocumentRelation.status == "active",
+            )
+            .group_by(DocumentRelation.source_item_id)
+        ).all()
+    }
+    relations = (
+        database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.source_type == "purchase_order",
+                DocumentRelation.source_id == landed_cost.purchase_order_id,
+                DocumentRelation.target_type == "import_landed_cost",
+                DocumentRelation.target_id == landed_cost.id,
+                DocumentRelation.status == "active",
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for relation in relations:
+        planned = Decimal(str(relation.qty_in_base_uom or 0))
+        received_qty = received.get(str(relation.target_item_id), Decimal("0"))
+        if planned <= 0 or received_qty >= planned:
+            continue
+        with flow_evidence_transition(relation):
+            relation.status = "reverted"
+            relation.reversed_at = utcnow()
+            relation.reversal_reason = "unreceived_shipment_remainder"
+            database.session.flush()
+        if received_qty <= 0:
+            continue
+        proportion = received_qty / planned
+        replacement = DocumentRelation(
+            source_type=relation.source_type,
+            source_id=relation.source_id,
+            source_item_id=relation.source_item_id,
+            target_type=relation.target_type,
+            target_id=relation.target_id,
+            target_item_id=relation.target_item_id,
+            company=relation.company,
+            qty=received_qty,
+            qty_in_base_uom=received_qty,
+            uom=relation.uom,
+            rate=relation.rate,
+            amount=(Decimal(str(relation.amount or 0)) * proportion if relation.amount is not None else None),
+            relation_type=relation.relation_type,
+            status="active",
+            metadata_json=relation.metadata_json,
+        )
+        replacement.revision = next_relation_revision(replacement)
+        database.session.add(replacement)
 
 
 def _link_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
