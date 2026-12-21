@@ -128,6 +128,7 @@ from cacao_accounting.fiscal_persistence_service import calculate_document_total
 from cacao_accounting.document_flow import (
     DocumentFlowError,
     assert_relation_same_party,
+    close_document_balances,
     get_target_line_source,
     get_create_actions,
     lock_document_flow_document,
@@ -2690,6 +2691,54 @@ def compras_orden_compra_cancel(order_id: str):
     refresh_source_caches_for_target("purchase_order", order_id)
     database.session.commit()
     flash(_("Orden de compra cancelada."), "warning")
+    return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
+
+
+@compras.route("/purchase-order/<order_id>/close", methods=["POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "autorizar")
+def compras_orden_compra_close(order_id: str):
+    """Cierra el remanente pendiente de una orden con recepciones o facturas."""
+    registro = database.session.get(PurchaseOrder, order_id)
+    if not registro:
+        abort(404)
+    exige_acceso_compania("purchases", registro.company, "autorizar")
+    if registro.docstatus != 1 or registro.status == "closed":
+        abort(400)
+    lock_document_flow_document("purchase_order", order_id)
+    registro = database.session.execute(
+        database.select(PurchaseOrder)
+        .where(PurchaseOrder.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if registro.docstatus != 1 or registro.status == "closed":
+        abort(400)
+    if not has_active_source_relations("purchase_order", order_id):
+        flash(
+            _("La Orden de Compra no tiene recepciones o facturas aprobadas para cerrar su remanente."),
+            "danger",
+        )
+        return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
+    reason = _("Cierre del remanente de la Orden de Compra.")
+    try:
+        for target_type in ("purchase_receipt", "purchase_invoice"):
+            close_document_balances(
+                source_type="purchase_order",
+                source_id=registro.id,
+                target_type=target_type,
+                reason=reason,
+            )
+        before = {"status": registro.status}
+        registro.status = "closed"
+        log_update(registro, before=before, after={"status": registro.status})
+        database.session.commit()
+    except (ValueError, DocumentFlowError, SQLAlchemyError) as exc:
+        database.session.rollback()
+        flash_error(exc)
+        return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
+    flash(_("Remanente de la Orden de Compra cerrado correctamente."), "success")
     return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
 
 
