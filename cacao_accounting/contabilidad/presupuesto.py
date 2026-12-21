@@ -3,6 +3,8 @@
 
 """Rutas para el submódulo de Presupuesto."""
 
+from typing import Any
+
 from cacao_accounting.exceptions import flash_error
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -485,6 +487,41 @@ def _handle_budget_import_post(budget: Budget, budget_id: str):
     )
 
 
+def _budget_report_filters(company_id: str | None) -> dict[str, Any]:
+    """Reúne los filtros del reporte desde el formulario o la URL."""
+    return {
+        "company": company_id,
+        "ledger_id": request.form.get("ledger_id") or request.args.get("ledger_id"),
+        "fiscal_year_id": request.form.get("fiscal_year_id") or request.args.get("fiscal_year_id"),
+        "budget_id": request.form.get("budget_id") or request.args.get("budget_id"),
+        "granularity": request.form.get("granularity", "month"),
+        "cost_center_id": request.form.get("cost_center_id"),
+        "business_unit_id": request.form.get("business_unit_id"),
+        "project_id": request.form.get("project_id"),
+        "account_from": request.form.get("account_from") or request.args.get("account_from"),
+        "account_to": request.form.get("account_to") or request.args.get("account_to"),
+        "period_from_id": request.form.get("period_from_id") or request.args.get("period_from_id"),
+        "period_to_id": request.form.get("period_to_id") or request.args.get("period_to_id"),
+    }
+
+
+def _generate_budget_report(filters: dict[str, Any]) -> Any:
+    """Genera el reporte solo para un presupuesto aprobado y completo."""
+    if not all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):
+        return None
+    budget = database.session.get(Budget, str(filters["budget_id"]))
+    if budget is None or budget.status != "approved":
+        flash(_("El presupuesto debe estar aprobado para generar el reporte."), "warning")
+        return None
+    try:
+        return BudgetReportService().get_real_vs_budget_report(filters)
+    except ValueError as e:
+        abort(400, description=str(e))
+    except SQLAlchemyError as e:
+        flash(_("Error al generar reporte: %(error)s") % {"error": e}, "danger")
+        return None
+
+
 @presupuestos.route("/report/real-vs-budget", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -519,28 +556,8 @@ def reporte():
         projects = database.session.query(Project).filter_by(entity=company_id).all()
 
     if request.method == "POST" or request.args.get("budget_id"):
-        filters = {
-            "company": company_id,
-            "ledger_id": request.form.get("ledger_id") or request.args.get("ledger_id"),
-            "fiscal_year_id": request.form.get("fiscal_year_id") or request.args.get("fiscal_year_id"),
-            "budget_id": request.form.get("budget_id") or request.args.get("budget_id"),
-            "granularity": request.form.get("granularity", "month"),
-            "cost_center_id": request.form.get("cost_center_id"),
-            "business_unit_id": request.form.get("business_unit_id"),
-            "project_id": request.form.get("project_id"),
-            "account_from": request.form.get("account_from") or request.args.get("account_from"),
-            "account_to": request.form.get("account_to") or request.args.get("account_to"),
-            "period_from_id": request.form.get("period_from_id") or request.args.get("period_from_id"),
-            "period_to_id": request.form.get("period_to_id") or request.args.get("period_to_id"),
-        }
-
-        if all([filters["company"], filters["budget_id"], filters["ledger_id"], filters["fiscal_year_id"]]):
-            try:
-                report_data = BudgetReportService().get_real_vs_budget_report(filters)
-            except ValueError as e:
-                abort(400, description=str(e))
-            except SQLAlchemyError as e:
-                flash(_("Error al generar reporte: %(error)s") % {"error": e}, "danger")
+        filters = _budget_report_filters(company_id)
+        report_data = _generate_budget_report(filters)
 
     return render_template(
         "contabilidad/presupuestos/real_vs_budget.html",

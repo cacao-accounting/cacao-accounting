@@ -112,16 +112,16 @@
     <div class="ca-report-totals-sticky">
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Total Real") }}</span>
-        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.actual) }}</strong>
+        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.get('actual')) }}</strong>
       </div>
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Total Presupuesto") }}</span>
-        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.budget) }}</strong>
+        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.get('budget')) }}</strong>
       </div>
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Variación Total") }}</span>
-        <strong class="ca-total-value text-{{ 'danger' if report_data.totals.variance > 0 else 'success' }}">
-          {{ format_money_with_currency(report_data.totals.variance) }}
+        <strong class="ca-total-value text-{{ 'danger' if (report_data.totals.get('variance') or 0) > 0 else 'success' }}">
+          {{ format_money_with_currency(report_data.totals.get('variance')) }}
         </strong>
       </div>
     </div>

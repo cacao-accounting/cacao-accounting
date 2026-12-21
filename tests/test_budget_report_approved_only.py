@@ -172,6 +172,18 @@ def test_presupuesto_en_borrador_devuelve_reporte_vacio(presupuestos):
     assert reporte.totals == {}
 
 
+def test_ruta_de_borrador_no_responde_500(presupuestos):
+    """La ruta informa que el presupuesto no está aprobado en vez de fallar."""
+    response = _cliente(presupuestos["app"]).get(
+        "/accounting/presupuestos/report/real-vs-budget",
+        query_string=_filtros(presupuestos["borrador"], presupuestos),
+        follow_redirects=True,
+    )
+
+    assert response.status_code != 500
+    assert "aprobado" in response.get_data(as_text=True).lower()
+
+
 def test_presupuesto_aprobado_expone_estructura_y_cifras(presupuestos):
     """El presupuesto aprobado sí construye el reporte con su moneda y línea."""
     with presupuestos["app"].app_context():
