@@ -16,6 +16,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+from cacao_accounting.accounting_engine.document_builders import _return_commercial_value
 from cacao_accounting.contabilidad.posting_service import (
     _purchase_return_bridge_split,
     _purchase_return_commercial_unit_rate,
@@ -202,5 +203,6 @@ def test_division_entre_puente_y_gasto_usa_el_valor_comercial(app, entorno_conta
         bridge, expense = _purchase_return_bridge_split(costo, commercial_rate * linea.qty_in_base_uom)
 
         assert commercial_rate == Decimal("10")
+        assert _return_commercial_value(devolucion, linea) == Decimal("20")
         assert costo == Decimal("22.0000")
         assert (bridge, expense) == (Decimal("20.0000"), Decimal("2.0000"))

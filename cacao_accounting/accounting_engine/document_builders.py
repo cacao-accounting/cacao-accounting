@@ -472,21 +472,98 @@ def _receipt_bridge_line(
     reclassified_amount: Decimal,
     bridge_account_id: str,
     bridge_side: str,
-) -> AccountLineSpec | None:
-    """Build the bridge line for the portion of a receipt item still in transit."""
+    return_expense_account_id: str | None = None,
+) -> list[AccountLineSpec]:
+    """Build bridge and unrecovered-freight lines for a receipt item."""
     allocated_receipt_amount, allocated_invoice_amount = allocation
     has_allocation = allocated_receipt_amount > 0 or allocated_invoice_amount > 0
     bridge_amount = amount - allocated_receipt_amount if has_allocation else amount - reclassified_amount
-    if bridge_amount <= 0:
-        return None
+    expense_amount = Decimal("0")
+    if document.is_return:
+        commercial_amount = min(_return_commercial_value(document, item), amount)
+        if commercial_amount > 0 and commercial_amount < amount:
+            bridge_amount = commercial_amount
+            expense_amount = amount - commercial_amount
+    lines: list[AccountLineSpec] = []
     description = getattr(item, "item_name", None) or item.item_code
-    return AccountLineSpec(
-        account_id=bridge_account_id,
-        amount=bridge_amount,
-        side=bridge_side,
-        description=f"{description} - {_('Cuenta puente compras')}",
-        party_id=document.supplier_id,
+    if bridge_amount > 0:
+        lines.append(
+            AccountLineSpec(
+                account_id=bridge_account_id,
+                amount=bridge_amount,
+                side=bridge_side,
+                description=f"{description} - {_('Cuenta puente compras')}",
+                party_id=document.supplier_id,
+            )
+        )
+    if expense_amount > 0:
+        if not return_expense_account_id:
+            raise CalculationContextBuilderError(_("Falta la cuenta de gasto del flete no recuperado para la devolución."))
+        lines.append(
+            AccountLineSpec(
+                account_id=return_expense_account_id,
+                amount=expense_amount,
+                side="debit",
+                description=f"{description} - {_('Flete no recuperado')}",
+                party_id=document.supplier_id,
+            )
+        )
+    return lines
+
+
+def _return_freight_expense_account(document: PurchaseReceipt, company: str) -> str | None:
+    """Cuenta de gasto del ítem de servicio asociado a la factura de flete."""
+    landed_cost_id = getattr(document, "import_landed_cost_id", None)
+    source = database.session.get(PurchaseReceipt, document.reversal_of) if document.reversal_of else None
+    landed_cost_id = landed_cost_id or (getattr(source, "import_landed_cost_id", None) if source else None)
+    if not landed_cost_id:
+        return None
+    charge_ids = select(ImportLandedCostCharge.id).where(ImportLandedCostCharge.import_landed_cost_id == landed_cost_id)
+    service_item_code = database.session.execute(
+        select(PurchaseInvoiceItem.item_code)
+        .where(
+            PurchaseInvoiceItem.import_landed_cost_charge_id.in_(charge_ids),
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if not service_item_code:
+        return None
+    return _item_account_id(str(service_item_code), company, "expense")
+
+
+def _return_commercial_value(document: PurchaseReceipt, item: PurchaseReceiptItem) -> Decimal:
+    """Valor comercial de la línea devuelta según su factura de compra."""
+    from sqlalchemy import func
+
+    source = database.session.get(PurchaseReceipt, document.reversal_of) if document.reversal_of else None
+    if source is None:
+        return Decimal("0")
+    invoice_ids = set(
+        database.session.execute(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.purchase_receipt_id == source.id,
+                PurchaseInvoice.docstatus == 1,
+            )
+        ).scalars()
     )
+    if not invoice_ids:
+        return Decimal("0")
+    total_amount, total_qty = database.session.execute(
+        select(
+            func.coalesce(func.sum(PurchaseInvoiceItem.amount), 0),
+            func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0),
+        ).where(
+            PurchaseInvoiceItem.purchase_invoice_id.in_(invoice_ids),
+            PurchaseInvoiceItem.item_code == item.item_code,
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).one()
+    qty = _decimal_value(total_qty)
+    if qty <= 0:
+        return Decimal("0")
+    returned_qty = _decimal_value(getattr(item, "qty_in_base_uom", None) or item.qty)
+    return (_decimal_value(total_amount) / qty) * returned_qty
 
 
 def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapshot: bool = True) -> CalculationContext:
@@ -524,11 +601,18 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
             document, item, company, amount, allocation, late_two_way_amounts, variance_account_id
         )
         account_lines.extend(reclassification_specs)
-        bridge_line = _receipt_bridge_line(
-            document, item, amount, allocation, reclassified_amount, bridge_account_id, bridge_side
+        account_lines.extend(
+            _receipt_bridge_line(
+                document,
+                item,
+                amount,
+                allocation,
+                reclassified_amount,
+                bridge_account_id,
+                bridge_side,
+                return_expense_account_id=(_return_freight_expense_account(document, company) if document.is_return else None),
+            )
         )
-        if bridge_line is not None:
-            account_lines.append(bridge_line)
         item_contexts.append(_item_context_from_purchase_receipt_item(item, item_categories.get(str(item.item_code))))
     preallocated_costs, landed_cost_total = _receipt_landed_cost_costs(document, items)
     if landed_cost_total > 0:
