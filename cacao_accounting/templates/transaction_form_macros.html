@@ -537,6 +537,12 @@
                 </template>
               </td>
             </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'rate')">
+              <input type="hidden" :name="'rate_' + index" :value="line.rate">
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'amount')">
+              <input type="hidden" :name="'amount_' + index" :value="line.amount">
+            </template>
             <td>
               <div class="ca-journal-actions">
                 <button class="btn btn-sm btn-outline-secondary" type="button" @click="openDetails(index)"

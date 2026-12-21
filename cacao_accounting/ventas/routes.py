@@ -2076,7 +2076,7 @@ def ventas_entrega(note_id):
 def ventas_entrega_editar(note_id: str):
     """Edita una nota de entrega en borrador."""
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
-    from cacao_accounting.database import Warehouse
+    from cacao_accounting.database import NamingSeries, Warehouse
     from cacao_accounting.ventas.forms import FormularioEntregaVenta
 
     registro = database.session.get(DeliveryNote, note_id)
@@ -2112,6 +2112,7 @@ def ventas_entrega_editar(note_id: str):
         return _handle_delivery_note_edit_post(registro)
 
     lineas = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=registro.id)).scalars()
+    naming_series = database.session.get(NamingSeries, registro.naming_series_id) if registro.naming_series_id else None
     transaction_config = {
         "formKey": _FORMKEY_DELIVERY_NOTE,
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
@@ -2123,6 +2124,8 @@ def ventas_entrega_editar(note_id: str):
         "availableSourceTypes": [{"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)}],
         "initialHeader": {
             "company": registro.company or "",
+            "naming_series": registro.naming_series_id or "",
+            "naming_series_label": naming_series.name if naming_series else "",
             "currency": registro.transaction_currency or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
