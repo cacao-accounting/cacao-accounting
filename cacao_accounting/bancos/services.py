@@ -5563,9 +5563,28 @@ def _payment_source_rows_from_request() -> list[dict[str, object]]:
     )
 
 
+def _reopen_petty_cash_replenishment_for_cancelled_payment(payment: PaymentEntry) -> None:
+    """Devuelve la reposición a aprobada si su nota bancaria fue anulada."""
+    replenishment = database.session.execute(
+        database.select(PettyCashReplenishment)
+        .where(PettyCashReplenishment.bank_debit_note_id == payment.id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if replenishment is None or replenishment.status not in {"reembolsado", "abierto", "cerrado"}:
+        return
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+
+    with petty_cash_replenishment_settlement(replenishment):
+        replenishment.status = "aprobado"
+        replenishment.bank_account_id = None
+        replenishment.bank_debit_note_id = None
+        replenishment.replenished_by = None
+
+
 def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     """Revert payment relations and bank reconciliation links atomically."""
     _cancel_advance_settlement_journals(payment)
+    _reopen_petty_cash_replenishment_for_cancelled_payment(payment)
     payment.unallocated_amount = Decimal("0")
     revert_relations_for_target("payment_entry", payment.id, reason="payment_cancelled")
     # #1228: el pago puede participar en varias partidas del mismo movimiento;

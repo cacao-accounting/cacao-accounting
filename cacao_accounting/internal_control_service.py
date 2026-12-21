@@ -402,6 +402,9 @@ def _is_authorized_petty_cash_replenishment_settlement(target: Any, changed: set
     if not changed or not changed.issubset(_PETTY_CASH_REPLENISHMENT_SETTLEMENT_FIELDS):
         return False
     expected_status = _PETTY_CASH_REPLENISHMENT_SETTLEMENT_STATUS.get(str(target.transaction_type or "replenishment"))
+    if target.status == "aprobado" and not target.bank_debit_note_id:
+        # Reapertura tras anular la nota bancaria del desembolso.
+        return "status" in changed
     return bool(target.bank_account_id) and bool(target.bank_debit_note_id) and target.status == expected_status
 
 
