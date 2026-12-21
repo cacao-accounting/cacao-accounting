@@ -2910,6 +2910,7 @@ def _receipt_transaction_config(
         "initialSourceType": initial_source_type,
         "availableSourceTypes": _receipt_available_source_types(is_return),
         "initialHeader": initial_header,
+        "allowZeroQty": is_return,
     }
 
 
@@ -3128,6 +3129,7 @@ def compras_recepcion_editar(receipt_id: str):
         "sourcePricingFromApi": True,
         "initialSourceType": _initial_receipt_source_type(is_return, registro.purchase_order_id),
         "availableSourceTypes": _receipt_available_source_types(is_return),
+        "allowZeroQty": is_return,
         "initialHeader": {
             "company": registro.company or "",
             "posting_date": str(registro.posting_date or ""),

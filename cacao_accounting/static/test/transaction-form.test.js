@@ -223,6 +223,42 @@ describe('transaction-form', function () {
     assert.strictEqual(component.lines[0].item_code, 'ITEM-000001');
   });
 
+  it('omits zero-quantity lines from the submitted grid on returns', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_receipt',
+      allowZeroQty: true,
+      initialHeader: { currency: 'NIO' },
+      items: [],
+      uoms: [],
+      defaultRows: 2,
+    });
+    component.init();
+    component.lines[0].item_code = 'ITEM-A';
+    component.lines[0].qty = '0';
+    component.lines[1].item_code = 'ITEM-B';
+    component.lines[1].qty = '5';
+    const inputs = {
+      item_code_0: { value: 'ITEM-A', dispatchEvent() {} },
+      qty_0: { value: '0', dispatchEvent() {} },
+      item_code_1: { value: 'ITEM-B', dispatchEvent() {} },
+      qty_1: { value: '5', dispatchEvent() {} },
+    };
+    component.$root = {
+      querySelector(selector) {
+        const match = selector.match(/\[name="([^"]+)"\]/);
+        return match ? inputs[match[1]] || null : null;
+      },
+    };
+
+    component.syncLineInputs();
+
+    assert.strictEqual(inputs.item_code_0.value, '');
+    assert.strictEqual(inputs.qty_0.value, '');
+    assert.strictEqual(inputs.item_code_1.value, 'ITEM-B');
+    assert.strictEqual(inputs.qty_1.value, '5');
+  });
+
   it('sends the purchase transaction currency to the fiscal preview', function () {
     const create = loadTransactionForm();
     const component = create({

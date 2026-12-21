@@ -440,6 +440,7 @@
           ? [...config.singleSourceDocumentTypes]
           : [],
         allowManualAmount: config.allowManualAmount === true,
+        allowZeroQty: config.allowZeroQty === true,
         searchCriteria: {
           source_type: config.initialSourceType || ''
         },
@@ -552,9 +553,16 @@
             'cost_center', 'unit', 'project', 'remarks', 'source_type', 'source_id', 'source_item_id'];
           const monetaryScales = new Map([['qty', 9], ['rate', 9], ['amount', 4]]);
           for (const [index, line] of this.lines.entries()) {
+            const excludedLine = this.allowZeroQty && decimal.isZero(line.qty);
             for (const field of fields) {
               const input = root.querySelector(`[name="${field}_${index}"]`);
               if (!input) continue;
+              if (excludedLine) {
+                // Una línea devuelta por completo no debe enviarse: el
+                // servidor exige cantidad positiva y la omite sin item_code.
+                input.value = '';
+                continue;
+              }
               if (field === 'item_code' && input.value) line.item_code = input.value;
               const value = line[field];
               const scale = monetaryScales.get(field);
