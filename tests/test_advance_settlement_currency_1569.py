@@ -32,7 +32,11 @@ from cacao_accounting.database import (
     database,
 )
 from cacao_accounting.document_flow import payment as payment_module
-from cacao_accounting.document_flow.payment import apply_advance_to_invoice, compute_outstanding_amount
+from cacao_accounting.document_flow.payment import (
+    apply_advance_to_invoice,
+    apply_payment_reconciliation,
+    compute_outstanding_amount,
+)
 from cacao_accounting.document_flow.service import DocumentFlowError
 from cacao_accounting.internal_control_service import audit_actor
 
@@ -399,6 +403,51 @@ def test_cancelar_anticipo_aplicado_reconcilia_gl_y_reabre_factura(entorno_conta
         ).scalar_one()
         assert settlement_relation.status == "reverted"
         assert original_payment_entries
+
+
+def test_conciliacion_de_anticipo_publica_neteo_ap_en_gl(entorno_contable_aislado):
+    """Reconciling a posted supplier advance must publish its AP settlement journal."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        invoice, payment, advance_id, books, payable_id = _prepare_purchase_invoice_and_advance()
+
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_payment_reconciliation(
+                company="cacao",
+                party_type="supplier",
+                party_id=payment.party_id,
+                allocation_date=date(2026, 5, 20),
+                lines=[
+                    {
+                        "payment_id": payment.id,
+                        "flow_source_type": "purchase_invoice",
+                        "reference_id": invoice.id,
+                        "allocated_amount": "40",
+                    }
+                ],
+            )
+        database.session.flush()
+
+        journals = database.session.scalars(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).all()
+        assert len(journals) == 1
+        assert journals[0].status == "submitted"
+        settlement_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == journals[0].id,
+            )
+        ).all()
+        assert len(settlement_entries) == 2 * len(books)
+        for book in books:
+            book_entries = [entry for entry in settlement_entries if entry.ledger_id == book.id]
+            debit = next(entry for entry in book_entries if entry.account_id == payable_id)
+            credit = next(entry for entry in book_entries if entry.account_id == advance_id)
+            assert (debit.debit, debit.credit) == (Decimal("40"), Decimal("0"))
+            assert (credit.debit, credit.credit) == (Decimal("0"), Decimal("40"))
 
 
 def test_cancelar_anticipo_proveedor_revierte_el_neteo_ap(entorno_contable_aislado):
