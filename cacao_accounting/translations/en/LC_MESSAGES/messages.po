@@ -30264,12 +30264,3 @@ msgstr "All receipt lines must belong to the shipment file."
 
 msgid "importe facturado"
 msgstr "invoiced amount"
-
-msgid "Efectivo"
-msgstr "Cash"
-
-msgid "Transferencia"
-msgstr "Transfer"
-
-msgid "Cheque"
-msgstr "Check"
