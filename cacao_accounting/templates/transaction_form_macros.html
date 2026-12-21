@@ -710,11 +710,14 @@
 
           <div x-show="!loadingSource">
             <p class="text-muted small mb-2">{{ _('Elementos disponibles en el documento de origen para traerlos al detalle actual.') }}</p>
+            <p class="text-info small mb-2" x-show="singleSourceDocumentSelectionActive()">
+              {{ _('Para esta factura, seleccione una sola recepción de compra.') }}
+            </p>
             <table class="table table-sm ca-table">
               <caption>{{ _("Documentos origen disponibles") }}</caption>
               <thead>
                 <tr>
-                  <th style="width:5%"><input type="checkbox" @change="sourceDocuments.forEach(d => d.selected = $event.target.checked)"></th>
+                  <th style="width:5%"><input type="checkbox" x-show="!singleSourceDocumentSelectionActive()" @change="sourceDocuments.forEach(d => d.selected = $event.target.checked)"></th>
                   <th>{{ _('No. Documento') }}</th>
                   <th>{{ _('Fecha') }}</th>
                   <th>{{ _('Líneas Pendientes') }}</th>
@@ -723,7 +726,7 @@
               <tbody>
                 <template x-for="doc in sourceDocuments" :key="doc.source_id">
                   <tr>
-                    <td><input type="checkbox" x-model="doc.selected"></td>
+                    <td><input type="checkbox" x-model="doc.selected" :disabled="isSourceDocumentSelectionDisabled(doc)"></td>
                     <td x-text="doc.document_no"></td>
                     <td x-text="doc.posting_date"></td>
                     <td x-text="doc.pending_lines"></td>

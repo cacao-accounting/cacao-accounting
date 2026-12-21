@@ -436,6 +436,9 @@
         availableUoms: Array.isArray(config.uoms) ? [...config.uoms] : [],
         availableWarehouses: Array.isArray(config.warehouses) ? [...config.warehouses] : [],
         availableSourceTypes: normalizeAvailableSourceTypes(config.formKey, config.availableSourceTypes),
+        singleSourceDocumentTypes: Array.isArray(config.singleSourceDocumentTypes)
+          ? [...config.singleSourceDocumentTypes]
+          : [],
         allowManualAmount: config.allowManualAmount === true,
         searchCriteria: {
           source_type: config.initialSourceType || ''
@@ -1362,6 +1365,21 @@
 
         selectedSourceIds() {
           return [...new Set(this.sourceDocuments.filter(isItemSelected).map(extractSourceId).filter(Boolean))];
+        },
+
+        singleSourceDocumentSelectionActive() {
+          return this.singleSourceDocumentTypes.includes(this.searchCriteria.source_type || '');
+        },
+
+        isSourceDocumentSelectionDisabled(document) {
+          if (!this.singleSourceDocumentSelectionActive()) return false;
+          const selectedIds = new Set([
+            ...(this.lines || [])
+              .filter((line) => line.source_type === this.searchCriteria.source_type && line.source_id)
+              .map((line) => line.source_id),
+            ...this.sourceDocuments.filter((candidate) => candidate.selected).map((candidate) => candidate.source_id),
+          ]);
+          return [...selectedIds].some((sourceId) => sourceId !== document.source_id);
         },
 
         sourceLookupSignature(selectedIds = []) {

@@ -725,6 +725,34 @@ describe('transaction-form', function () {
     );
   });
 
+  it('limits configured purchase receipt selection to one source document', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+      initialSourceType: 'purchase_receipt',
+      singleSourceDocumentTypes: ['purchase_receipt'],
+    });
+    component.sourceDocuments = [
+      { source_id: 'PR-1', selected: true },
+      { source_id: 'PR-2', selected: false },
+    ];
+
+    assert.strictEqual(component.singleSourceDocumentSelectionActive(), true);
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[0]), false);
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), true);
+    component.sourceDocuments = [
+      { source_id: 'PR-1', selected: false },
+      { source_id: 'PR-2', selected: false },
+    ];
+    component.lines = [{ source_type: 'purchase_receipt', source_id: 'PR-1' }];
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), true);
+    component.searchCriteria.source_type = 'purchase_order';
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), false);
+  });
+
   it('opens line detail with existing analytical values and saves edits back to the row', function () {
     const create = loadTransactionForm();
     const component = create({

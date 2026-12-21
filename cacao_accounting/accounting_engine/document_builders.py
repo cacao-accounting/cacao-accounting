@@ -2383,6 +2383,18 @@ def _purchase_invoice_has_receipt(document: PurchaseInvoice, company: str) -> bo
     """Return whether the invoice has an approved receipt dated no later than it."""
     if getattr(document, "purchase_receipt_id", None):
         return True
+    linked_receipt_id = database.session.execute(
+        select(DocumentRelation.source_id)
+        .where(
+            DocumentRelation.source_type == "purchase_receipt",
+            DocumentRelation.target_type == "purchase_invoice",
+            DocumentRelation.target_id == document.id,
+            DocumentRelation.status == "active",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if linked_receipt_id:
+        return True
     if not getattr(document, "purchase_order_id", None):
         return False
     return (

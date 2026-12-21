@@ -1548,7 +1548,11 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
     tax_result = _tax_result_for_document(document, items)
     item_amount_total = _invoice_items_total(items, document)
     amount_total = item_amount_total + _signed_tax_delta(document, tax_result)
-    if getattr(document, "purchase_receipt_id", None) or getattr(document, "purchase_order_id", None):
+    if (
+        getattr(document, "purchase_receipt_id", None)
+        or getattr(document, "purchase_order_id", None)
+        or _purchase_invoice_receipt_ids(document)
+    ):
         _record_purchase_reconciliation(document, abs(item_amount_total))
     if getattr(document, "purchase_order_id", None) and not getattr(document, "purchase_receipt_id", None):
         # A 2-way invoice may be approved after one or more partial receipts.
@@ -4440,11 +4444,31 @@ def _create_stock_ledger_for_document_type(
 
 def _should_reconcile_purchase_receipt(document: PurchaseInvoice) -> bool:
     """Check if purchase receipt should be reconciled and validate it."""
-    purchase_receipt_id = getattr(document, "purchase_receipt_id", None)
-    if purchase_receipt_id:
+    receipt_ids = _purchase_invoice_receipt_ids(document)
+    if len(receipt_ids) > 1:
+        raise PostingError(_("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."))
+    if receipt_ids:
+        purchase_receipt_id = receipt_ids[0]
         _validate_purchase_receipt_for_reconciliation(document, purchase_receipt_id)
         return True
     return bool(getattr(document, "purchase_order_id", None))
+
+
+def _purchase_invoice_receipt_ids(document: PurchaseInvoice) -> list[str]:
+    """Return receipt sources linked to an invoice line or header."""
+    receipt_ids = set(
+        database.session.execute(
+            select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == document.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+    )
+    if document.purchase_receipt_id:
+        receipt_ids.add(str(document.purchase_receipt_id))
+    return sorted(receipt_ids)
 
 
 def _validate_purchase_receipt_for_reconciliation(document: PurchaseInvoice, purchase_receipt_id: str) -> None:
@@ -4480,10 +4504,11 @@ def _record_purchase_reconciliation(document: PurchaseInvoice, matched_amount: D
 
     try:
         result = reconcile_purchase_invoice(document.id)
-        if isinstance(document, PurchaseInvoice) and getattr(document, "purchase_receipt_id", None):
+        if isinstance(document, PurchaseInvoice):
             from cacao_accounting.compras.purchase_reconciliation_service import allocate_purchase_invoice_receipt_lines
 
-            allocate_purchase_invoice_receipt_lines(document.purchase_receipt_id, document.id)
+            for receipt_id in _purchase_invoice_receipt_ids(document):
+                allocate_purchase_invoice_receipt_lines(receipt_id, document.id)
     except PurchaseReconciliationError as exc:
         raise PostingError(str(exc)) from exc
     if result.matching_result == MatchingResult.MATCH_FAILED.value:

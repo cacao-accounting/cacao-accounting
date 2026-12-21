@@ -1812,7 +1812,23 @@ def _load_purchase_order_for_invoice(invoice: PurchaseInvoice) -> tuple[str, Any
 
 def _load_purchase_receipt_for_invoice(invoice: PurchaseInvoice) -> PurchaseReceipt:
     """Carga y valida la recepcion asociada a una factura 3-way."""
-    purchase_receipt_id = getattr(invoice, "purchase_receipt_id", None)
+    receipt_ids = set(
+        database.session.execute(
+            select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+    )
+    if getattr(invoice, "purchase_receipt_id", None):
+        receipt_ids.add(str(invoice.purchase_receipt_id))
+    if len(receipt_ids) > 1:
+        raise PurchaseReconciliationError(
+            _("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción.")
+        )
+    purchase_receipt_id = next(iter(receipt_ids), None)
     if not purchase_receipt_id:
         raise PurchaseReconciliationError(_("Matching 3-way requiere que la factura referencie una recepción de compra."))
     receipt = database.session.get(PurchaseReceipt, purchase_receipt_id)

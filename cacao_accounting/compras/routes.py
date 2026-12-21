@@ -3591,6 +3591,7 @@ def compras_factura_compra_editar(invoice_id: str):
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},
             {"value": "purchase_invoice", "label": _(LABEL_FACTURA_COMPRA_LONG)},
         ],
+        "singleSourceDocumentTypes": ["purchase_receipt"],
         "initialHeader": {
             "company": registro.company or "",
             "posting_date": str(registro.posting_date or ""),

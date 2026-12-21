@@ -30270,3 +30270,9 @@ msgstr "All receipt lines must belong to the shipment file."
 
 msgid "importe facturado"
 msgstr "invoiced amount"
+
+msgid "La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."
+msgstr "A purchase invoice cannot consolidate multiple purchase receipts; select one receipt."
+
+msgid "Para esta factura, seleccione una sola recepción de compra."
+msgstr "Select only one purchase receipt for this invoice."

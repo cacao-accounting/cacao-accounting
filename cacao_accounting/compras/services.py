@@ -3322,8 +3322,22 @@ def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
             # Financial adjustments reverse an invoice balance; they do not
             # consume receipt/order quantities or require a receipt line link.
             return
+        receipt_ids = set(
+            database.session.execute(
+                database.select(DocumentRelation.source_id).where(
+                    DocumentRelation.source_type == "purchase_receipt",
+                    DocumentRelation.target_type == target_type,
+                    DocumentRelation.target_id == invoice_id,
+                    DocumentRelation.status == "active",
+                )
+            ).scalars()
+        )
+        if len(receipt_ids) > 1:
+            raise ValueError(_("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."))
         if invoice.purchase_receipt_id:
             _validate_purchase_source_link(invoice, "purchase_receipt", invoice.purchase_receipt_id, invoice_items)
+        elif receipt_ids:
+            _validate_purchase_source_link(invoice, "purchase_receipt", next(iter(receipt_ids)), invoice_items)
         elif invoice.purchase_order_id:
             _validate_purchase_source_link(invoice, "purchase_order", invoice.purchase_order_id, invoice_items)
     relations = database.session.execute(
@@ -3531,6 +3545,7 @@ def _purchase_invoice_transaction_config(
         "uoms": uoms,
         "warehouses": _purchase_invoice_warehouses(company_id),
         "showLineWarehouse": True,
+        "singleSourceDocumentTypes": ["purchase_receipt"],
         "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True}],
         "availableSourceTypes": [
             {"value": "purchase_order", "label": _(LABEL_ORDEN_COMPRA)},

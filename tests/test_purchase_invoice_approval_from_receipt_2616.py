@@ -22,12 +22,14 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     CompanyDefaultAccount,
+    CompanyParty,
     DocumentRelation,
     GLEntry,
     Item,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseInvoiceReceiptAllocation,
     PurchaseMatchingConfig,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -361,6 +363,92 @@ def test_aprueba_factura_de_recepcion_sin_reescribir_conciliacion(request, envir
         assert source_invoice is not None
         assert source_invoice.outstanding_amount == Decimal("40")
         assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("-10.0000")
+
+
+def test_factura_vacia_desde_una_recepcion_liquida_grni_por_relacion_de_linea(entorno_contable_sqlite_persistente):
+    """A single line-linked receipt must still clear GRNI when invoice header is empty."""
+    environment = entorno_contable_sqlite_persistente
+    app = environment.app
+    app.config["MODO_ESCRITORIO"] = True
+    suffix = uuid4().hex[:8].upper()
+    ids = _approved_receipt_flow(environment, suffix=suffix)
+    with app.app_context():
+        supplier_settings = database.session.execute(
+            database.select(CompanyParty).filter_by(company=ids["company"], party_id=ids["supplier_id"])
+        ).scalar_one()
+        supplier_settings.allow_purchase_invoice_without_order = True
+        supplier_settings.allow_purchase_invoice_without_receipt = True
+        matching_config = database.session.execute(
+            database.select(PurchaseMatchingConfig).filter_by(company=ids["company"])
+        ).scalar_one()
+        matching_config.require_purchase_order = False
+        database.session.commit()
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = ids["user_id"]
+        session["_auth_version"] = ids["auth_version"]
+        session["_fresh"] = True
+
+    received = client.post(f"/buying/purchase-receipt/{ids['receipt_id']}/submit", follow_redirects=True)
+    assert received.status_code == 200
+    created = client.post(
+        "/buying/purchase-invoice/new",
+        data={
+            "company": ids["company"],
+            "supplier_id": ids["supplier_id"],
+            "supplier_invoice_no": f"FAC-MULTI-GUARD-{suffix}",
+            "posting_date": "2026-05-12",
+            "transaction_currency": "NIO",
+            "document_type": "purchase_invoice",
+            "item_code_0": ids["item_code"],
+            "item_name_0": ids["item_name"],
+            "qty_0": "5",
+            "uom_0": ids["item_uom"],
+            "rate_0": "10",
+            "amount_0": "50",
+            "source_type_0": "purchase_receipt",
+            "source_id_0": ids["receipt_id"],
+            "source_item_id_0": ids["receipt_line_id"],
+        },
+        follow_redirects=True,
+    )
+    assert created.status_code == 200
+    with app.app_context():
+        invoice = database.session.execute(
+            database.select(PurchaseInvoice).filter_by(supplier_invoice_no=f"FAC-MULTI-GUARD-{suffix}")
+        ).scalar_one()
+        invoice_id = str(invoice.id)
+        assert invoice.purchase_receipt_id is None
+
+    submitted = client.post(f"/buying/purchase-invoice/{invoice_id}/submit", follow_redirects=True)
+    assert submitted.status_code == 200
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert invoice is not None and invoice.docstatus == 1, submitted.get_data(as_text=True)[-1000:]
+        allocations = database.session.scalars(
+            database.select(PurchaseInvoiceReceiptAllocation).where(
+                PurchaseInvoiceReceiptAllocation.status == "active",
+                PurchaseInvoiceReceiptAllocation.invoice_item_id.in_(
+                    database.select(PurchaseInvoiceItem.id).filter_by(purchase_invoice_id=invoice_id)
+                ),
+            )
+        ).all()
+        assert len(allocations) == 1
+        assert allocations[0].receipt_item_id == ids["receipt_line_id"]
+        assert allocations[0].receipt_amount == Decimal("50.0000")
+
+        defaults = database.session.execute(
+            database.select(CompanyDefaultAccount).filter_by(company=ids["company"])
+        ).scalar_one()
+        assert defaults.bridge_account_id is not None
+        receipt_and_invoice = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.account_id == defaults.bridge_account_id,
+                GLEntry.voucher_id.in_([ids["receipt_id"], invoice_id]),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        assert sum((entry.debit - entry.credit for entry in receipt_and_invoice), Decimal("0")) == Decimal("0")
 
 
 @pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud"])
