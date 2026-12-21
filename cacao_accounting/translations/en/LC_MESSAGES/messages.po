@@ -30303,3 +30303,57 @@ msgstr "Close the pending balance of this Purchase Order?"
 
 msgid "Cerrar remanente"
 msgstr "Close remaining balance"
+
+msgid "Rendición de vale contabilizada correctamente."
+msgstr "Voucher rendition posted successfully."
+
+msgid "Rendición guardada como borrador."
+msgstr "Rendition saved as draft."
+
+msgid "Rendición de Vale de Caja Chica"
+msgstr "Petty Cash Voucher Rendition"
+
+msgid "Cada línea de la rendición requiere cuenta e importe."
+msgstr "Each rendition line requires an account and an amount."
+
+msgid "El importe de la rendición no es válido."
+msgstr "The rendition amount is not valid."
+
+msgid "La rendición requiere al menos una línea."
+msgstr "The rendition requires at least one line."
+
+msgid "Rendición del vale"
+msgstr "Voucher rendition"
+
+msgid "Importe entregado"
+msgstr "Amount delivered"
+
+msgid "Total rendido"
+msgstr "Total rendered"
+
+msgid "Remanente"
+msgstr "Remainder"
+
+msgid "El vale ya no está disponible para rendición."
+msgstr "The voucher is no longer available for rendition."
+
+msgid "Líneas de la rendición"
+msgstr "Rendition lines"
+
+msgid "Confirmo la devolución del remanente a la caja"
+msgstr "I confirm the return of the remainder to the cash box"
+
+msgid "Contabilizar rendición"
+msgstr "Post rendition"
+
+msgid "El importe de la rendición no puede exceder el importe del vale."
+msgstr "The rendition amount cannot exceed the voucher amount."
+
+msgid "El borrador de rendición no es válido."
+msgstr "The rendition draft is not valid."
+
+msgid "Solo se puede contabilizar una rendición en borrador."
+msgstr "Only a draft rendition can be posted."
+
+msgid "El vale origen no esta disponible para rendir."
+msgstr "The source voucher is not available for rendition."

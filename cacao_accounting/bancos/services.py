@@ -1744,6 +1744,7 @@ def _persist_petty_cash_expense(
     amount: Decimal,
     posted_date: date,
     overdraft_authorized_by: str | None,
+    expense: PettyCashExpense | None = None,
 ) -> PettyCashExpense:
     """Postea el asiento y persiste el gasto consolidado con su vale."""
     journal = post_petty_cash_expense_journal(
@@ -1759,27 +1760,33 @@ def _persist_petty_cash_expense(
         commit=False,
         expense_lines=rendition_lines or None,
     )
-    expense = PettyCashExpense(
-        company=company,
-        petty_cash_id=petty_cash_id,
-        voucher_id=details.voucher_id or None,
-        beneficiary=details.beneficiary or None,
-        concept=concept.strip(),
-        expense_account_code=expense_account_code,
-        amount=amount,
-        cost_center_code=cost_center_code or None,
-        unit_code=details.unit_code or None,
-        project_code=details.project_code or None,
-        remarks=_rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date),
-        overdraft_reason=(details.overdraft_reason or "").strip() or None,
-        overdraft_authorized_by=overdraft_authorized_by,
-        posting_date=posted_date,
-        transaction_currency=fund.currency or _company_currency(company),
-        journal_id=str(journal.id),
-        docstatus=0,
-        naming_series_id=details.naming_series_id,
-    )
-    database.session.add(expense)
+    remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
+    if expense is None:
+        expense = PettyCashExpense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            voucher_id=details.voucher_id or None,
+            beneficiary=details.beneficiary or None,
+            concept=concept.strip(),
+            expense_account_code=expense_account_code,
+            amount=amount,
+            cost_center_code=cost_center_code or None,
+            unit_code=details.unit_code or None,
+            project_code=details.project_code or None,
+            remarks=remarks,
+            overdraft_reason=(details.overdraft_reason or "").strip() or None,
+            overdraft_authorized_by=overdraft_authorized_by,
+            posting_date=posted_date,
+            transaction_currency=fund.currency or _company_currency(company),
+            journal_id=str(journal.id),
+            docstatus=0,
+            naming_series_id=details.naming_series_id,
+        )
+        database.session.add(expense)
+    else:
+        expense.remarks = remarks
+        expense.overdraft_authorized_by = overdraft_authorized_by
+        expense.journal_id = str(journal.id)
     database.session.flush()
     try:
         assign_document_identifier(
@@ -1953,6 +1960,75 @@ def save_petty_cash_rendition_draft(
     draft = _parse_rendition_draft(expense)
     assert draft is not None
     return draft
+
+
+def post_petty_cash_rendition_draft(expense_id: str, *, actor_id: str | None = None) -> PettyCashExpense:
+    """Contabiliza el borrador de rendición y liquida su vale una sola vez."""
+    try:
+        _begin_sqlite_write_transaction()
+        expense = cast(PettyCashExpense, _lock_row_for_transition(PettyCashExpense, expense_id))
+        if expense.docstatus != 0:
+            raise ValueError(_("Solo se puede contabilizar una rendición en borrador."))
+        draft = _parse_rendition_draft(expense)
+        if draft is None:
+            raise ValueError(_("El borrador de rendición no es válido."))
+        company = str(expense.company or "")
+        petty_cash_id = str(expense.petty_cash_id or "")
+        fund = _validate_petty_cash_fund(petty_cash_id, company)
+        fund = database.session.execute(
+            database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
+        ).scalar_one()
+        voucher = _lock_petty_cash_voucher_for_expense(
+            details=PettyCashExpenseDetails(
+                voucher_id=draft.voucher_id,
+                expense_lines=draft.lines,
+                beneficiary=expense.beneficiary,
+                remainder_confirmed_by=draft.remainder_confirmed_by,
+                remainder_confirmed_at=draft.remainder_confirmed_at,
+            ),
+            company=company,
+            petty_cash_id=petty_cash_id,
+            amount=Decimal(str(expense.amount or 0)),
+            rendition_lines=draft.lines,
+        )
+        posted_date = date.today()
+        overdraft_authorized_by = _validate_petty_cash_overdraft(
+            fund=fund,
+            company=company,
+            amount=Decimal(str(expense.amount or 0)),
+            posted_date=posted_date,
+            voucher=voucher,
+            overdraft_reason=expense.overdraft_reason,
+            actor_id=actor_id,
+        )
+        details = PettyCashExpenseDetails(
+            beneficiary=voucher.delivered_to if voucher else expense.beneficiary,
+            posted_date=posted_date,
+            voucher_id=draft.voucher_id,
+            remarks=draft.remarks,
+            actor_id=actor_id,
+            expense_lines=draft.lines,
+            remainder_confirmed_by=draft.remainder_confirmed_by,
+            remainder_confirmed_at=draft.remainder_confirmed_at,
+        )
+        return _persist_petty_cash_expense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            fund=fund,
+            details=details,
+            voucher=voucher,
+            rendition_lines=draft.lines,
+            expense_account_code=draft.lines[0].expense_account_code,
+            cost_center_code=draft.lines[0].cost_center_code,
+            concept=expense.concept,
+            amount=Decimal(str(expense.amount or 0)),
+            posted_date=posted_date,
+            overdraft_authorized_by=overdraft_authorized_by,
+            expense=expense,
+        )
+    except Exception:
+        database.session.rollback()
+        raise
 
 
 def _validate_petty_cash_expense_request(

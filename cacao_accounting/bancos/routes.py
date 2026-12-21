@@ -99,6 +99,7 @@ from cacao_accounting.audit_trail_service import format_document_timeline, log_c
 
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
+    PettyCashExpenseLine,
     _optional_text,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
@@ -124,6 +125,9 @@ from cacao_accounting.bancos.services import (
     _payment_source_rows_from_request,
     create_petty_cash_account,
     create_petty_cash_expense,
+    get_petty_cash_rendition_draft,
+    save_petty_cash_rendition_draft,
+    post_petty_cash_rendition_draft,
     create_petty_cash_reconciliation,
     create_petty_cash_replenishment,
     petty_cash_expenses_available_for_replenishment,
@@ -1786,7 +1790,75 @@ def caja_chica_vale_liquidar(v_id):
     if not voucher:
         abort(404)
     exige_acceso_compania("cash", voucher.company or "", "crear")
-    return redirect(url_for("bancos.caja_chica_gasto_nuevo", voucher_id=voucher.id))
+    return redirect(url_for("bancos.caja_chica_vale_rendicion", v_id=voucher.id))
+
+
+@bancos.route("/petty-cash-voucher/<v_id>/rendition", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "crear")
+def caja_chica_vale_rendicion(v_id):
+    """Registra o retoma la rendición en borrador de un vale entregado."""
+    voucher = database.session.get(PettyCashVoucher, v_id)
+    if not voucher:
+        abort(404)
+    exige_acceso_compania("cash", voucher.company or "", "crear")
+    draft = get_petty_cash_rendition_draft(voucher.id)
+    if request.method == "POST":
+        try:
+            lines = _rendition_lines_from_request(request.form)
+            confirmed_by = str(current_user.id) if request.form.get("remainder_confirmed") else None
+            draft = save_petty_cash_rendition_draft(
+                voucher_id=voucher.id,
+                lines=lines,
+                remainder_confirmed_by=confirmed_by,
+                remainder_confirmed_at=date.today() if confirmed_by else None,
+                actor_id=str(current_user.id),
+            )
+            if request.form.get("action") == "post":
+                post_petty_cash_rendition_draft(draft.expense_id, actor_id=str(current_user.id))
+                flash(_("Rendición de vale contabilizada correctamente."), "success")
+            else:
+                flash(_("Rendición guardada como borrador."), "success")
+        except ValueError as exc:
+            flash_error(exc)
+        return redirect(url_for("bancos.caja_chica_vale_rendicion", v_id=voucher.id))
+    fund = database.session.get(PettyCashAccount, voucher.petty_cash_id) if voucher.petty_cash_id else None
+    return render_template(
+        "bancos/caja_chica_rendicion.html",
+        voucher=voucher,
+        draft=draft,
+        fund=fund,
+        vouchers_currency=petty_cash_fund_currency(fund) if fund else voucher.transaction_currency,
+        titulo=_("Rendición de Vale de Caja Chica") + " - " + APPNAME,
+    )
+
+
+def _rendition_lines_from_request(form_data) -> list[PettyCashExpenseLine]:
+    """Lee hasta veinte líneas de rendición del formulario."""
+    lines: list[PettyCashExpenseLine] = []
+    for index in range(20):
+        account = (form_data.get(f"rendition_account_{index}") or "").strip()
+        amount_raw = (form_data.get(f"rendition_amount_{index}") or "").strip()
+        if not account and not amount_raw:
+            continue
+        if not account or not amount_raw:
+            raise ValueError(_("Cada línea de la rendición requiere cuenta e importe."))
+        try:
+            amount = Decimal(amount_raw)
+        except InvalidOperation as exc:
+            raise ValueError(_("El importe de la rendición no es válido.")) from exc
+        lines.append(
+            PettyCashExpenseLine(
+                expense_account_code=account,
+                amount=amount,
+                cost_center_code=(form_data.get(f"rendition_cost_center_{index}") or "").strip(),
+                remarks=(form_data.get(f"rendition_remarks_{index}") or "").strip() or None,
+            )
+        )
+    if not lines:
+        raise ValueError(_("La rendición requiere al menos una línea."))
+    return lines
 
 
 # --------------------------------------------------------------------------------------------- #

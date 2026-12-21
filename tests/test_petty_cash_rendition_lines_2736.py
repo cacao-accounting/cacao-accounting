@@ -17,10 +17,12 @@ from cacao_accounting.bancos.services import (
     PettyCashExpenseLine,
     create_petty_cash_expense,
     get_petty_cash_rendition_draft,
+    petty_cash_open_vouchers_total,
     post_petty_cash_expense_journal,
     save_petty_cash_rendition_draft,
 )
 from cacao_accounting.database import (
+    AccountingPeriod,
     Accounts,
     Book,
     ComprobanteContableDetalle,
@@ -319,3 +321,90 @@ def test_borrador_de_rendicion_se_reabre_y_actualiza_sin_liquidar(entorno_contab
     )
     assert len(drafts) == 1 and drafts[0].docstatus == 0
     assert database.session.execute(select(GLEntry).where(GLEntry.voucher_id == drafts[0].id)).scalars().all() == []
+
+
+def test_ui_de_rendicion_retoma_borrador_y_contabiliza_una_vez(entorno_contable_aislado):
+    """La ruta guarda/reabre el borrador, contabiliza y respeta el corte histórico."""
+    app = entorno_contable_aislado.app
+    ids = _escenario()
+    voucher_id = _vale(ids["fund"])
+    with app.app_context():
+        if database.session.get(AccountingPeriod, "P2026-12-2736") is None:
+            database.session.add(
+                AccountingPeriod(
+                    id="P2026-12-2736",
+                    entity="cacao",
+                    fiscal_year_id="FY2026",
+                    name="Diciembre 2026",
+                    start=date(2026, 12, 1),
+                    end=date(2026, 12, 31),
+                    enabled=True,
+                    is_closed=False,
+                )
+            )
+            database.session.commit()
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = ids["admin"]
+        session["_fresh"] = True
+    ruta = f"/cash_management/petty-cash-voucher/{voucher_id}/rendition"
+
+    saved = client.post(
+        ruta,
+        data={
+            "action": "save",
+            "rendition_account_0": "5201",
+            "rendition_amount_0": "70",
+            "rendition_cost_center_0": ids["cost_center"],
+            "rendition_remarks_0": "Comprobante A",
+        },
+    )
+    assert saved.status_code == 302
+    reopened = client.get(ruta).get_data(as_text=True)
+    assert 'value="70.00"' in reopened
+    assert "Comprobante A" in reopened
+
+    posted = client.post(
+        ruta,
+        data={
+            "action": "post",
+            "remainder_confirmed": "1",
+            "rendition_account_0": "5201",
+            "rendition_amount_0": "70",
+            "rendition_cost_center_0": ids["cost_center"],
+            "rendition_remarks_0": "Comprobante A",
+            "rendition_account_1": ids["second_expense"],
+            "rendition_amount_1": "100",
+            "rendition_cost_center_1": ids["cost_center"],
+            "rendition_remarks_1": "Comprobante B",
+        },
+    )
+    assert posted.status_code == 302
+
+    with app.app_context():
+        voucher = database.session.get(PettyCashVoucher, voucher_id)
+        fund = database.session.get(PettyCashAccount, ids["fund"])
+        expense = database.session.get(PettyCashExpense, voucher.expense_id)
+        assert voucher.voucher_status == "liquidado"
+        assert expense is not None and expense.docstatus == 1
+        assert petty_cash_open_vouchers_total(fund, as_of_date=FECHA) == Decimal("200.00000000")
+        assert petty_cash_open_vouchers_total(fund, as_of_date=date.today()) == Decimal("0")
+        retry = client.post(
+            ruta,
+            data={
+                "action": "post",
+                "remainder_confirmed": "1",
+                "rendition_account_0": "5201",
+                "rendition_amount_0": "170",
+                "rendition_cost_center_0": ids["cost_center"],
+            },
+        )
+        assert retry.status_code == 302
+        assert (
+            len(
+                database.session.execute(select(PettyCashExpense).where(PettyCashExpense.voucher_id == voucher_id))
+                .scalars()
+                .all()
+            )
+            == 1
+        )
