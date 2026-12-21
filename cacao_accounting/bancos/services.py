@@ -899,6 +899,23 @@ def _validate_petty_cash_edit_amounts(float_amount: Decimal | None, overdraft_li
         raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
 
 
+def _require_petty_cash_handover_count(petty_cash: PettyCashAccount) -> None:
+    """Exige un arqueo conciliado del día para entregar la caja a otro custodio."""
+    reconciliation = database.session.execute(
+        database.select(PettyCashReconciliation.id).where(
+            PettyCashReconciliation.company == petty_cash.company,
+            PettyCashReconciliation.petty_cash_id == petty_cash.id,
+            PettyCashReconciliation.reconciliation_date == date.today(),
+            PettyCashReconciliation.status == "conciliado",
+            PettyCashReconciliation.docstatus == 1,
+        )
+    ).scalar_one_or_none()
+    if reconciliation is None:
+        raise ValueError(
+            _("El cambio de custodio requiere una conciliación aprobada de la caja chica para la fecha de entrega.")
+        )
+
+
 def update_petty_cash_account(
     petty_cash: PettyCashAccount,
     *,
@@ -909,6 +926,7 @@ def update_petty_cash_account(
     float_amount: Decimal | None = None,
     overdraft_limit: Decimal | None = None,
     notes: str | None = None,
+    actor_id: str | None = None,
 ) -> PettyCashAccount:
     """Actualiza los campos editables de una caja chica."""
     _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
@@ -933,8 +951,10 @@ def update_petty_cash_account(
     elif currency is not None:
         raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
 
-    if custodian_id is not None:
+    previous_custodian = petty_cash.custodian_id
+    if custodian_id is not None and custodian_id != previous_custodian:
         _validate_petty_cash_custodian(custodian_id)
+        _require_petty_cash_handover_count(petty_cash)
 
     if normalized_name is not None:
         petty_cash.name = normalized_name
@@ -951,6 +971,17 @@ def update_petty_cash_account(
         petty_cash.custodian_id = custodian_id or None
     if notes is not None:
         petty_cash.notes = notes
+    if actor_id:
+        petty_cash.modified_by = actor_id
+    if petty_cash.custodian_id != previous_custodian:
+        from cacao_accounting.audit_trail_service import log_update
+
+        log_update(
+            petty_cash,
+            before={"custodian_id": previous_custodian},
+            after={"custodian_id": petty_cash.custodian_id},
+            comment=_("Cambio de custodio con arqueo aprobado."),
+        )
 
     try:
         database.session.flush()
@@ -2752,6 +2783,8 @@ def _petty_cash_boundary_amount(fund: PettyCashAccount, transaction_type: str, r
         raise ValueError(_("Liquide o cancele los vales abiertos antes de cerrar la caja chica."))
     if amount <= 0 or amount != current["expected_cash"]:
         raise ValueError(_("La conciliación vigente debe cuadrar con el efectivo contado antes del cierre."))
+    if current["pending_expenses"] != 0:
+        raise ValueError(_("Complete o cancele los gastos pendientes antes de cerrar la caja chica."))
     return amount
 
 

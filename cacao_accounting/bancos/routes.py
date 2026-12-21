@@ -1478,6 +1478,7 @@ def caja_chica_editar(pc_id):
                 float_amount=_form_decimal("float_amount", "0") if request.form.get("float_amount") else None,
                 overdraft_limit=_form_decimal("overdraft_limit", "0") if request.form.get("overdraft_limit") else None,
                 notes=request.form.get("notes") or None,
+                actor_id=str(current_user.id),
             )
         except ValueError as exc:
             flash(_(str(exc)), "danger")

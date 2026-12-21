@@ -30357,3 +30357,12 @@ msgstr "Only a draft rendition can be posted."
 
 msgid "El vale origen no esta disponible para rendir."
 msgstr "The source voucher is not available for rendition."
+
+msgid "El cambio de custodio requiere una conciliación aprobada de la caja chica para la fecha de entrega."
+msgstr "Changing the custodian requires an approved petty cash reconciliation for the handover date."
+
+msgid "Cambio de custodio con arqueo aprobado."
+msgstr "Custodian change with approved cash count."
+
+msgid "Complete o cancele los gastos pendientes antes de cerrar la caja chica."
+msgstr "Complete or cancel pending expenses before closing the petty cash fund."
