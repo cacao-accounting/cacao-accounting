@@ -1682,7 +1682,8 @@ def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | No
         if item_code.strip():
             qty = _form_decimal(f"qty_{i}", "1", values=form)
             if qty <= 0:
-                raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
+                # #2741: una línea del embarque puede excluirse dejándola en cero.
+                continue
             uom = form.get(f"uom_{i}") or None
             warehouse_code = form.get("to_warehouse") or form.get("warehouse") or form.get(f"warehouse_{i}") or None
             _validate_receipt_warehouse(warehouse_code, item_code, company)

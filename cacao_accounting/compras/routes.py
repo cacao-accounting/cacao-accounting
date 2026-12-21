@@ -2920,7 +2920,7 @@ def _receipt_transaction_config(
         "initialSourceType": initial_source_type,
         "availableSourceTypes": _receipt_available_source_types(is_return),
         "initialHeader": initial_header,
-        "allowZeroQty": is_return,
+        "allowZeroQty": is_return or bool(from_order_id),
     }
 
 
