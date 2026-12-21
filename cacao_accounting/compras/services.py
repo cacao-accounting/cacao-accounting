@@ -1786,7 +1786,13 @@ def _save_purchase_invoice_items(
             if not item_obj.is_active or not item_obj.is_purchase_item:
                 raise DocumentFlowError(_msg_item_no_comprable(item_code), 400)
             rate = _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
+            discount_percentage = _form_decimal(f"discount_percentage_{i}", "0", max_fractional_digits=4, values=form)
+            discount_amount = _form_decimal(f"discount_amount_{i}", "0", max_fractional_digits=8, values=form)
             amount = _line_amount(i, form)
+            if discount_percentage > 0:
+                amount = amount * (Decimal("100") - discount_percentage) / Decimal("100")
+            elif discount_amount > 0:
+                amount = max(amount - discount_amount, Decimal("0"))
             uom = form.get(f"uom_{i}") or None
             linea = PurchaseInvoiceItem(
                 purchase_invoice_id=invoice_id,
@@ -1797,6 +1803,8 @@ def _save_purchase_invoice_items(
                 uom=uom,
                 rate=rate,
                 amount=amount,
+                discount_percentage=discount_percentage or None,
+                discount_amount=discount_amount or None,
                 warehouse=_purchase_invoice_line_warehouse(i, item_code, form),
                 batch_id=form.get(f"batch_id_{i}") or None,
                 serial_no=form.get(f"serial_no_{i}") or None,

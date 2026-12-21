@@ -10,8 +10,14 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.compras.services import _save_purchase_receipt_items
-from cacao_accounting.database import PurchaseReceipt, PurchaseReceiptItem, database
+from cacao_accounting.compras.services import _save_purchase_invoice_items, _save_purchase_receipt_items
+from cacao_accounting.database import (
+    PurchaseInvoice,
+    PurchaseInvoiceItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    database,
+)
 
 FECHA = date(2026, 5, 15)
 
@@ -46,6 +52,42 @@ def test_recepcion_persiste_descuento_y_valor_neto(entorno_contable_aislado):
         _save_purchase_receipt_items(receipt.id)
 
     item = database.session.execute(select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)).scalar_one()
+    assert item.rate == Decimal("100.00")
+    assert item.discount_percentage == Decimal("20.000000000")
+    assert item.amount == Decimal("80.00")
+
+
+def test_factura_persiste_descuento_y_valor_neto(entorno_contable_aislado):
+    """La factura de compra conserva descuento y usa el neto como importe."""
+    app = entorno_contable_aislado.app
+    invoice = PurchaseInvoice(
+        company="cacao",
+        posting_date=FECHA,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        docstatus=0,
+    )
+    database.session.add(invoice)
+    database.session.commit()
+
+    with app.test_request_context(
+        "/",
+        method="POST",
+        data={
+            "item_code_0": "ART01",
+            "item_name_0": "Articulo Comercial",
+            "qty_0": "1",
+            "uom_0": "UND",
+            "rate_0": "100",
+            "discount_percentage_0": "20",
+            "company": "cacao",
+            "warehouse_0": "BOD01",
+        },
+    ):
+        _save_purchase_invoice_items(invoice.id)
+
+    item = database.session.execute(select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice.id)).scalar_one()
     assert item.rate == Decimal("100.00")
     assert item.discount_percentage == Decimal("20.000000000")
     assert item.amount == Decimal("80.00")
