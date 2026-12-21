@@ -18,6 +18,7 @@ from cacao_accounting.accounting_engine.common.context import (
     JournalEntryProforma,
 )
 from cacao_accounting.accounting_engine.gl_posting_builder import _rounding_entries_if_needed
+from cacao_accounting.contabilidad.default_accounts import validate_gl_account_usage
 from cacao_accounting.contabilidad.posting import PostingError
 from cacao_accounting.contabilidad.posting_service import LedgerContext, append_book_rounding_entries
 from cacao_accounting.database import Accounts, Book, CompanyDefaultAccount, Entity, GLEntry, database
@@ -37,7 +38,7 @@ def test_final_book_currency_residual_uses_rounding_account(entorno_contable_ais
             code=f"RND{uuid4().hex[:6].upper()}",
             name="Ajuste de redondeo",
             classification="expense",
-            account_type="expense",
+            account_type="rounding",
             active=True,
             enabled=True,
             group=False,
@@ -101,7 +102,7 @@ def test_infinitesimal_source_residual_rounds_at_book_precision(entorno_contable
             code=f"RND{uuid4().hex[:6].upper()}",
             name="Ajuste de redondeo",
             classification="expense",
-            account_type="expense",
+            account_type="rounding",
             active=True,
             enabled=True,
             group=False,
@@ -149,6 +150,7 @@ def test_infinitesimal_source_residual_rounds_at_book_precision(entorno_contable
             context,
             ledger,
         )
+        validate_gl_account_usage(result[0].account_id, ledger.voucher_type)
 
     assert len(result) == 1
     assert result[0].account_id == rounding.id

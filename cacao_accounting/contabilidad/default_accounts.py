@@ -127,7 +127,7 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
     "customer_advance": frozenset({"payment_entry"}),
     "supplier_advance": frozenset({"payment_entry"}),
     "bank_difference": frozenset({"bank_transaction", "journal_entry"}),
-    "rounding": frozenset({"sales_invoice", "purchase_invoice", "payment_entry"}),
+    "rounding": frozenset({"sales_invoice", "purchase_invoice", "purchase_receipt", "payment_entry"}),
     "exchange_gain": frozenset({"exchange_revaluation", "journal_entry", "payment_entry"}),
     "exchange_loss": frozenset({"exchange_revaluation", "journal_entry", "payment_entry"}),
     "unrealized_exchange_gain": frozenset({"exchange_revaluation", "payment_entry"}),
