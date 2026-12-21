@@ -30276,3 +30276,30 @@ msgstr "A purchase invoice cannot consolidate multiple purchase receipts; select
 
 msgid "Para esta factura, seleccione una sola recepción de compra."
 msgstr "Select only one purchase receipt for this invoice."
+
+msgid "El presupuesto debe estar aprobado para generar el reporte."
+msgstr "The budget must be approved to generate the report."
+
+msgid "Partidas del libro pendientes de conciliar"
+msgstr "Pending book items to reconcile"
+
+msgid "Pagos y asientos del banco aún no aplicados a una línea del extracto."
+msgstr "Payments and bank entries not yet applied to a statement line."
+
+msgid "No hay partidas del libro pendientes."
+msgstr "There are no pending book items."
+
+msgid "La Orden de Compra no tiene recepciones o facturas aprobadas para cerrar su remanente."
+msgstr "The Purchase Order has no approved receipts or invoices to close its remaining balance."
+
+msgid "Cierre del remanente de la Orden de Compra."
+msgstr "Closing of the remaining Purchase Order balance."
+
+msgid "Remanente de la Orden de Compra cerrado correctamente."
+msgstr "Purchase Order remaining balance closed successfully."
+
+msgid "¿Cerrar el remanente pendiente de esta Orden de Compra?"
+msgstr "Close the pending balance of this Purchase Order?"
+
+msgid "Cerrar remanente"
+msgstr "Close remaining balance"
