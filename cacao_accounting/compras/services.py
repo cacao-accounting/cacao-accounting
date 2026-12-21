@@ -1369,7 +1369,15 @@ def _save_purchase_order_line(
         uom = quotation_line.uom
     else:
         qty_in_base_uom = _relation_qty_in_base_uom(item_obj, qty, uom)
+    discount_percentage = _form_decimal(f"discount_percentage_{i}", "0", max_fractional_digits=4)
+    discount_amount = _form_decimal(f"discount_amount_{i}", "0", max_fractional_digits=8)
+    if not (Decimal("0") <= discount_percentage <= Decimal("100")) or discount_amount < 0:
+        raise DocumentFlowError(_("El descuento de la línea no es válido."), 400)
     raw_amount = (qty * rate) if award_items else _line_amount(i)
+    if discount_percentage > 0:
+        raw_amount = raw_amount * (Decimal("100") - discount_percentage) / Decimal("100")
+    elif discount_amount > 0:
+        raw_amount = max(raw_amount - discount_amount, Decimal("0"))
     amount = quantize_currency_amount(raw_amount, order.transaction_currency)
     linea = PurchaseOrderItem(
         purchase_order_id=order.id,
@@ -1380,6 +1388,8 @@ def _save_purchase_order_line(
         uom=uom,
         rate=rate,
         amount=amount,
+        discount_percentage=discount_percentage or None,
+        discount_amount=discount_amount or None,
     )
     linea.qty_in_base_uom = qty_in_base_uom
     linea.base_amount, linea.base_rate = _compute_base_amounts(amount, exchange_rate, order.base_currency)
@@ -1837,6 +1847,7 @@ def _build_purchase_order_transaction_config(items_disponibles, uoms_disponibles
         "viewKey": "draft",
         "items": items_disponibles,
         "uoms": uoms_disponibles,
+        "columns": [{"field": "discount_percentage", "label": _("Descuento %"), "visible": True}],
         "availableSourceTypes": [
             {"value": "purchase_request", "label": _(LABEL_SOLICITUD_COMPRA)},
             {"value": "purchase_quotation", "label": _(LABEL_SOLICITUD_COTIZACION)},
@@ -1905,7 +1916,7 @@ def _purchase_order_transaction_config(
         "viewKey": "draft",
         "items": items,
         "uoms": uoms,
-        "columns": columns or [],
+        "columns": columns or [{"field": "discount_percentage", "label": _("Descuento %"), "visible": True}],
         "availableSourceTypes": [
             {"value": "purchase_request", "label": _(LABEL_SOLICITUD_COMPRA)},
             {"value": "supplier_quotation", "label": _("Cotización de Proveedor")},

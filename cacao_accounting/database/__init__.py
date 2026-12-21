@@ -2227,6 +2227,8 @@ class PurchaseOrderItem(database.Model, BaseTabla):  # type: ignore[name-defined
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     received_qty = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
     billed_qty = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
     warehouse = database.Column(

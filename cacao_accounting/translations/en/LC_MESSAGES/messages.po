@@ -30420,3 +30420,6 @@ msgstr "The denomination breakdown must add up to the counted cash."
 
 msgid "La denominación o su cantidad no es válida."
 msgstr "The denomination or its quantity is not valid."
+
+msgid "El descuento de la línea no es válido."
+msgstr "The line discount is not valid."
