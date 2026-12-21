@@ -4563,6 +4563,7 @@ def _finalize_purchase_invoice(
     base_grand_total = quantize_currency_amount(base_grand_total, factura.base_currency)
     factura.total = total
     factura.base_total = base_total
+    factura.tax_total = quantize_currency_amount(grand_total - total, factura.transaction_currency)
     factura.grand_total = grand_total
     factura.base_grand_total = base_grand_total
     factura.outstanding_amount = grand_total

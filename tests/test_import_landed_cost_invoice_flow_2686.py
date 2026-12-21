@@ -3356,3 +3356,68 @@ def test_recepcion_vinculada_relaciona_sus_lineas_con_el_expediente(entorno_cont
         assert len(relations) == 1
         assert relations[0].source_item_id == landed_item.id
         database.session.rollback()
+
+
+def test_factura_de_cargos_aplica_plantilla_explicita(entorno_contable_aislado):
+    """#2740: la plantilla elegida se aplica y el total refleja su impuesto."""
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        iva_account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="2105")).scalar_one()
+        tax = Tax(
+            name="IVA 15 cargos explícito",
+            rate=Decimal("15"),
+            tax_type="percentage",
+            applies_to="purchase",
+            account_id=iva_account.id,
+            is_active=True,
+        )
+        database.session.add(tax)
+        database.session.flush()
+        template = TaxTemplate(
+            name="IVA cargos explícito", company="cacao", template_type="buying", currency="NIO", is_active=True
+        )
+        database.session.add(template)
+        database.session.flush()
+        database.session.add(
+            TaxTemplateItem(
+                tax_template_id=template.id,
+                tax_id=tax.id,
+                sequence=10,
+                calculation_base="net_document",
+                behavior="additive",
+            )
+        )
+        database.session.commit()
+        supplier_id = str(charge.supplier_id)
+        charge_amount = Decimal(str(charge.amount))
+        template_id = str(template.id)
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id, auth_version = str(admin.id), admin.auth_version
+        client = env.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = admin_id
+            session["_auth_version"] = auth_version
+            session["_fresh"] = True
+
+    response = client.post(
+        f"/buying/import-landed-cost/{ids['landed_cost_id']}/invoice",
+        data={
+            "supplier_id": supplier_id,
+            "supplier_invoice_no": "TAX-2740-01",
+            "posting_date": FECHA.isoformat(),
+            "transaction_currency": "NIO",
+            "include_charge": ids["charge_id"],
+            f"item_code_{ids['charge_id']}": ids["service_code"],
+            f"amount_{ids['charge_id']}": str(charge_amount),
+            "tax_template_id": template_id,
+        },
+    )
+
+    assert response.status_code == 302
+    with env.app.app_context():
+        invoice = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="TAX-2740-01")).scalar_one()
+        assert invoice.tax_template_id == template_id
+        assert invoice.tax_total == Decimal("15.00")
+        assert invoice.grand_total == Decimal("115.00")
