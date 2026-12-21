@@ -3134,8 +3134,7 @@ def accounting_period_delete(period_id):
             ],
         ):
             return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
-        database.session.delete(period)
-        database.session.commit()
+        _reject_sensitive_delete(_("Período contable"), period.name)
     return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
 
 
