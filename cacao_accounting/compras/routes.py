@@ -3977,6 +3977,8 @@ def _load_landed_cost_order(from_order_id: str | None) -> PurchaseOrder | None:
     if order is None:
         abort(404)
     _require_purchase_document_access(order, "consultar")
+    if order.docstatus != 1:
+        abort(400, description=_("La orden de compra debe estar aprobada para asociar costos de importación."))
     return order
 
 
