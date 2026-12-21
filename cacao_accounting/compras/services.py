@@ -1655,10 +1655,14 @@ def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | No
     """Guarda las líneas de una recepción de compra desde el formulario."""
     receipt = database.session.get(PurchaseReceipt, receipt_id)
     company = receipt.company if receipt is not None else None
-    exchange_rate = _purchase_exchange_rate(
-        company,
-        receipt.posting_date if receipt else None,
-        receipt.transaction_currency if receipt else None,
+    exchange_rate = (
+        Decimal(str(receipt.exchange_rate))
+        if receipt is not None and receipt.exchange_rate
+        else _purchase_exchange_rate(
+            company,
+            receipt.posting_date if receipt else None,
+            receipt.transaction_currency if receipt else None,
+        )
     )
     total_qty = Decimal("0")
     total = Decimal("0")
@@ -2791,6 +2795,11 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
         remarks=form.get("remarks"),
         transaction_currency=transaction_currency,
         base_currency=base_currency,
+        exchange_rate=(
+            Decimal(str(getattr(landed_cost_source or source, "exchange_rate", None)))
+            if getattr(landed_cost_source or source, "exchange_rate", None)
+            else _purchase_exchange_rate(company, posting_date, transaction_currency)
+        ),
         is_return=bool(from_receipt),
         reversal_of=source.id if from_receipt else None,
         docstatus=0,
@@ -3077,7 +3086,8 @@ def _set_purchase_receipt_totals(receipt: PurchaseReceipt, total: Decimal) -> No
     if not base_currency_value:
         raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
     receipt.base_currency = base_currency_value
-    receipt.exchange_rate = _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
+    if not receipt.exchange_rate:
+        receipt.exchange_rate = _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
     receipt.total = receipt.grand_total = quantize_currency_amount(total, receipt.transaction_currency)
     receipt.base_total = quantize_currency_amount(receipt.total * receipt.exchange_rate, base_currency_value)
 
