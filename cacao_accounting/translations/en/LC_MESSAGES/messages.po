@@ -30390,3 +30390,15 @@ msgstr "The withholding must be greater than zero and less than the expense amou
 
 msgid "La retención requiere una cuenta de pasivo fiscal."
 msgstr "The withholding requires a tax liability account."
+
+msgid "La moneda del gasto no existe o no está activa."
+msgstr "The expense currency does not exist or is inactive."
+
+msgid "La tasa de cambio del gasto debe ser mayor que cero."
+msgstr "The expense exchange rate must be greater than zero."
+
+msgid "La retención no se puede combinar con un gasto en otra moneda."
+msgstr "Withholding cannot be combined with an expense in another currency."
+
+msgid "La rendición multilínea no admite una moneda distinta a la del fondo."
+msgstr "A multi-line rendition does not support a currency different from the fund."

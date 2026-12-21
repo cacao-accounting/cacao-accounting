@@ -1412,6 +1412,9 @@ def _petty_cash_expense_journal_lines(
     amount: Decimal,
     cost_center_code: str,
     expense_lines: Sequence[PettyCashExpenseLine] | None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
 ) -> list[dict[str, Any]]:
     """Construye las líneas del asiento de gasto o de una rendición consolidada."""
     petty_cash_account_code = _petty_cash_gl_account_code(petty_cash)
@@ -1424,13 +1427,17 @@ def _petty_cash_expense_journal_lines(
                 "cost_center": cost_center_code,
                 "debit": str(amount),
                 "credit": "",
+                "currency": transaction_currency or petty_cash.currency,
+                "exchange_rate": str(exchange_rate),
                 "remarks": concept,
             },
             {
                 "order": 2,
                 "account": petty_cash_account_code,
                 "debit": "",
-                "credit": str(amount),
+                "credit": str(fund_amount if fund_amount is not None else amount),
+                "currency": petty_cash.currency,
+                "exchange_rate": "1",
                 "remarks": "Caja chica",
             },
         ]
@@ -1480,6 +1487,9 @@ def post_petty_cash_expense_journal(
     withholding_account_id: str | None = None,
     withholding_amount: Decimal = Decimal("0"),
     net_cash_amount: Decimal | None = None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
 ) -> "ComprobanteContable":
     """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
 
@@ -1499,6 +1509,9 @@ def post_petty_cash_expense_journal(
         amount=amount,
         cost_center_code=cost_center_code,
         expense_lines=expense_lines,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+        fund_amount=fund_amount,
     )
     if withholding_amount > 0:
         if not withholding_account_id:
@@ -1513,10 +1526,12 @@ def post_petty_cash_expense_journal(
                 "account": database.session.get(Accounts, withholding_account_id).code,
                 "debit": "",
                 "credit": str(withholding_amount),
+                "currency": petty_cash.currency,
+                "exchange_rate": "1",
                 "remarks": "Retención fiscal",
             }
         )
-    transaction_currency = petty_cash.currency or _company_currency(company)
+    transaction_currency = transaction_currency or petty_cash.currency or _company_currency(company)
 
     payload = {
         "company": company,
@@ -1524,6 +1539,7 @@ def post_petty_cash_expense_journal(
         "reference": reference or "",
         "memo": f"{concept} (Caja Chica)",
         "transaction_currency": transaction_currency,
+        "exchange_rate": str(exchange_rate),
         "lines": journal_lines,
     }
     try:
@@ -1534,9 +1550,9 @@ def post_petty_cash_expense_journal(
     return journal
 
 
-def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccount) -> None:
+def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccount, currency_code: str | None = None) -> None:
     """Rechaza importes con más decimales que los configurados para la moneda (#2090)."""
-    currency_code = fund.currency or _company_currency(str(fund.company))
+    currency_code = currency_code or fund.currency or _company_currency(str(fund.company))
     decimals = currency_decimals(currency_code)
     # normalize() respeta la precisión del contexto Decimal (28 dígitos por
     # defecto) y puede redondear la cola antes de contarla. coerce_decimal()
@@ -1614,6 +1630,31 @@ class PettyCashExpenseDetails:
     remainder_confirmed_by: str | None = None
     remainder_confirmed_at: date | None = None
     withholding_tax_rule_id: str | None = None
+    transaction_currency: str | None = None
+    exchange_rate: Decimal | None = None
+
+
+def _petty_cash_expense_currency(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    details: PettyCashExpenseDetails,
+    posted_date: date,
+) -> tuple[str, Decimal, Decimal]:
+    """Resuelve moneda del gasto, tasa aplicada y equivalente en moneda del fondo."""
+    fund_currency = fund.currency or _company_currency(company)
+    transaction_currency = details.transaction_currency or fund_currency
+    if transaction_currency == fund_currency:
+        return fund_currency, Decimal("1"), amount
+    currency = database.session.execute(database.select(Currency).filter_by(code=transaction_currency)).scalar_one_or_none()
+    if currency is None or currency.active is False:
+        raise ValueError(_("La moneda del gasto no existe o no está activa."))
+    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
+
+    rate = details.exchange_rate or resolve_conversion_rate(transaction_currency, fund_currency, posted_date)
+    if rate is None or rate <= 0:
+        raise ValueError(_("La tasa de cambio del gasto debe ser mayor que cero."))
+    return transaction_currency, rate, quantize_currency_amount(amount * rate, fund_currency)
 
 
 def _petty_cash_withholding(
@@ -1663,9 +1704,14 @@ def create_petty_cash_expense(
     fund = database.session.execute(
         database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
     ).scalar_one()
-    _validate_petty_cash_expense_precision(amount, fund)
+    transaction_currency, exchange_rate, fund_amount = _petty_cash_expense_currency(
+        company, fund, amount, details, posted_date
+    )
+    _validate_petty_cash_expense_precision(amount, fund, transaction_currency)
+    if details.withholding_tax_rule_id and transaction_currency != (fund.currency or _company_currency(company)):
+        raise ValueError(_("La retención no se puede combinar con un gasto en otra moneda."))
     withheld, net_cash, withholding_account_id, withholding_rule_id = _petty_cash_withholding(
-        company, fund, amount, details.withholding_tax_rule_id
+        company, fund, fund_amount, details.withholding_tax_rule_id
     )
     rendition_lines, expense_account_code, cost_center_code = _validate_expense_or_rendition_lines(
         company=company,
@@ -1675,6 +1721,8 @@ def create_petty_cash_expense(
         cost_center_code=cost_center_code,
         details=details,
     )
+    if rendition_lines and transaction_currency != (fund.currency or _company_currency(company)):
+        raise ValueError(_("La rendición multilínea no admite una moneda distinta a la del fondo."))
     voucher = _lock_petty_cash_voucher_for_expense(
         details=details,
         company=company,
@@ -1710,6 +1758,9 @@ def create_petty_cash_expense(
             net_cash_amount=net_cash,
             withholding_account_id=withholding_account_id,
             withholding_tax_rule_id=withholding_rule_id,
+            transaction_currency=transaction_currency,
+            exchange_rate=exchange_rate,
+            fund_amount=net_cash,
         )
     except Exception:
         database.session.rollback()
@@ -1837,6 +1888,9 @@ def _persist_petty_cash_expense(
     net_cash_amount: Decimal | None = None,
     withholding_account_id: str | None = None,
     withholding_tax_rule_id: str | None = None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
     expense: PettyCashExpense | None = None,
 ) -> PettyCashExpense:
     """Postea el asiento y persiste el gasto consolidado con su vale."""
@@ -1855,6 +1909,9 @@ def _persist_petty_cash_expense(
         withholding_account_id=withholding_account_id,
         withholding_amount=withholding_amount,
         net_cash_amount=net_cash_amount,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+        fund_amount=fund_amount,
     )
     remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
     if expense is None:
@@ -1878,7 +1935,9 @@ def _persist_petty_cash_expense(
             overdraft_reason=(details.overdraft_reason or "").strip() or None,
             overdraft_authorized_by=overdraft_authorized_by,
             posting_date=posted_date,
-            transaction_currency=fund.currency or _company_currency(company),
+            transaction_currency=transaction_currency or fund.currency or _company_currency(company),
+            base_currency=fund.currency or _company_currency(company),
+            exchange_rate=exchange_rate,
             journal_id=str(journal.id),
             docstatus=0,
             naming_series_id=details.naming_series_id,
