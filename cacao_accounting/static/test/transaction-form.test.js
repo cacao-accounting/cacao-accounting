@@ -1906,6 +1906,8 @@ describe('transaction-form', function () {
       qty: '2',
       uom: 'UND',
       rate: '5',
+      discount_percentage: '20',
+      discount_amount: '0',
       warehouse: 'BOD01',
       cost_center_code: 'CC1',
       unit_code: 'U1',
@@ -1919,6 +1921,8 @@ describe('transaction-form', function () {
     assert.strictEqual(line.cost_center, 'CC1');
     assert.strictEqual(line.unit, 'U1');
     assert.strictEqual(line.project, 'P1');
+    assert.strictEqual(line.discount_percentage, '20');
+    assert.strictEqual(line.amount, '8');
   });
 
   it('ignores URL source errors from an obsolete party context', async function () {

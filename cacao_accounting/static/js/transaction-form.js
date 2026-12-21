@@ -549,9 +549,12 @@
         syncLineInputs() {
           const root = this.$root || document;
           const fields = ['item_code', 'item_name', 'description', 'uom', 'qty', 'rate', 'amount',
+            'discount_percentage', 'discount_amount',
             'batch_id', 'serial_no', 'account', 'warehouse', 'source_warehouse', 'target_warehouse',
             'cost_center', 'unit', 'project', 'remarks', 'source_type', 'source_id', 'source_item_id'];
-          const monetaryScales = new Map([['qty', 9], ['rate', 9], ['amount', 4]]);
+          const monetaryScales = new Map([
+            ['qty', 9], ['rate', 9], ['amount', 4], ['discount_percentage', 4], ['discount_amount', 4]
+          ]);
           for (const [index, line] of this.lines.entries()) {
             const excludedLine = this.allowZeroQty && decimal.isZero(line.qty);
             for (const field of fields) {
@@ -1655,6 +1658,12 @@
           line.qty = this.normalizeSourceQty(item);
           line.uom = item.uom || '';
           line.rate = toCurrencyString(item.rate, 9);
+          if (item.discount_percentage !== undefined && item.discount_percentage !== null) {
+            line.discount_percentage = toCurrencyString(item.discount_percentage, 4);
+          }
+          if (item.discount_amount !== undefined && item.discount_amount !== null) {
+            line.discount_amount = toCurrencyString(item.discount_amount, 4);
+          }
           line.warehouse = item.warehouse || item.target_warehouse || line.warehouse || '';
           line.source_warehouse = item.source_warehouse || line.source_warehouse || '';
           line.target_warehouse = item.target_warehouse || line.target_warehouse || '';

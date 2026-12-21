@@ -3239,6 +3239,7 @@ def _apply_purchase_receipt_edit(registro):
         if currency is None or currency.active is False:
             raise ValueError(_("La moneda seleccionada no existe o no está activa."))
         registro.transaction_currency = requested_currency
+        registro.exchange_rate = None
 
     for item in _active_receipt_items(registro.id):
         item.is_superseded = True

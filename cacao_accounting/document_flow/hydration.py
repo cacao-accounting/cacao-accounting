@@ -213,6 +213,14 @@ def project_source_line(
     )
     source_qty_value = decimal_or_zero(source_qty)
     conversion_factor = (source_qty_base / source_qty_value) if source_qty_value else Decimal("1")
+    discount_percentage = decimal_or_zero(getattr(item, "discount_percentage", None))
+    source_discount_amount = decimal_or_zero(getattr(item, "discount_amount", None))
+    if discount_percentage:
+        discount_amount = Decimal("0")
+    elif source_discount_amount:
+        discount_amount = source_discount_amount * pending / source_qty_value if source_qty_value else source_discount_amount
+    else:
+        discount_amount = Decimal("0")
     return {
         "source_type": normalize_doctype(source_type),
         "source_id": source_id,
@@ -238,6 +246,8 @@ def project_source_line(
         "conversion_factor": _to_json_number(conversion_factor),
         "rate": _to_json_number(rate),
         "amount": _to_json_number(amount),
+        "discount_percentage": _to_json_number(discount_percentage),
+        "discount_amount": _to_json_number(discount_amount),
         "warehouse": getattr(item, "warehouse", None),
         "source_warehouse": getattr(item, "source_warehouse", None) or getattr(item, "from_warehouse", None),
         "target_warehouse": getattr(item, "target_warehouse", None) or getattr(item, "to_warehouse", None),
