@@ -1717,6 +1717,8 @@ def _rendition_remarks(
     if voucher is None or not rendition_lines:
         return remarks
     remainder = Decimal(str(voucher.amount or 0)) - amount
+    if remainder <= 0:
+        return remarks
     confirmed_user = database.session.get(User, details.remainder_confirmed_by) if details.remainder_confirmed_by else None
     confirmed_label = (
         (confirmed_user.name or confirmed_user.user) if confirmed_user is not None else (details.remainder_confirmed_by or "")
