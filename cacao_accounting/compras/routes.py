@@ -4118,6 +4118,41 @@ def _landed_cost_source_api_url(source_type: str | None, source_id: str | None, 
     return url
 
 
+_CHARGE_DRAFT_INPUTS = {
+    "concept": "charge_concept_{index}",
+    "charge_type": "charge_type_{index}",
+    "amount": "charge_amount_{index}",
+    "supplier_id": "charge_supplier_id_{index}",
+    "support_reference": "charge_support_reference_{index}",
+    "accounting_treatment": "charge_accounting_treatment_{index}",
+    "account_id": "charge_account_id_{index}",
+    "target_item_id": "charge_target_item_id_{index}",
+}
+
+
+def _landed_cost_charge_draft_rows(form_data: Any) -> list[dict[str, Any]]:
+    """Reconstruye las líneas de cargo enviadas para re-renderizar el formulario."""
+    indexes: set[int] = set()
+    for key in form_data.keys():
+        _, _, suffix = str(key).rpartition("_")
+        if suffix.isdigit():
+            indexes.add(int(suffix))
+    rows: list[dict[str, Any]] = []
+    for index in sorted(indexes):
+        row = {field: form_data.get(pattern.format(index=index)) or "" for field, pattern in _CHARGE_DRAFT_INPUTS.items()}
+        if not any(row.values()):
+            continue
+        account = database.session.get(Accounts, row["account_id"]) if row["account_id"] else None
+        supplier = database.session.get(Party, row["supplier_id"]) if row["supplier_id"] else None
+        row.update(
+            index=index,
+            account_label=f"{account.code} - {account.name}" if account else row["account_id"],
+            supplier_label=(supplier.name if supplier else row["supplier_id"]),
+        )
+        rows.append(row)
+    return rows or [{"index": 0, **{field: "" for field in _CHARGE_DRAFT_INPUTS}, "account_label": "", "supplier_label": ""}]
+
+
 @compras.route("/import-landed-cost/new", methods=["GET", "POST"])
 @modulo_activo("purchases")
 @login_required
@@ -4126,7 +4161,7 @@ def compras_import_landed_cost_nuevo():
     from cacao_accounting.compras.forms import FormularioImportLandedCost
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
 
-    formulario = FormularioImportLandedCost()
+    formulario = FormularioImportLandedCost(formdata=request.form if request.method == "POST" else None)
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
 
     submitted_values = request.form if request.method == "POST" else request.args
@@ -4192,6 +4227,7 @@ def compras_import_landed_cost_nuevo():
         charge_targets=_landed_cost_charge_targets(
             source_context.source_type, source_context.invoice_id or source_context.order_id
         ),
+        charge_draft_rows=_landed_cost_charge_draft_rows(request.form),
     )
 
 

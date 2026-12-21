@@ -332,3 +332,23 @@ def test_cuenta_de_cargo_de_otra_compania_devuelve_error_controlado(entorno_cont
     assert response.status_code == 200
     assert "La cuenta contable indicada no existe para la compañía." in response.get_data(as_text=True)
     _assert_sin_evidencia(env, source["order_id"])
+
+
+def test_cargo_rechazado_conserva_los_valores_digitados(entorno_contable_aislado):
+    """#2733: el rechazo por falta de tratamiento no borra la línea de cargo."""
+    env = entorno_contable_aislado
+    client, source, _suffix = _escenario(env, items=[_articulo("ART-1791")])
+
+    response = client.post(
+        "/buying/import-landed-cost/new",
+        data=_datos(source, charge_accounting_treatment_0=""),
+    )
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Seleccione el tratamiento contable del cargo de importación." in html
+    assert 'name="charge_concept_0" value="Flete"' in html
+    assert 'name="charge_amount_0" value="10"' in html
+    assert 'name="charge_support_reference_0" value="SOPORTE-1791"' in html
+    assert f'initialValue: "{source["supplier_id"]}"' in html
+    _assert_sin_evidencia(env, source["order_id"])
