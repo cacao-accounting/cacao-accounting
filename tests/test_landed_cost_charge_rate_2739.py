@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
+from cacao_accounting.accounting_engine.document_builders import _charge_amount_at_rate
 from cacao_accounting.compras.services import _save_import_landed_cost_charges
 from cacao_accounting.database import ImportLandedCost, ImportLandedCostCharge, database
 
@@ -63,3 +64,13 @@ def test_cargo_conserva_su_tasa_y_hereda_la_del_ilc(entorno_contable_aislado):
     assert charges["Flete"].base_amount == Decimal("740.00")
     assert charges["Seguro"].exchange_rate == Decimal("36.000000000")
     assert charges["Seguro"].base_amount == Decimal("720.00")
+
+
+def test_recepcion_expresa_el_cargo_con_su_tasa_propia():
+    """Un cargo base 740 a tasa 37 se envía como 20,55555556 con tasa de recepción 36."""
+    charge = ImportLandedCostCharge(amount=Decimal("20"), base_amount=Decimal("740"), exchange_rate=Decimal("37"))
+
+    amount = _charge_amount_at_rate(charge, Decimal("36"))
+
+    assert amount == Decimal("20.55555556")
+    assert (amount * Decimal("36")).quantize(Decimal("0.01")) == Decimal("740.00")

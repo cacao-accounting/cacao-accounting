@@ -4183,6 +4183,7 @@ _CHARGE_DRAFT_INPUTS = {
     "concept": "charge_concept_{index}",
     "charge_type": "charge_type_{index}",
     "amount": "charge_amount_{index}",
+    "exchange_rate": "charge_exchange_rate_{index}",
     "supplier_id": "charge_supplier_id_{index}",
     "support_reference": "charge_support_reference_{index}",
     "accounting_treatment": "charge_accounting_treatment_{index}",

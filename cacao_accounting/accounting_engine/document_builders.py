@@ -728,6 +728,25 @@ def _posted_landed_cost_charge_amounts(
     }
 
 
+def _charge_amount_at_rate(
+    charge: ImportLandedCostCharge,
+    rate: Decimal,
+    invoiced_amount: Decimal | None = None,
+) -> Decimal:
+    """Expresa un cargo en la moneda de la recepción usando su base valorada.
+
+    ``base_amount`` conserva la tasa propia del cargo. Al dividirlo por la
+    tasa de la recepción se obtiene el importe transaccional equivalente, de
+    modo que la valuación y el GL de la recepción no revalúen el cargo.
+    """
+    if invoiced_amount is not None:
+        return invoiced_amount
+    base_amount = _decimal_value(charge.base_amount)
+    if base_amount > 0 and rate > 0:
+        return (base_amount / rate).quantize(Decimal("0.00000001"))
+    return _decimal_value(charge.amount)
+
+
 def _allocate_receipt_shipment_charges(
     document: PurchaseReceipt,
     receipt_items: list[PurchaseReceiptItem],
@@ -768,11 +787,16 @@ def _allocate_receipt_shipment_charges(
             )
         ).scalars()
     }
+    receipt_rate = _document_exchange_rate(document)
     charge_inputs = [
         {
             "source_rule_id": str(charge.id),
             "concept": charge.concept,
-            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "amount": _charge_amount_at_rate(
+                charge,
+                receipt_rate,
+                actual_invoice_amounts.get(str(charge.id)),
+            ),
             "tax_type": charge.charge_type,
             "allocation_method": charge.allocation_method or landed_cost.allocation_method,
         }
@@ -782,7 +806,11 @@ def _allocate_receipt_shipment_charges(
     targeted_allocations = [
         {
             "item_line_id": target_by_charge[str(charge.id)],
-            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "amount": _charge_amount_at_rate(
+                charge,
+                receipt_rate,
+                actual_invoice_amounts.get(str(charge.id)),
+            ),
             "concept": charge.concept,
             "source_rule_id": str(charge.id),
         }
@@ -1695,6 +1723,7 @@ def _build_landed_cost_item_contexts(
 def _build_landed_cost_tax_rules(
     charges: list[ImportLandedCostCharge],
     allocation_method: str | None,
+    document_rate: Decimal,
 ) -> list[TaxRuleContext]:
     """Build tax rule contexts from import landed cost charges."""
     tax_rules: list[TaxRuleContext] = []
@@ -1713,7 +1742,7 @@ def _build_landed_cost_tax_rules(
                 tax_type=charge.charge_type,
                 calculation_method="fixed",
                 rate=Decimal("0"),
-                amount=_decimal_value(charge.amount),
+                amount=_charge_amount_at_rate(charge, document_rate),
                 base_mode="goods",
                 order=idx + 1,
                 accounting_treatment=treatment,
@@ -1768,8 +1797,9 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
     charges = list(
         database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document.id)).scalars().all()
     )
-    total_charges_amount = sum((_decimal_value(c.amount) for c in charges), Decimal("0"))
-    tax_rules = _build_landed_cost_tax_rules(charges, allocation_method)
+    document_rate = _document_exchange_rate(document)
+    total_charges_amount = sum((_charge_amount_at_rate(c, document_rate) for c in charges), Decimal("0"))
+    tax_rules = _build_landed_cost_tax_rules(charges, allocation_method, document_rate)
 
     account_lines: list[AccountLineSpec] = []
     uses_pending_account = bool(document.purchase_order_id)

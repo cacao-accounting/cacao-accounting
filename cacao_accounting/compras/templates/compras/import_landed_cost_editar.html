@@ -53,6 +53,7 @@
             <th scope="col">{{ _("Concepto") }}</th>
             <th scope="col">{{ _("Tipo") }}</th>
             <th scope="col">{{ _("Monto") }}</th>
+            <th scope="col">{{ _("Tasa") }}</th>
             <th scope="col">{{ _("Proveedor del cargo") }}</th>
             <th scope="col">{{ _("Referencia de respaldo") }}</th>
             <th scope="col">{{ _("Tratamiento contable") }}</th>
@@ -72,6 +73,7 @@
               </select>
             </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_{{ loop.index0 }}" step="0.0001" min="0" value="{{ charge.amount }}"></td>
+            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_{{ loop.index0 }}" step="0.000000001" min="0" value="{{ charge.exchange_rate or '' }}"></td>
             <td>{{ tf_macros.smart_select(
               doctype="party", name="charge_supplier_id_" ~ loop.index0, label=_("Proveedor del cargo"),
               initial_value=charge.supplier_id,
@@ -119,6 +121,7 @@
               </select>
             </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_0" step="0.0001" min="0"></td>
+            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_0" step="0.000000001" min="0"></td>
             <td>{{ tf_macros.smart_select(
               doctype="party", name="charge_supplier_id_0", label=_("Proveedor del cargo"),
               filters={"party_type": "supplier", "company": {"selector": "#company"}},
@@ -206,6 +209,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </select>
       </td>
       <td><input type="number" class="form-control form-control-sm" name="charge_amount_${chargeIdx}" step="0.0001" min="0"></td>
+      <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_${chargeIdx}" step="0.000000001" min="0"></td>
       <td>${supplierSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
       <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
