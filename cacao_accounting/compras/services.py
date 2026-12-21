@@ -1706,9 +1706,18 @@ def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | No
                 if source_rate is not None
                 else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
             )
-            amount = qty * rate
+            discount_percentage = _form_decimal(f"discount_percentage_{i}", "0", max_fractional_digits=4, values=form)
+            discount_amount = _form_decimal(f"discount_amount_{i}", "0", max_fractional_digits=8, values=form)
+            gross_amount = qty * rate
+            if discount_percentage > 0:
+                gross_amount = gross_amount * (Decimal("100") - discount_percentage) / Decimal("100")
+            elif discount_amount > 0:
+                gross_amount = max(gross_amount - discount_amount, Decimal("0"))
+            amount = gross_amount
             linea.rate = rate
             linea.amount = amount
+            linea.discount_percentage = discount_percentage or None
+            linea.discount_amount = discount_amount or None
             amount = quantize_currency_amount(amount, receipt.transaction_currency)
             linea.amount = amount
             linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)

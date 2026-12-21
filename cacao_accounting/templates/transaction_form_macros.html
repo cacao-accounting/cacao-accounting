@@ -543,6 +543,12 @@
             <template x-if="!visibleColumns.some((column) => column.field === 'amount')">
               <input type="hidden" :name="'amount_' + index" :value="line.amount">
             </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'discount_percentage')">
+              <input type="hidden" :name="'discount_percentage_' + index" :value="line.discount_percentage">
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'discount_amount')">
+              <input type="hidden" :name="'discount_amount_' + index" :value="line.discount_amount">
+            </template>
             <td>
               <div class="ca-journal-actions">
                 <button class="btn btn-sm btn-outline-secondary" type="button" @click="openDetails(index)"
