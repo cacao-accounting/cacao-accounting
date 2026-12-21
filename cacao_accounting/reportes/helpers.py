@@ -188,6 +188,8 @@ _COLUMN_LABELS = {
     "balance_qty": "Cantidad de saldo",
     "incoming_qty": "Cantidad entrante",
     "outgoing_qty": "Cantidad saliente",
+    "valuation_rate": "Tasa de valorización del saldo",
+    "movement_valuation_rate": "Costo unitario del movimiento",
     "value_change": "Variación de valor",
     "original_amount": "Importe original",
     "paid_amount": "Importe pagado",
@@ -235,6 +237,7 @@ _MONEY_COLUMNS = {
     "61_90",
     "over_90",
     "value_change",
+    "movement_valuation_rate",
     "stock_value",
     "remaining_stock_value",
 }

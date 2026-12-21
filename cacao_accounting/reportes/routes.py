@@ -170,6 +170,7 @@ _MONEY_COLUMNS = {
     "paid_amount",
     "outstanding_amount",
     "value_change",
+    "movement_valuation_rate",
     "stock_value",
     "remaining_stock_value",
 }

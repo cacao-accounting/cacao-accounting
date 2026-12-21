@@ -26689,6 +26689,12 @@ msgstr "Incoming Quantity"
 msgid "Cantidad saliente"
 msgstr "Outgoing Quantity"
 
+msgid "Tasa de valorización del saldo"
+msgstr "Balance Valuation Rate"
+
+msgid "Costo unitario del movimiento"
+msgstr "Movement Unit Cost"
+
 msgid "Variación de valor"
 msgstr "Value Change"
 

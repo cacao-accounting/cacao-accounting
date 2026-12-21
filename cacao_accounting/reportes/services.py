@@ -1527,6 +1527,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
                     "outgoing_qty": outgoing,
                     "balance_qty": running_qty,
                     "valuation_rate": running_value / running_qty if running_qty > 0 else Decimal("0"),
+                    "movement_valuation_rate": abs(value_change / qty) if qty else None,
                     "value_change": value_change,
                     "stock_value": running_value,
                 }
@@ -1547,6 +1548,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
             "outgoing_qty",
             "balance_qty",
             "valuation_rate",
+            "movement_valuation_rate",
             "value_change",
             "stock_value",
         ],

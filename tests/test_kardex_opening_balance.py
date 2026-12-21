@@ -27,13 +27,13 @@ from cacao_accounting.database import (
 from cacao_accounting.reportes.services import KardexFilters, get_kardex
 
 
-def _entrada(entorno, fecha, cantidad, valor, *, cancelada=False, referencia="SLE-1586"):
+def _entrada(entorno, fecha, cantidad, valor, *, cancelada=False, referencia="SLE-1586", articulo="ART-1586"):
     with entorno.app_context():
         database.session.add(
             StockLedgerEntry(
                 posting_date=fecha,
                 company="cacao",
-                item_code="ART-1586",
+                item_code=articulo,
                 warehouse="BOD-1586",
                 qty_change=Decimal(cantidad),
                 stock_value_difference=Decimal(valor),
@@ -156,3 +156,48 @@ def test_kardex_acumula_la_existencia_anterior_al_filtrar_por_periodo(kardex_ent
     assert fila["stock_value"] == Decimal("160")
     assert fila["incoming_qty"] == Decimal("5")
     assert Decimal(str(reporte.totals["incoming_qty"])) == Decimal("5")
+
+
+def test_kardex_backdated_preserves_posted_cost_and_shows_movement_rate(kardex_entorno):
+    """A retroactive receipt changes balance average, not posted outbound cost."""
+    with kardex_entorno.app_context():
+        database.session.add(
+            Item(code="ART-BACKDATE", name="Artículo retroactivo", item_type="goods", is_stock_item=True, default_uom="UND")
+        )
+        database.session.commit()
+    _entrada(
+        kardex_entorno,
+        date(2026, 1, 1),
+        "10",
+        "100",
+        referencia="SLE-1586-INITIAL",
+        articulo="ART-BACKDATE",
+    )
+    _entrada(
+        kardex_entorno,
+        date(2026, 1, 3),
+        "-5",
+        "-50",
+        referencia="SLE-1586-OUT",
+        articulo="ART-BACKDATE",
+    )
+    _entrada(
+        kardex_entorno,
+        date(2026, 1, 2),
+        "5",
+        "100",
+        referencia="SLE-1586-BACKDATED",
+        articulo="ART-BACKDATE",
+    )
+
+    with kardex_entorno.app_context():
+        reporte = get_kardex(
+            KardexFilters(company="cacao", item_code="ART-BACKDATE", date_from=date(2026, 1, 1), date_to=date(2026, 1, 31))
+        )
+
+    assert [row.values["balance_qty"] for row in reporte.rows] == [Decimal("10"), Decimal("15"), Decimal("10")]
+    assert [row.values["stock_value"] for row in reporte.rows] == [Decimal("100"), Decimal("200"), Decimal("150")]
+    outbound = reporte.rows[-1].values
+    assert outbound["valuation_rate"] == Decimal("15")
+    assert outbound["movement_valuation_rate"] == Decimal("10")
+    assert outbound["value_change"] == Decimal("-50")
