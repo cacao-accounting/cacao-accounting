@@ -42,6 +42,7 @@ from cacao_accounting.database import (
     DeliveryNoteItem,
     Entity,
     DocumentRelation,
+    DocumentTaxSummary,
     GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
@@ -3421,3 +3422,7 @@ def test_factura_de_cargos_aplica_plantilla_explicita(entorno_contable_aislado):
         assert invoice.tax_template_id == template_id
         assert invoice.tax_total == Decimal("15.00")
         assert invoice.grand_total == Decimal("115.00")
+        summary = database.session.execute(
+            select(DocumentTaxSummary).filter_by(document_type="purchase_invoice", document_id=invoice.id)
+        ).scalar_one()
+        assert summary.document_tax_total == Decimal("15.00")

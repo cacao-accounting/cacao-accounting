@@ -4730,6 +4730,27 @@ def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCos
         "document_type": "purchase_invoice",
     }
     _finalize_purchase_invoice(invoice, total, context)
+    if tax_template_id:
+        from cacao_accounting.fiscal_persistence_service import persist_document_fiscal_snapshot
+        from cacao_accounting.fiscal_resolution_service import active_rule_ids
+
+        rule_ids = active_rule_ids(
+            invoice,
+            [],
+            company=str(invoice.company),
+            applies_to="purchase",
+            event_type="purchase_invoice_confirmed",
+        )
+        persist_document_fiscal_snapshot(
+            company=str(invoice.company),
+            document_type=invoice.document_type or "purchase_invoice",
+            document_id=str(invoice.id),
+            currency=invoice.transaction_currency,
+            tax_lines=[{"source_rule_id": rule_id} for rule_id in sorted(rule_ids)],
+            tax_summary={},
+            server_subtotal=total,
+            document=invoice,
+        )
     database.session.commit()
     flash(_("Factura de costos de importación creada correctamente."), "success")
     return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice.id))
