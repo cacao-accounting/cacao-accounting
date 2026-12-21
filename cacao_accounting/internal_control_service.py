@@ -1354,13 +1354,34 @@ def _reconciliation_receipt(
     raw_matching_type = getattr(target, "matching_type", None)
     matching_type = str(getattr(raw_matching_type, "value", raw_matching_type) or "")
     if not receipt_id:
-        return matching_type == "2-way" and not invoice_receipt_id, None
+        if matching_type != "2-way":
+            return False, None
+        if not invoice_receipt_id:
+            return True, None
+        receipt = _two_way_source_receipt(session, invoice, invoice_receipt_id)
+        if receipt is None:
+            return False, None
+        return True, receipt
     if matching_type != "3-way" or invoice_receipt_id != receipt_id:
         return False, None
     receipt = session.get(PurchaseReceipt, receipt_id)
     if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
         return False, None
     return True, receipt
+
+
+def _two_way_source_receipt(session: Session, invoice: Any, receipt_id: str) -> Any | None:
+    """Validate the optional source receipt retained by a 2-way invoice."""
+    from cacao_accounting.database import PurchaseReceipt
+
+    receipt = session.get(PurchaseReceipt, receipt_id)
+    if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
+        return None
+    receipt_order_id = str(getattr(receipt, "purchase_order_id", None) or "")
+    invoice_order_id = str(getattr(invoice, "purchase_order_id", None) or "")
+    if not receipt_order_id or (invoice_order_id and invoice_order_id != receipt_order_id):
+        return None
+    return receipt
 
 
 def _reconciliation_posting_documents(session: Session, target: Any) -> tuple[Any, Any | None] | None:
@@ -1387,10 +1408,12 @@ def _reconciliation_order_matches(invoice: Any, receipt: Any | None, target: Any
 def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
     """Allow its append-only match row under the exact documents being posted.
 
-    Cubre matching 3-way (factura + recepción posteadas) y 2-way (factura contra
-    una OC posteada, sin recepción). La fila solo puede insertarse durante el
-    posting de su propia factura y contra el documento exacto ya vinculado;
-    fuera de ese scope los inserts bajo padres posteados siguen rechazados.
+    Cubre matching 3-way (factura + recepcion posteadas) y 2-way (factura contra
+    una OC posteada). Si una factura 2-way conserva su recepcion de origen,
+    esta debe pertenecer a la misma OC, pero no se usa como destino del match.
+    La fila solo puede insertarse durante el posting de su propia factura y
+    contra el documento exacto ya vinculado; fuera de ese scope los inserts
+    bajo padres posteados siguen rechazados.
     """
     from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt
 
@@ -1401,7 +1424,7 @@ def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any
     if isinstance(parent, PurchaseInvoice):
         return str(parent.id) == str(invoice.id)
     if isinstance(parent, PurchaseReceipt):
-        return receipt is not None and str(parent.id) == str(receipt.id)
+        return bool(target.purchase_receipt_id) and receipt is not None and str(parent.id) == str(receipt.id)
     if not isinstance(parent, PurchaseOrder):
         return False
     return _reconciliation_order_matches(invoice, receipt, target, parent)

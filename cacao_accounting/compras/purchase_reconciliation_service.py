@@ -1134,8 +1134,12 @@ def _compatible_group(groups: dict, line: Any) -> Any | None:
     item_code = str(getattr(line, "item_code", ""))
     uom = _normalized_line_uom(line)
     candidates = [group for key, group in groups.items() if key[:2] == (item_code, uom)]
-    if len(candidates) == 1 and getattr(line, "warehouse", None) is None:
-        return candidates[0]
+    if len(candidates) == 1:
+        candidate = candidates[0]
+        line_warehouse = getattr(line, "warehouse", None)
+        group_warehouse = candidate.key[2]
+        if line_warehouse is None or group_warehouse is None:
+            return candidate
     return None
 
 
