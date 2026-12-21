@@ -113,7 +113,12 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
         login_user(admin)
         with app.app_context():
             replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
-            result = replenish_petty_cash(replenishment, bank_account_id=ids["bank"], actor_id=ids["admin"])
+            result = replenish_petty_cash(
+                replenishment,
+                bank_account_id=ids["bank"],
+                actor_id=ids["admin"],
+                disbursement_date=date(2026, 5, 16),
+            )
             payment_id = result.bank_debit_note_id
             payment = database.session.get(PaymentEntry, payment_id)
             fund = database.session.get(PettyCashAccount, ids["fund"])
@@ -144,6 +149,7 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
     assert bank_lines[0].credit_in_account_currency == Decimal("10")
     assert payment is not None
     assert payment.currency == "USD"
+    assert payment.posting_date == date(2026, 5, 16)
     assert payment.paid_amount == Decimal("10")
     assert payment.base_paid_amount == Decimal("360")
     assert payment.exchange_rate == Decimal("36")

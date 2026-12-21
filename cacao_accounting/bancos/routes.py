@@ -2415,6 +2415,7 @@ def caja_chica_reponer(r_id):
             reposicion,
             bank_account_id=request.form.get("bank_account_id") or "",
             actor_id=str(current_user.id),
+            disbursement_date=date.today(),
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")

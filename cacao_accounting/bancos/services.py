@@ -3443,10 +3443,12 @@ def _create_petty_cash_bank_payment(
     exchange_rate: Decimal,
     base_currency: str | None,
     transaction_type: str,
+    disbursement_date: date | None = None,
 ) -> PaymentEntry:
     """Create and post the bank debit/credit note for a petty-cash movement."""
     is_closing = transaction_type == "closing"
     payment_type = "credit_note" if is_closing else "debit_note"
+    posting_date = disbursement_date or replenishment.request_date
     payment = PaymentEntry(
         payment_type=payment_type,
         company=replenishment.company,
@@ -3460,7 +3462,7 @@ def _create_petty_cash_bank_payment(
         unallocated_amount=bank_amount,
         paid_from_account_id=fund.account_id if is_closing else None,
         paid_to_account_id=None if is_closing else fund.account_id,
-        posting_date=replenishment.request_date,
+        posting_date=posting_date,
         reference_no=replenishment.document_no,
         mode_of_payment="transferencia",
         remarks={
@@ -3488,7 +3490,7 @@ def _create_petty_cash_bank_payment(
     assign_document_identifier(
         document=payment,
         entity_type="bank_credit_note" if is_closing else "bank_debit_note",
-        posting_date_raw=replenishment.request_date,
+        posting_date_raw=posting_date,
         naming_series_id=None,
     )
     from cacao_accounting.contabilidad.posting_service import submit_document
@@ -3506,6 +3508,7 @@ def replenish_petty_cash(
     *,
     bank_account_id: str,
     actor_id: str | None = None,
+    disbursement_date: date | None = None,
 ) -> PettyCashReplenishment:
     """Post the bank movement for an approved petty-cash boundary or replenishment."""
     _begin_sqlite_write_transaction()
@@ -3531,7 +3534,14 @@ def replenish_petty_cash(
         replenishment, transaction_type, bank_account_id
     )
     payment = _create_petty_cash_bank_payment(
-        replenishment, fund, bank, bank_amount, exchange_rate, base_currency, transaction_type
+        replenishment,
+        fund,
+        bank,
+        bank_amount,
+        exchange_rate,
+        base_currency,
+        transaction_type,
+        disbursement_date,
     )
     from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
 
