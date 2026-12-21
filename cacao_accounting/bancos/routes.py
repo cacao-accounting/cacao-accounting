@@ -1928,6 +1928,16 @@ def caja_chica_gasto_nuevo():
     formulario.company.choices = companies
     fondos = _obtener_fondos_compania()
     formulario.petty_cash_id.choices = [(f.id, f"{f.company} - {f.name}") for f in fondos]
+    from cacao_accounting.database import TaxRule
+
+    formulario.withholding_rule_id.choices = [("", "")] + [
+        (str(rule.id), f"{rule.company} - {rule.name}")
+        for rule in database.session.execute(
+            database.select(TaxRule)
+            .where(TaxRule.tax_type == "withholding", TaxRule.is_active.is_(True))
+            .order_by(TaxRule.name)
+        ).scalars()
+    ]
     voucher_id = request.args.get("voucher_id") or request.form.get("voucher_id") or ""
     voucher = _voucher_for_expense_form(voucher_id, fondos)
     if voucher and request.method == "GET":
@@ -1996,6 +2006,7 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
                 actor_id=str(current_user.id),
                 naming_series_id=request.form.get("naming_series") or None,
                 overdraft_reason=request.form.get("overdraft_reason") or None,
+                withholding_tax_rule_id=request.form.get("withholding_rule_id") or None,
             ),
         )
     except ValueError as exc:

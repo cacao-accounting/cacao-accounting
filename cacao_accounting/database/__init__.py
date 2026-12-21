@@ -3577,6 +3577,16 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
     concept = database.Column(database.String(255), nullable=False)
     expense_account_code = database.Column(database.String(50), nullable=False)
     amount = database.Column(ExactNumeric(20, 8), nullable=False, default=0)
+    # Retenciones del gasto: base bruta, impuesto retenido y efectivo neto.
+    taxable_base = database.Column(ExactNumeric(24, 8), nullable=True)
+    withholding_amount = database.Column(ExactNumeric(24, 8), nullable=True, default=0)
+    net_cash_amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    withholding_account_id = database.Column(
+        database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+    )
+    withholding_tax_rule_id = database.Column(
+        database.String(26), database.ForeignKey("tax_rule.id", ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
+    )
     cost_center_code = database.Column(database.String(10), nullable=True)
     unit_code = database.Column(
         database.String(10), database.ForeignKey(_UNIT_CODE_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True

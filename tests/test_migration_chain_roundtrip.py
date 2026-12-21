@@ -63,7 +63,7 @@ def test_migracion_cuenta_landed_cost_preserva_compania_y_reversa(tmp_path):
             connection.exec_driver_sql("INSERT INTO company_default_account (id, company) VALUES ('defaults-1', 'QA01')")
 
         heads = alembic.script_directory.get_heads()
-        assert heads == ["20261221_0001"]
+        assert heads == ["20261221_0002"]
         alembic.stamp("20260809_0001")
         alembic.upgrade("head")
         assert {script.revision for script in alembic.current()} == set(heads)

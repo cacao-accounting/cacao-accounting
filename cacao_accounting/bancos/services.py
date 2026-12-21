@@ -708,7 +708,11 @@ def _petty_cash_expense_reserved(as_of_date=None):
 
 def petty_cash_pending_replenishment_total(petty_cash: PettyCashAccount, as_of_date=None) -> Decimal:
     """Calcula los gastos posteados aun no incluidos en una reposicion."""
-    query = database.select(database.func.coalesce(database.func.sum(PettyCashExpense.amount), 0)).filter(
+    query = database.select(
+        database.func.coalesce(
+            database.func.sum(database.func.coalesce(PettyCashExpense.net_cash_amount, PettyCashExpense.amount)), 0
+        )
+    ).filter(
         PettyCashExpense.petty_cash_id == petty_cash.id,
         PettyCashExpense.docstatus == 1,
         ~_petty_cash_expense_reserved(as_of_date),
@@ -1473,6 +1477,9 @@ def post_petty_cash_expense_journal(
     reference: str | None = None,
     commit: bool = True,
     expense_lines: Sequence[PettyCashExpenseLine] | None = None,
+    withholding_account_id: str | None = None,
+    withholding_amount: Decimal = Decimal("0"),
+    net_cash_amount: Decimal | None = None,
 ) -> "ComprobanteContable":
     """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
 
@@ -1493,6 +1500,22 @@ def post_petty_cash_expense_journal(
         cost_center_code=cost_center_code,
         expense_lines=expense_lines,
     )
+    if withholding_amount > 0:
+        if not withholding_account_id:
+            raise ValueError(_("La retención requiere una cuenta de pasivo fiscal."))
+        net_cash = net_cash_amount if net_cash_amount is not None else amount - withholding_amount
+        for line in journal_lines:
+            if line["account"] == _petty_cash_gl_account_code(petty_cash) and line.get("credit"):
+                line["credit"] = str(net_cash)
+        journal_lines.append(
+            {
+                "order": len(journal_lines) + 1,
+                "account": database.session.get(Accounts, withholding_account_id).code,
+                "debit": "",
+                "credit": str(withholding_amount),
+                "remarks": "Retención fiscal",
+            }
+        )
     transaction_currency = petty_cash.currency or _company_currency(company)
 
     payload = {
@@ -1590,6 +1613,32 @@ class PettyCashExpenseDetails:
     expense_lines: tuple[PettyCashExpenseLine, ...] = ()
     remainder_confirmed_by: str | None = None
     remainder_confirmed_at: date | None = None
+    withholding_tax_rule_id: str | None = None
+
+
+def _petty_cash_withholding(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    rule_id: str | None,
+) -> tuple[Decimal, Decimal, str | None, str | None]:
+    """Resuelve base, retención, efectivo neto y cuenta del pasivo fiscal."""
+    if not rule_id:
+        return Decimal("0"), amount, None, None
+    from cacao_accounting.database import TaxRule
+
+    rule = database.session.get(TaxRule, rule_id)
+    if rule is None or rule.company != company or rule.tax_type != "withholding" or not rule.is_active:
+        raise ValueError(_("La regla de retención seleccionada no está vigente para la compañía."))
+    account = database.session.get(Accounts, rule.account_id) if rule.account_id else None
+    if account is None or account.entity != company or not account.active or not account.enabled or account.group:
+        raise ValueError(_("La retención requiere una cuenta de pasivo fiscal activa y de detalle."))
+    rate = Decimal(str(rule.rate or 0))
+    withheld = quantize_currency_amount(amount * rate / Decimal("100"), fund.currency or _company_currency(company))
+    net = amount - withheld
+    if withheld <= 0 or net <= 0:
+        raise ValueError(_("La retención debe ser mayor que cero y menor que el importe del gasto."))
+    return withheld, net, str(account.id), str(rule.id)
 
 
 def create_petty_cash_expense(
@@ -1615,6 +1664,9 @@ def create_petty_cash_expense(
         database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
     ).scalar_one()
     _validate_petty_cash_expense_precision(amount, fund)
+    withheld, net_cash, withholding_account_id, withholding_rule_id = _petty_cash_withholding(
+        company, fund, amount, details.withholding_tax_rule_id
+    )
     rendition_lines, expense_account_code, cost_center_code = _validate_expense_or_rendition_lines(
         company=company,
         concept=concept,
@@ -1627,13 +1679,13 @@ def create_petty_cash_expense(
         details=details,
         company=company,
         petty_cash_id=petty_cash_id,
-        amount=amount,
+        amount=net_cash,
         rendition_lines=rendition_lines,
     )
     overdraft_authorized_by = _validate_petty_cash_overdraft(
         fund=fund,
         company=company,
-        amount=amount,
+        amount=net_cash,
         posted_date=posted_date,
         voucher=voucher,
         overdraft_reason=details.overdraft_reason,
@@ -1654,6 +1706,10 @@ def create_petty_cash_expense(
             amount=amount,
             posted_date=posted_date,
             overdraft_authorized_by=overdraft_authorized_by,
+            withholding_amount=withheld,
+            net_cash_amount=net_cash,
+            withholding_account_id=withholding_account_id,
+            withholding_tax_rule_id=withholding_rule_id,
         )
     except Exception:
         database.session.rollback()
@@ -1777,6 +1833,10 @@ def _persist_petty_cash_expense(
     amount: Decimal,
     posted_date: date,
     overdraft_authorized_by: str | None,
+    withholding_amount: Decimal = Decimal("0"),
+    net_cash_amount: Decimal | None = None,
+    withholding_account_id: str | None = None,
+    withholding_tax_rule_id: str | None = None,
     expense: PettyCashExpense | None = None,
 ) -> PettyCashExpense:
     """Postea el asiento y persiste el gasto consolidado con su vale."""
@@ -1792,6 +1852,9 @@ def _persist_petty_cash_expense(
         reference="",
         commit=False,
         expense_lines=rendition_lines or None,
+        withholding_account_id=withholding_account_id,
+        withholding_amount=withholding_amount,
+        net_cash_amount=net_cash_amount,
     )
     remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
     if expense is None:
@@ -1803,6 +1866,11 @@ def _persist_petty_cash_expense(
             concept=concept.strip(),
             expense_account_code=expense_account_code,
             amount=amount,
+            taxable_base=amount if withholding_amount > 0 else None,
+            withholding_amount=withholding_amount,
+            net_cash_amount=net_cash_amount,
+            withholding_account_id=withholding_account_id,
+            withholding_tax_rule_id=withholding_tax_rule_id,
             cost_center_code=cost_center_code or None,
             unit_code=details.unit_code or None,
             project_code=details.project_code or None,
@@ -1820,6 +1888,8 @@ def _persist_petty_cash_expense(
         expense.remarks = remarks
         expense.overdraft_authorized_by = overdraft_authorized_by
         expense.journal_id = str(journal.id)
+        expense.net_cash_amount = net_cash_amount
+        expense.withholding_amount = withholding_amount
     database.session.flush()
     try:
         assign_document_identifier(
@@ -2841,7 +2911,13 @@ def _petty_cash_movement_amount(
     """Resuelve los gastos vinculados y el importe de una reposición o frontera."""
     if transaction_type == "replenishment":
         expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date) if ids else []
-        selected_total = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
+        selected_total = sum(
+            (
+                Decimal(str(expense.net_cash_amount if expense.net_cash_amount is not None else expense.amount or 0))
+                for expense in expenses
+            ),
+            Decimal("0"),
+        )
         fund_increase = _petty_cash_fund_increase(fund, selected_total, request_date)
         if not expenses and fund_increase <= 0:
             raise ValueError(_("Seleccione al menos un gasto para reponer."))

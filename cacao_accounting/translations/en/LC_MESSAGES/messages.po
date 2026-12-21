@@ -30375,3 +30375,18 @@ msgstr "The selected payment terms do not exist."
 
 msgid "Las condiciones de pago seleccionadas están inactivas."
 msgstr "The selected payment terms are inactive."
+
+msgid "Retención fiscal"
+msgstr "Tax withholding"
+
+msgid "La regla de retención seleccionada no está vigente para la compañía."
+msgstr "The selected withholding rule is not valid for the company."
+
+msgid "La retención requiere una cuenta de pasivo fiscal activa y de detalle."
+msgstr "The withholding requires an active detail tax liability account."
+
+msgid "La retención debe ser mayor que cero y menor que el importe del gasto."
+msgstr "The withholding must be greater than zero and less than the expense amount."
+
+msgid "La retención requiere una cuenta de pasivo fiscal."
+msgstr "The withholding requires a tax liability account."

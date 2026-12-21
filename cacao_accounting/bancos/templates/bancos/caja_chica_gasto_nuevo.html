@@ -105,6 +105,10 @@
       <input class="form-control form-control-sm" type="number" step="{{ amount_step }}" min="0" name="amount" id="amount" value="{{ form.amount.data or '' }}" required>
     </div>
     <div class="col-md-4">
+      <label class="form-label" for="withholding_rule_id">{{ _('Retención') }}</label>
+      {{ form.withholding_rule_id(class="form-select form-select-sm", id="withholding_rule_id") }}
+    </div>
+    <div class="col-md-4">
       <label class="form-label" for="cost_center_code">{{ _('Centro de costo') }} <span class="text-danger">*</span></label>
       {{ tf_macros.smart_select(
           doctype="cost_center",
