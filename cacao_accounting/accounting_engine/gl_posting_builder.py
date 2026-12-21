@@ -385,7 +385,12 @@ def _reference_carrying_in_ledger(
     if not ledger_id:
         return None
     reference_type = str(reference.reference_type or "")
-    if "invoice" not in reference_type and "credit_note" not in reference_type and "debit_note" not in reference_type:
+    if (
+        "invoice" not in reference_type
+        and "credit_note" not in reference_type
+        and "debit_note" not in reference_type
+        and reference_type != "sales_return"
+    ):
         return None
     model = PurchaseInvoice if reference_type.startswith("purchase_") else SalesInvoice
     invoice = database.session.get(model, reference.reference_id)
@@ -393,7 +398,7 @@ def _reference_carrying_in_ledger(
         return None
     receivable = not reference_type.startswith("purchase_")
     party_account_id = _party_account_id(str(reference.party_id or ""), str(invoice.company), receivable=receivable)
-    return _document_carrying_value_in_ledger(
+    carrying = _document_carrying_value_in_ledger(
         company=str(invoice.company),
         document_type=reference_type,
         document_id=str(reference.reference_id or ""),
@@ -403,6 +408,14 @@ def _reference_carrying_in_ledger(
         receivable=receivable,
         include_revaluation_adjustments=True,
     )
+    if carrying is not None and _is_credit_balance_document(reference_type):
+        return abs(carrying)
+    return carrying
+
+
+def _is_credit_balance_document(document_type: str) -> bool:
+    """Return whether this document carries the opposite sign from a regular invoice."""
+    return document_type in {"purchase_credit_note", "sales_credit_note", "sales_return"}
 
 
 def _reference_balance_in_ledger(

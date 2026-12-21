@@ -10,14 +10,19 @@ pueda asignarlo.
 
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from cacao_accounting.accounting_engine.gl_posting_builder import _payment_open_balance_in_ledger
 from cacao_accounting.contabilidad.arap_allocation import list_open_items
 from cacao_accounting.database import (
     ARAPLedgerEntry,
+    Accounts,
+    Book,
     DocumentRelation,
+    GLEntry,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -230,3 +235,79 @@ def test_reembolso_de_proveedor_se_aplica_a_nota_de_credito(entorno_contable_ais
             )
         ).scalar_one()
         assert relation.amount == Decimal("100")
+
+
+def test_reembolso_nota_credito_ap_usa_magnitud_positiva_en_libro_usd(entorno_contable_aislado):
+    """A debit AP balance from a supplier credit note is a positive settlement capacity."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        payment = _payment("receive", "supplier", Decimal("100"))
+        note = _purchase_credit_note(payment, "CN-1143-USD")
+        usd_book = database.session.execute(select(Book).filter_by(entity="cacao", currency="USD")).scalar_one_or_none()
+        if usd_book is None:
+            usd_book = Book(
+                entity="cacao",
+                code=f"USD-{uuid4().hex[:6]}",
+                name="Libro USD reembolso",
+                currency="USD",
+                status="activo",
+                is_primary=False,
+            )
+            database.session.add(usd_book)
+            database.session.flush()
+        payable_account = (
+            database.session.execute(
+                select(Accounts).filter_by(entity="cacao", account_type="payable", active=True, enabled=True)
+            )
+            .scalars()
+            .first()
+        )
+        assert payable_account is not None
+        reference = PaymentReference(
+            payment_id=payment.id,
+            reference_type="purchase_credit_note",
+            reference_id=str(note.id),
+            allocated_amount=Decimal("100"),
+            payment_amount=Decimal("100"),
+            outstanding_amount=Decimal("100"),
+            total_amount=Decimal("100"),
+            currency="NIO",
+            company="cacao",
+            party_type="supplier",
+            party_id=payment.party_id,
+        )
+        database.session.add(reference)
+        database.session.flush()
+        database.session.add_all(
+            [
+                DocumentRelation(
+                    source_type="purchase_credit_note",
+                    source_id=str(note.id),
+                    target_type="payment_entry",
+                    target_id=str(payment.id),
+                    target_item_id=str(reference.id),
+                    company="cacao",
+                    qty=Decimal("100"),
+                    amount=Decimal("100"),
+                    relation_type="payment_allocation",
+                    status="active",
+                ),
+                GLEntry(
+                    company="cacao",
+                    ledger_id=usd_book.id,
+                    account_id=payable_account.id,
+                    debit=Decimal("2.70"),
+                    credit=Decimal("0"),
+                    voucher_type="purchase_credit_note",
+                    voucher_id=str(note.id),
+                    posting_date=FECHA,
+                    party_type="supplier",
+                    party_id=str(payment.party_id),
+                    is_cancelled=False,
+                    is_reversal=False,
+                ),
+            ]
+        )
+        database.session.flush()
+
+        assert _payment_open_balance_in_ledger(payment, "USD", str(usd_book.id)) == Decimal("2.70")
