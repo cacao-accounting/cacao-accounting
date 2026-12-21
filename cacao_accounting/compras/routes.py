@@ -4663,6 +4663,14 @@ def compras_import_landed_cost_submit(landed_cost_id: str):
     exige_acceso_compania("purchases", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    from cacao_accounting.database import ImportLandedCostItem
+
+    has_items = database.session.execute(
+        database.select(ImportLandedCostItem.id).filter_by(import_landed_cost_id=registro.id).limit(1)
+    ).scalar_one_or_none()
+    if has_items is None:
+        flash(_("El costo de importación requiere al menos una línea de mercancía."), "danger")
+        return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=landed_cost_id))
     try:
         from cacao_accounting.approval_engine import ApprovalEngine
 
