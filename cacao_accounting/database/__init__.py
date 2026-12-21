@@ -2669,6 +2669,8 @@ class PurchaseReceiptItem(database.Model, BaseTabla):  # type: ignore[name-defin
     rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2804,6 +2806,8 @@ class PurchaseInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defin
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     expense_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
