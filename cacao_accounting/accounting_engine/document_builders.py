@@ -229,6 +229,14 @@ def _build_payment_bank_note_context(
         offset_decimals = _currency_decimals_for_context(offset_currency)
         offset_amount = quantize_money(amount * source_rate / offset_rate, offset_decimals)
         pre_quantization_bound = money_quantum(offset_decimals) * offset_rate / Decimal("2")
+        # El documento destino puede necesitar un importe exacto (p. ej. la
+        # reposición documental de caja chica); la diferencia por cuantización
+        # de la pata bancaria se resuelve como línea de redondeo.
+        intended_offset = getattr(document, "_treasury_offset_amount", None)
+        if intended_offset is not None:
+            intended_amount = quantize_money(Decimal(str(intended_offset)), offset_decimals)
+            pre_quantization_bound += abs(offset_amount - intended_amount)
+            offset_amount = intended_amount
 
     defaults = _company_defaults(company)
     bank_line = TreasuryAccountLineContext(

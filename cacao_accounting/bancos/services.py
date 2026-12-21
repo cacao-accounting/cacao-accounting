@@ -2588,6 +2588,16 @@ def _create_petty_cash_bank_payment(
     from cacao_accounting.document_flow.payment import update_payment_amounts
 
     update_payment_amounts(payment, payment_type, bank_amount)
+    fund_account = database.session.get(Accounts, fund.account_id) if fund.account_id else None
+    if (
+        payment_type == "debit_note"
+        and fund.currency
+        and fund_account is not None
+        and (not fund_account.currency or fund_account.currency == fund.currency)
+    ):
+        # La caja chica debe recibir el importe documental exacto; el residuo de
+        # cuantización entre banco y fondo se contabiliza como redondeo.
+        setattr(payment, "_treasury_offset_amount", Decimal(str(replenishment.amount or 0)))
     database.session.add(payment)
     database.session.flush()
     assign_document_identifier(

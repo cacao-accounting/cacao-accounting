@@ -17,6 +17,7 @@ from cacao_accounting.database import (
     Accounts,
     Bank,
     BankAccount,
+    CompanyDefaultAccount,
     ExchangeRate,
     Book,
     GLEntry,
@@ -148,6 +149,67 @@ def test_reposicion_en_usd_acredita_el_fondo_en_nio(entorno_contable_aislado):
     assert payment.exchange_rate == Decimal("36")
     bank_payment = database.session.get(type(replenishment), ids["replenishment"])
     assert bank_payment.bank_debit_note_id == payment_id
+
+
+def test_residuo_de_cuantizacion_se_registra_en_redondeo(entorno_contable_aislado):
+    """720 NIO a tasa 37: el fondo recibe 720, el banco 19,46 USD y 0,02 va a redondeo."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        ids = _escenario()
+        rate = database.session.execute(
+            database.select(ExchangeRate).where(
+                ExchangeRate.origin == "USD",
+                ExchangeRate.destination == "NIO",
+                ExchangeRate.date == FECHA,
+            )
+        ).scalar_one()
+        rate.rate = Decimal("37")
+        replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
+        replenishment.amount = Decimal("720")
+        rounding = Accounts(
+            entity="cacao",
+            code=f"RND-{uuid4().hex[:8]}",
+            name="Diferencia de redondeo",
+            classification="expense",
+            account_type="rounding",
+            currency="NIO",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(rounding)
+        database.session.flush()
+        defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.default_rounding_account_id = rounding.id
+        database.session.commit()
+        admin = database.session.get(User, ids["admin"])
+        rounding_id = rounding.id
+
+    with app.test_request_context("/"):
+        login_user(admin)
+        with app.app_context():
+            replenishment = database.session.get(PettyCashReplenishment, ids["replenishment"])
+            result = replenish_petty_cash(replenishment, bank_account_id=ids["bank"], actor_id=ids["admin"])
+            payment_id = result.bank_debit_note_id
+            book = database.session.execute(
+                database.select(Book).where(Book.entity == "cacao", Book.is_primary.is_(True))
+            ).scalar_one()
+            entries = (
+                database.session.execute(
+                    database.select(GLEntry).filter_by(
+                        voucher_id=payment_id,
+                        voucher_type="payment_entry",
+                        ledger_id=book.id,
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+    by_account = {entry.account_id: entry for entry in entries}
+    assert by_account[ids["fund_account"]].debit == Decimal("720.00000000")
+    assert by_account[ids["bank_account"]].credit == Decimal("720.02000000")
+    assert by_account[rounding_id].debit == Decimal("0.02000000")
 
 
 def test_reposicion_sin_tasa_se_bloquea(entorno_contable_aislado):
