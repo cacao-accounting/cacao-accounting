@@ -4143,6 +4143,41 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
     ).quantize(Decimal("0.000000001"))
 
 
+def _purchase_return_commercial_unit_rate(line: Any, source: Any) -> Decimal:
+    """Tasa comercial por unidad base según las facturas de la recepción origen."""
+    from cacao_accounting.database import PurchaseInvoice, PurchaseInvoiceItem
+
+    invoice_ids = set(
+        database.session.execute(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.purchase_receipt_id == source.id,
+                PurchaseInvoice.docstatus == 1,
+            )
+        ).scalars()
+    )
+    if not invoice_ids:
+        return Decimal("0")
+    total_amount, total_qty = database.session.execute(
+        select(
+            func.coalesce(func.sum(PurchaseInvoiceItem.amount), 0),
+            func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0),
+        ).where(
+            PurchaseInvoiceItem.purchase_invoice_id.in_(invoice_ids),
+            PurchaseInvoiceItem.item_code == line.item_code,
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).one()
+    qty = _decimal_value(total_qty)
+    return _decimal_value(total_amount) / qty if qty > 0 else Decimal("0")
+
+
+def _purchase_return_bridge_split(return_cost: Decimal, commercial_value: Decimal) -> tuple[Decimal, Decimal]:
+    """Divide el costo devuelto entre crédito comercial a puente y gasto no recuperado."""
+    cost = _decimal_value(return_cost)
+    commercial = min(max(_decimal_value(commercial_value), Decimal("0")), cost)
+    return commercial, cost - commercial
+
+
 def _prepare_purchase_return_inventory_costs(document: Any) -> None:
     """Compute historical return values before building GL context."""
     for line in _document_items(document):
