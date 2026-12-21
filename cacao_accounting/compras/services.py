@@ -3584,7 +3584,10 @@ def _purchase_invoice_transaction_config(
         "warehouses": _purchase_invoice_warehouses(company_id),
         "showLineWarehouse": True,
         "singleSourceDocumentTypes": ["purchase_receipt"],
-        "columns": [{"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True}],
+        "columns": [
+            {"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True},
+            {"field": "discount_percentage", "label": _("Descuento %"), "visible": True},
+        ],
         "availableSourceTypes": [
             {"value": "purchase_order", "label": _(LABEL_ORDEN_COMPRA)},
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},
