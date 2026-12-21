@@ -2336,6 +2336,62 @@ def _petty_cash_boundary_amount(fund: PettyCashAccount, transaction_type: str, r
     return amount
 
 
+def _petty_cash_fund_increase(
+    fund: PettyCashAccount,
+    selected_expenses_total: Decimal,
+    request_date: date,
+) -> Decimal:
+    """Calcula el incremento permanente necesario para llegar al fondo autorizado.
+
+    El saldo del fondo se mide como efectivo esperado más vales abiertos. Se
+    descuentan los gastos seleccionados y las solicitudes de reposición aún
+    vigentes para no reponer dos veces el mismo importe. Si el incremento se
+    paga con gastos pendientes sin seleccionar, esos gastos podrían reponerse
+    después otra vez, por lo que se exige seleccionarlos todos.
+    """
+    derived = _petty_cash_reconciliation_derived_values(fund, request_date)
+    pending_replenishments = Decimal(
+        str(
+            database.session.execute(
+                database.select(database.func.coalesce(database.func.sum(PettyCashReplenishment.amount), 0)).where(
+                    PettyCashReplenishment.petty_cash_id == fund.id,
+                    PettyCashReplenishment.status.in_(("borrador", "solicitado", "aprobado")),
+                )
+            ).scalar()
+            or 0
+        )
+    )
+    available = (
+        Decimal(str(fund.float_amount or 0)) - derived["expected_cash"] - selected_expenses_total - pending_replenishments
+    )
+    if available <= 0:
+        return Decimal("0")
+    if derived["pending_expenses"] > selected_expenses_total:
+        raise ValueError(_("Seleccione todos los gastos pendientes antes de incrementar el fondo."))
+    return quantize_currency_amount(available, petty_cash_fund_currency(fund))
+
+
+def _petty_cash_movement_amount(
+    fund: PettyCashAccount,
+    transaction_type: str,
+    ids: list[str],
+    company: str,
+    petty_cash_id: str,
+    request_date: date,
+) -> tuple[list[PettyCashExpense], Decimal]:
+    """Resuelve los gastos vinculados y el importe de una reposición o frontera."""
+    if transaction_type == "replenishment":
+        expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date) if ids else []
+        selected_total = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
+        fund_increase = _petty_cash_fund_increase(fund, selected_total, request_date)
+        if not expenses and fund_increase <= 0:
+            raise ValueError(_("Seleccione al menos un gasto para reponer."))
+        return expenses, selected_total + fund_increase
+    if ids:
+        raise ValueError(_("La apertura y el cierre no pueden incluir gastos de reposición."))
+    return [], _petty_cash_boundary_amount(fund, transaction_type, request_date)
+
+
 def create_petty_cash_replenishment(
     *,
     company: str,
@@ -2371,14 +2427,7 @@ def create_petty_cash_replenishment(
             entity_type_error="La serie seleccionada debe ser para reposiciones de caja chica.",
         )
     ids = list(dict.fromkeys(str(item) for item in expense_ids if item))
-    if transaction_type == "replenishment":
-        expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date)
-        amount = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
-    else:
-        if ids:
-            raise ValueError(_("La apertura y el cierre no pueden incluir gastos de reposición."))
-        expenses = []
-        amount = _petty_cash_boundary_amount(fund, transaction_type, request_date)
+    expenses, amount = _petty_cash_movement_amount(fund, transaction_type, ids, company, petty_cash_id, request_date)
     replenishment = PettyCashReplenishment(
         company=company,
         petty_cash_id=petty_cash_id,
