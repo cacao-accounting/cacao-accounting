@@ -2036,6 +2036,23 @@ def caja_chica_conciliacion_lista():
     )
 
 
+def _denominations_from_form() -> list[tuple[Decimal, int]]:
+    """Lee las filas de denominaciones enviadas por el arqueo."""
+    rows: list[tuple[Decimal, int]] = []
+    for index in range(20):
+        raw_value = request.form.get(f"denomination_value_{index}")
+        raw_quantity = request.form.get(f"denomination_qty_{index}")
+        if raw_value in (None, "") and raw_quantity in (None, ""):
+            continue
+        try:
+            value = Decimal(raw_value or 0)
+            quantity = int(raw_quantity or 0)
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(_("La denominación o su cantidad no es válida.")) from exc
+        rows.append((value, quantity))
+    return rows
+
+
 @bancos.route("/petty-cash-reconciliation/new", methods=["GET", "POST"])
 @modulo_activo("cash")
 @login_required
@@ -2053,6 +2070,7 @@ def caja_chica_conciliacion_nueva():
                 reconciliation_date=date.fromisoformat(request.form.get("reconciliation_date") or date.today().isoformat()),
                 counted_cash=_form_decimal("counted_cash", "0"),
                 explanation=request.form.get("explanation") or None,
+                denominations=_denominations_from_form(),
             )
         except (PostingError, ValueError) as exc:
             flash(_(str(exc)), "danger")
@@ -2090,6 +2108,7 @@ def caja_chica_conciliacion_editar(r_id):
                 reconciliation_date=date.fromisoformat(request.form.get("reconciliation_date") or date.today().isoformat()),
                 counted_cash=_form_decimal("counted_cash", "0"),
                 explanation=request.form.get("explanation") or None,
+                denominations=_denominations_from_form(),
             )
         except StaleDataError:
             reject_stale_document_edit()
@@ -2104,10 +2123,22 @@ def caja_chica_conciliacion_editar(r_id):
         fondo_currency = petty_cash_fund_currency(fondo) if fondo else ""
     except ValueError:
         fondo_currency = ""
+    from cacao_accounting.database import PettyCashReconciliationDenomination
+
+    denominations = (
+        database.session.execute(
+            database.select(PettyCashReconciliationDenomination)
+            .filter_by(reconciliation_id=conciliacion.id)
+            .order_by(PettyCashReconciliationDenomination.denomination.desc())
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         "bancos/caja_chica_conciliacion_nueva.html",
         fondos=[],
         fondo=fondo,
+        denominations=denominations,
         fondo_currency=fondo_currency,
         registro=conciliacion,
         edit=True,

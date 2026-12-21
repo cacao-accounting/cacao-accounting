@@ -2443,6 +2443,45 @@ def _existing_petty_cash_reconciliation(
     ).scalar_one_or_none()
 
 
+def _save_petty_cash_denominations(
+    reconciliation: PettyCashReconciliation,
+    denominations: Sequence[tuple[Decimal, int]] | None,
+    currency: str,
+) -> None:
+    """Reemplaza el desglose del arqueo validando que sume el efectivo contado."""
+    if denominations is None:
+        return
+    from cacao_accounting.database import PettyCashReconciliationDenomination
+
+    database.session.execute(
+        database.delete(PettyCashReconciliationDenomination).where(
+            PettyCashReconciliationDenomination.reconciliation_id == reconciliation.id
+        )
+    )
+    total = Decimal("0")
+    seen: set[Decimal] = set()
+    for raw_value, raw_quantity in denominations:
+        value = Decimal(str(raw_value or 0))
+        quantity = int(raw_quantity or 0)
+        if quantity <= 0:
+            continue
+        if value <= 0 or value in seen:
+            raise ValueError(_("Las denominaciones deben ser positivas y no repetirse."))
+        seen.add(value)
+        amount = quantize_currency_amount(value * quantity, currency)
+        total += amount
+        database.session.add(
+            PettyCashReconciliationDenomination(
+                reconciliation_id=reconciliation.id,
+                denomination=value,
+                quantity=quantity,
+                amount=amount,
+            )
+        )
+    if total != Decimal(str(reconciliation.counted_cash or 0)):
+        raise ValueError(_("El desglose de denominaciones debe sumar el efectivo contado."))
+
+
 def create_petty_cash_reconciliation(
     *,
     company: str,
@@ -2450,6 +2489,7 @@ def create_petty_cash_reconciliation(
     reconciliation_date,
     counted_cash: Decimal,
     explanation: str | None = None,
+    denominations: Sequence[tuple[Decimal, int]] | None = None,
 ) -> PettyCashReconciliation:
     """Crea una conciliacion en borrador sin generar asientos contables."""
     fund = _validate_petty_cash_fund(petty_cash_id, company)
@@ -2495,6 +2535,11 @@ def create_petty_cash_reconciliation(
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
+        try:
+            _save_petty_cash_denominations(reconciliation, denominations, currency)
+        except ValueError:
+            database.session.rollback()
+            raise
         database.session.commit()
     except IntegrityError as exc:
         database.session.rollback()
@@ -2508,6 +2553,7 @@ def update_petty_cash_reconciliation(
     reconciliation_date,
     counted_cash: Decimal,
     explanation: str | None = None,
+    denominations: Sequence[tuple[Decimal, int]] | None = None,
 ) -> PettyCashReconciliation:
     """Actualiza un borrador de conciliacion recomputando sus campos derivados.
 
@@ -2543,6 +2589,15 @@ def update_petty_cash_reconciliation(
     reconciliation.explained_amount = explained_amount
     reconciliation.difference = counted_cash - expected_cash
     reconciliation.explanation = explanation or None
+    try:
+        _save_petty_cash_denominations(
+            reconciliation,
+            denominations,
+            reconciliation.transaction_currency or fund.currency or _company_currency(str(fund.company)),
+        )
+    except ValueError:
+        database.session.rollback()
+        raise
     database.session.commit()
     return reconciliation
 

@@ -3647,6 +3647,24 @@ class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-def
     )
 
 
+class PettyCashReconciliationDenomination(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Detalle de billetes y monedas contados en un arqueo de caja chica."""
+
+    __tablename__ = "petty_cash_reconciliation_denomination"
+    __table_args__ = (
+        database.UniqueConstraint("reconciliation_id", "denomination", name="uq_petty_cash_reconciliation_denomination"),
+    )
+    reconciliation_id = database.Column(
+        database.String(26),
+        database.ForeignKey("petty_cash_reconciliation.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    denomination = database.Column(ExactNumeric(20, 8), nullable=True)
+    quantity = database.Column(database.Integer(), nullable=False, default=0)
+    amount = database.Column(ExactNumeric(24, 8), nullable=True)
+
+
 class PettyCashReplenishment(database.Model, DocBase):  # type: ignore[name-defined]
     """Movimiento de caja chica financiado o liquidado desde una cuenta bancaria."""
 

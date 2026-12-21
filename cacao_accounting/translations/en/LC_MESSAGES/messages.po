@@ -30402,3 +30402,21 @@ msgstr "Withholding cannot be combined with an expense in another currency."
 
 msgid "La rendición multilínea no admite una moneda distinta a la del fondo."
 msgstr "A multi-line rendition does not support a currency different from the fund."
+
+msgid "Desglose de denominaciones"
+msgstr "Denomination breakdown"
+
+msgid "Denominación"
+msgstr "Denomination"
+
+msgid "La suma del desglose debe coincidir con el efectivo contado."
+msgstr "The breakdown total must match the counted cash."
+
+msgid "Las denominaciones deben ser positivas y no repetirse."
+msgstr "Denominations must be positive and unique."
+
+msgid "El desglose de denominaciones debe sumar el efectivo contado."
+msgstr "The denomination breakdown must add up to the counted cash."
+
+msgid "La denominación o su cantidad no es válida."
+msgstr "The denomination or its quantity is not valid."
