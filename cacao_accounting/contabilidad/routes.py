@@ -612,14 +612,14 @@ def _reject_delete_with_dependencies(label: str, checks: list[tuple[str, Any]]) 
     dependencies = [name for name, query in checks if database.session.execute(query.limit(1)).first()]
     if not dependencies:
         return False
-    flash(
-        _(
-            "No se puede eliminar %(label)s: existen dependencias (%(dependencies)s). "
-            "Desactive el registro para conservar la trazabilidad."
-        )
-        % {"label": label, "dependencies": ", ".join(dependencies)},
-        "danger",
-    )
+    message = _(
+        "No se puede eliminar %(label)s: existen dependencias (%(dependencies)s). "
+        "Desactive el registro para conservar la trazabilidad."
+    ) % {
+        "label": str(label),
+        "dependencies": ", ".join(str(name) for name in dependencies),
+    }
+    flash(str(message), "danger")
     return True
 
 
