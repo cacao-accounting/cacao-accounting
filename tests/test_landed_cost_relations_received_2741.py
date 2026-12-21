@@ -16,11 +16,13 @@ from cacao_accounting.database import (
     ImportLandedCost,
     ImportLandedCostItem,
     PurchaseOrder,
+    PurchaseOrderItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
     UOM,
     database,
 )
+from cacao_accounting.document_flow.repository import get_line_flow_state
 
 FECHA = date(2026, 5, 15)
 
@@ -50,13 +52,27 @@ def test_linea_no_recibida_libera_su_remanente(entorno_contable_aislado):
         )
         database.session.add(item)
         landed_items.append(item)
+    order_items = []
+    for qty in (6, 4, 5):
+        item = PurchaseOrderItem(
+            purchase_order_id=order.id,
+            item_code="ART01",
+            item_name="Articulo",
+            qty=Decimal(qty),
+            qty_in_base_uom=Decimal(qty),
+            uom=uom,
+            rate=Decimal("10"),
+            amount=Decimal(qty * 10),
+        )
+        database.session.add(item)
+        order_items.append(item)
     database.session.flush()
-    for item in landed_items:
+    for item, order_item in zip(landed_items, order_items):
         database.session.add(
             DocumentRelation(
                 source_type="purchase_order",
                 source_id=order.id,
-                source_item_id="",
+                source_item_id=order_item.id,
                 target_type="import_landed_cost",
                 target_id=landed.id,
                 target_item_id=item.id,
@@ -111,3 +127,8 @@ def test_linea_no_recibida_libera_su_remanente(entorno_contable_aislado):
         .all()
     }
     assert statuses == {landed_items[0].id: "active", landed_items[1].id: "active", landed_items[2].id: "reverted"}
+    state = get_line_flow_state("purchase_order", order.id, order_items[2].id, "import_landed_cost")
+    assert state is not None
+    assert state.processed_qty == Decimal("0")
+    assert state.pending_qty == Decimal("5.000000000")
+    assert state.line_status == "open"

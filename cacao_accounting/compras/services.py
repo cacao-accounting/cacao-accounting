@@ -108,11 +108,18 @@ from cacao_accounting.document_flow import (
 
 from cacao_accounting.document_flow.context import company_currency, effective_currency, validate_immutable_header
 
-from cacao_accounting.document_flow.repository import consumed_qty_for_source, next_relation_revision
+from cacao_accounting.document_flow.repository import (
+    consumed_qty_for_source,
+    next_relation_revision,
+    recompute_line_flow_state,
+)
 
 from cacao_accounting.document_flow.service import (
+    _audit,
+    _current_user_id,
     _lock_document_flow_source,
     _relation_qty_in_base_uom,
+    _update_source_cache,
     pending_qty,
     source_qty_in_base_uom,
 )
@@ -2971,11 +2978,34 @@ def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cos
         received_qty = received.get(str(relation.target_item_id), Decimal("0"))
         if planned <= 0 or received_qty >= planned:
             continue
+        before = {"status": relation.status, "qty": str(relation.qty)}
         with flow_evidence_transition(relation):
             relation.status = "reverted"
             relation.reversed_at = utcnow()
+            relation.reversed_by = _current_user_id()
             relation.reversal_reason = "unreceived_shipment_remainder"
             database.session.flush()
+        if relation.source_item_id:
+            recompute_line_flow_state(
+                relation.source_type,
+                relation.source_id,
+                relation.source_item_id,
+                relation.target_type,
+                relation.company,
+            )
+            _update_source_cache(
+                relation.source_type,
+                relation.source_id,
+                relation.source_item_id,
+                relation.target_type,
+            )
+        _audit(
+            "document_relation",
+            relation.id,
+            "revert",
+            before,
+            {"status": relation.status, "reason": relation.reversal_reason},
+        )
         if received_qty <= 0:
             continue
         proportion = received_qty / planned
@@ -2998,6 +3028,33 @@ def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cos
         )
         replacement.revision = next_relation_revision(replacement)
         database.session.add(replacement)
+        database.session.flush()
+        if replacement.source_item_id:
+            recompute_line_flow_state(
+                replacement.source_type,
+                replacement.source_id,
+                replacement.source_item_id,
+                replacement.target_type,
+                replacement.company,
+            )
+            _update_source_cache(
+                replacement.source_type,
+                replacement.source_id,
+                replacement.source_item_id,
+                replacement.target_type,
+            )
+        _audit(
+            "document_relation",
+            replacement.id,
+            "create",
+            None,
+            {
+                "status": replacement.status,
+                "qty": str(replacement.qty),
+                "qty_in_base_uom": str(replacement.qty_in_base_uom),
+                "reason": "received_shipment_quantity",
+            },
+        )
 
 
 def _link_receipt_lines_to_landed_cost(receipt: PurchaseReceipt, landed_cost: ImportLandedCost) -> None:
