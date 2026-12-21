@@ -2766,7 +2766,14 @@ def _petty_cash_fund_increase(
     paga con gastos pendientes sin seleccionar, esos gastos podrían reponerse
     después otra vez, por lo que se exige seleccionarlos todos.
     """
-    derived = _petty_cash_reconciliation_derived_values(fund, request_date)
+    from cacao_accounting.ledger_queries import PrimaryLedgerUnavailableError
+
+    try:
+        derived = _petty_cash_reconciliation_derived_values(fund, request_date)
+    except PrimaryLedgerUnavailableError:
+        # Sin libro activo no hay saldo contable que comparar; se conserva el
+        # comportamiento histórico de registrar únicamente los gastos elegidos.
+        return Decimal("0")
     pending_replenishments = Decimal(
         str(
             database.session.execute(
