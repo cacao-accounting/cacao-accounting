@@ -30366,3 +30366,12 @@ msgstr "Custodian change with approved cash count."
 
 msgid "Complete o cancele los gastos pendientes antes de cerrar la caja chica."
 msgstr "Complete or cancel pending expenses before closing the petty cash fund."
+
+msgid "Sin condiciones"
+msgstr "No terms"
+
+msgid "Las condiciones de pago seleccionadas no existen."
+msgstr "The selected payment terms do not exist."
+
+msgid "Las condiciones de pago seleccionadas están inactivas."
+msgstr "The selected payment terms are inactive."

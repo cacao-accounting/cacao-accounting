@@ -1880,6 +1880,15 @@ def compras_proveedor_editar(supplier_id: str):
     if request.method == "POST":
         exigir_companias_tercero(proveedor.id, "purchases", request.form.getlist("company"))
         return _handle_supplier_update(proveedor, request.form, selected_company, company_choices, formulario, titulo)
+    from cacao_accounting.database import PaymentTerms
+
+    payment_terms = (
+        database.session.execute(
+            database.select(PaymentTerms).where(PaymentTerms.is_active.is_(True)).order_by(PaymentTerms.name)
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
         form=formulario,
@@ -1889,6 +1898,7 @@ def compras_proveedor_editar(supplier_id: str):
         company_choices=company_choices,
         selected_company=selected_company,
         company_settings_rows=company_settings_rows,
+        payment_terms=payment_terms,
         company_scope_module="purchases",
         company_scope_action="editar",
         group_label=party_group_label(proveedor.party_group_id),

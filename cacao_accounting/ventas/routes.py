@@ -1119,6 +1119,15 @@ def ventas_cliente_editar(customer_id: str):
     if request.method == "POST":
         exigir_companias_tercero(cliente.id, "sales", request.form.getlist("company"))
         return _handle_cliente_update(cliente, request.form, selected_company, company_choices, formulario, titulo)
+    from cacao_accounting.database import PaymentTerms
+
+    payment_terms = (
+        database.session.execute(
+            database.select(PaymentTerms).where(PaymentTerms.is_active.is_(True)).order_by(PaymentTerms.name)
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
         form=formulario,
@@ -1128,6 +1137,7 @@ def ventas_cliente_editar(customer_id: str):
         company_choices=company_choices,
         selected_company=selected_company,
         company_settings_rows=company_settings_rows,
+        payment_terms=payment_terms,
         company_scope_module="sales",
         company_scope_action="editar",
         group_label=party_group_label(cliente.party_group_id),
