@@ -76,6 +76,36 @@ def test_comprobante_manual_conserva_la_afectacion_a_caja(entorno_contable_aisla
         assert cash.id in {entry.account_id for entry in entries}
 
 
+@pytest.mark.parametrize("on_debit", [True, False])
+def test_comprobante_manual_no_afecta_cuenta_de_inventario(entorno_contable_aislado, on_debit):
+    """#2715: el inventario solo se mueve desde su módulo, sin GL manual."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        account = Accounts(
+            entity="cacao",
+            code=f"INV-{uuid4().hex[:6]}",
+            name="Inventario controlado",
+            classification="asset",
+            account_type="inventory",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(account)
+        database.session.flush()
+        actor_id = _actor_id()
+        journal = create_journal_draft(_payload(account.code, on_debit=on_debit), user_id=actor_id, assign_identifier=False)
+        journal_id = journal.id
+
+        with pytest.raises((JournalValidationError, PostingError), match="no permite afectaci"):
+            submit_journal(journal_id, user_id=actor_id)
+
+        persisted = database.session.get(ComprobanteContable, journal_id)
+        assert persisted is not None
+        assert persisted.status == JOURNAL_STATUS_DRAFT
+        assert database.session.execute(select(GLEntry).where(GLEntry.voucher_id == journal_id)).scalars().all() == []
+
+
 def test_bloqueo_bancario_tiene_traduccion_ingles():
     """El mensaje visible del bloqueo se incorpora al catálogo inglés."""
     po_path = Path(__file__).resolve().parents[1] / "cacao_accounting/translations/en/LC_MESSAGES/messages.po"
