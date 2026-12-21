@@ -2007,6 +2007,7 @@ def compras_proveedor_direccion_desactivar(supplier_id: str, link_id: str):
 @compras.route("/purchase-order/new", methods=["GET", "POST"])
 @modulo_activo("purchases")
 @login_required
+@verifica_permiso("purchases", "crear")
 def compras_orden_compra_nuevo():
     """Formulario para crear una orden de compra."""
     from cacao_accounting.compras.forms import FormularioOrdenCompra
