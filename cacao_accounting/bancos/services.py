@@ -1403,6 +1403,19 @@ class PettyCashExpenseLine:
     remarks: str | None = None
 
 
+@dataclass(frozen=True)
+class PettyCashExpenseTaxLineInput:
+    """Línea fiscal capturada en un gasto de caja chica."""
+
+    concept: str
+    base_amount: Decimal
+    rate: Decimal
+    account_id: str
+    is_included: bool = False
+    is_exempt: bool = False
+    tax_rule_id: str | None = None
+
+
 def _petty_cash_expense_journal_lines(
     *,
     company: str,
@@ -1490,6 +1503,7 @@ def post_petty_cash_expense_journal(
     transaction_currency: str | None = None,
     exchange_rate: Decimal = Decimal("1"),
     fund_amount: Decimal | None = None,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
 ) -> "ComprobanteContable":
     """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
 
@@ -1501,18 +1515,33 @@ def post_petty_cash_expense_journal(
     if not _active_book(company):
         raise ValueError(_("La compañía no tiene un libro contable activo para postear el gasto."))
 
-    journal_lines = _petty_cash_expense_journal_lines(
-        company=company,
-        petty_cash=petty_cash,
-        expense_account_code=expense_account_code,
-        concept=concept,
-        amount=amount,
-        cost_center_code=cost_center_code,
-        expense_lines=expense_lines,
-        transaction_currency=transaction_currency,
-        exchange_rate=exchange_rate,
-        fund_amount=fund_amount,
-    )
+    if tax_lines:
+        journal_lines = _petty_cash_tax_journal_lines(
+            company, petty_cash, amount, expense_account_code, cost_center_code, tax_lines
+        )
+        journal_lines.append(
+            {
+                "order": len(journal_lines) + 1,
+                "account": _petty_cash_gl_account_code(petty_cash),
+                "debit": "",
+                "credit": str(amount),
+                "exchange_rate": "1",
+                "remarks": "Caja chica",
+            }
+        )
+    else:
+        journal_lines = _petty_cash_expense_journal_lines(
+            company=company,
+            petty_cash=petty_cash,
+            expense_account_code=expense_account_code,
+            concept=concept,
+            amount=amount,
+            cost_center_code=cost_center_code,
+            expense_lines=expense_lines,
+            transaction_currency=transaction_currency,
+            exchange_rate=exchange_rate,
+            fund_amount=fund_amount,
+        )
     if withholding_amount > 0:
         if not withholding_account_id:
             raise ValueError(_("La retención requiere una cuenta de pasivo fiscal."))
@@ -1632,6 +1661,65 @@ class PettyCashExpenseDetails:
     withholding_tax_rule_id: str | None = None
     transaction_currency: str | None = None
     exchange_rate: Decimal | None = None
+    tax_lines: tuple[PettyCashExpenseTaxLineInput, ...] = ()
+
+
+def _petty_cash_tax_journal_lines(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    expense_account_code: str,
+    cost_center_code: str,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput],
+) -> list[dict[str, Any]]:
+    """Descompone IVA incluido o exento en líneas de gasto e impuesto."""
+    currency = fund.currency or _company_currency(company)
+    expense_total = Decimal("0")
+    tax_total = Decimal("0")
+    lines: list[dict[str, Any]] = []
+    for order, tax_line in enumerate(tax_lines, start=1):
+        account = (
+            database.session.get(Accounts, tax_line.account_id)
+            or database.session.execute(
+                database.select(Accounts).filter_by(entity=company, code=tax_line.account_id)
+            ).scalar_one_or_none()
+        )
+        if account is None or account.entity != company or not account.active or not account.enabled or account.group:
+            raise ValueError(_("La cuenta fiscal de la línea no es válida para la compañía."))
+        base = quantize_currency_amount(tax_line.base_amount or 0, currency)
+        rate = Decimal("0") if tax_line.is_exempt else Decimal(str(tax_line.rate or 0))
+        if base <= 0 or rate < 0:
+            raise ValueError(_("La base y la tasa de la línea fiscal deben ser válidas."))
+        if tax_line.is_included:
+            tax = quantize_currency_amount(base * rate / (Decimal("100") + rate), currency)
+            base -= tax
+        else:
+            tax = quantize_currency_amount(base * rate / Decimal("100"), currency)
+        lines.append(
+            {
+                "order": order,
+                "account": expense_account_code,
+                "cost_center": cost_center_code,
+                "debit": str(base),
+                "credit": "",
+                "remarks": tax_line.concept,
+            }
+        )
+        expense_total += base
+        if tax > 0:
+            lines.append(
+                {
+                    "order": order,
+                    "account": account.code,
+                    "debit": str(tax),
+                    "credit": "",
+                    "remarks": tax_line.concept,
+                }
+            )
+            tax_total += tax
+    if expense_total + tax_total != amount:
+        raise ValueError(_("Las líneas fiscales deben cuadrar con el importe del gasto."))
+    return lines
 
 
 def _petty_cash_expense_currency(
@@ -1761,6 +1849,7 @@ def create_petty_cash_expense(
             transaction_currency=transaction_currency,
             exchange_rate=exchange_rate,
             fund_amount=net_cash,
+            tax_lines=details.tax_lines,
         )
     except Exception:
         database.session.rollback()
@@ -1891,6 +1980,7 @@ def _persist_petty_cash_expense(
     transaction_currency: str | None = None,
     exchange_rate: Decimal = Decimal("1"),
     fund_amount: Decimal | None = None,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
     expense: PettyCashExpense | None = None,
 ) -> PettyCashExpense:
     """Postea el asiento y persiste el gasto consolidado con su vale."""
@@ -1912,6 +2002,7 @@ def _persist_petty_cash_expense(
         transaction_currency=transaction_currency,
         exchange_rate=exchange_rate,
         fund_amount=fund_amount,
+        tax_lines=tax_lines,
     )
     remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
     if expense is None:
@@ -1950,6 +2041,40 @@ def _persist_petty_cash_expense(
         expense.net_cash_amount = net_cash_amount
         expense.withholding_amount = withholding_amount
     database.session.flush()
+    if tax_lines:
+        from cacao_accounting.database import PettyCashExpenseTaxLine
+
+        currency = fund.currency or _company_currency(company)
+        for tax_line in tax_lines:
+            raw_base = quantize_currency_amount(tax_line.base_amount or 0, currency)
+            rate = Decimal("0") if tax_line.is_exempt else Decimal(str(tax_line.rate or 0))
+            if tax_line.is_exempt:
+                base, tax = raw_base, Decimal("0")
+            elif tax_line.is_included:
+                tax = quantize_currency_amount(raw_base * rate / (Decimal("100") + rate), currency)
+                base = raw_base - tax
+            else:
+                base = raw_base
+                tax = quantize_currency_amount(base * rate / Decimal("100"), currency)
+            tax_account = (
+                database.session.get(Accounts, tax_line.account_id)
+                or database.session.execute(
+                    database.select(Accounts).filter_by(entity=company, code=tax_line.account_id)
+                ).scalar_one_or_none()
+            )
+            database.session.add(
+                PettyCashExpenseTaxLine(
+                    expense_id=expense.id,
+                    tax_rule_id=tax_line.tax_rule_id,
+                    concept=tax_line.concept,
+                    base_amount=base,
+                    rate=rate,
+                    amount=tax,
+                    account_id=tax_account.id if tax_account else None,
+                    is_included=tax_line.is_included,
+                    is_exempt=tax_line.is_exempt,
+                )
+            )
     try:
         assign_document_identifier(
             document=expense,

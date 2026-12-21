@@ -108,6 +108,27 @@
       <label class="form-label" for="withholding_rule_id">{{ _('Retención') }}</label>
       {{ form.withholding_rule_id(class="form-select form-select-sm", id="withholding_rule_id") }}
     </div>
+    <div class="col-12">
+      <label class="form-label">{{ _('Líneas fiscales') }}</label>
+      <div class="table-responsive">
+        <table class="ca-table">
+          <caption class="visually-hidden">{{ _('Líneas fiscales') }}</caption>
+          <thead><tr><th scope="col">{{ _('Concepto') }}</th><th scope="col">{{ _('Base') }}</th><th scope="col">{{ _('Tasa') }}</th><th scope="col">{{ _('Cuenta') }}</th><th scope="col">{{ _('IVA incluido') }}</th><th scope="col">{{ _('Exento') }}</th></tr></thead>
+          <tbody>
+            {% for index in range(3) %}
+            <tr>
+              <td><input class="form-control form-control-sm" name="tax_concept_{{ index }}" value="{{ request.form.get('tax_concept_' ~ index, '') }}"></td>
+              <td><input class="form-control form-control-sm" type="number" step="0.01" min="0" name="tax_base_{{ index }}" value="{{ request.form.get('tax_base_' ~ index, '') }}"></td>
+              <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" name="tax_rate_{{ index }}" value="{{ request.form.get('tax_rate_' ~ index, '') }}"></td>
+              <td><input class="form-control form-control-sm" name="tax_account_{{ index }}" value="{{ request.form.get('tax_account_' ~ index, '') }}" placeholder="{{ _('Código de cuenta') }}"></td>
+              <td class="text-center"><input class="form-check-input" type="checkbox" name="tax_included_{{ index }}" value="1" {% if request.form.get('tax_included_' ~ index) %}checked{% endif %}></td>
+              <td class="text-center"><input class="form-check-input" type="checkbox" name="tax_exempt_{{ index }}" value="1" {% if request.form.get('tax_exempt_' ~ index) %}checked{% endif %}></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
     <div class="col-md-4">
       <label class="form-label" for="cost_center_code">{{ _('Centro de costo') }} <span class="text-danger">*</span></label>
       {{ tf_macros.smart_select(

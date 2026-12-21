@@ -100,6 +100,7 @@ from cacao_accounting.audit_trail_service import format_document_timeline, log_c
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
     PettyCashExpenseLine,
+    PettyCashExpenseTaxLineInput,
     _optional_text,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
@@ -2007,6 +2008,7 @@ def _submit_petty_cash_expense_form(formulario, funds, title):
                 naming_series_id=request.form.get("naming_series") or None,
                 overdraft_reason=request.form.get("overdraft_reason") or None,
                 withholding_tax_rule_id=request.form.get("withholding_rule_id") or None,
+                tax_lines=_tax_lines_from_form(),
             ),
         )
     except ValueError as exc:
@@ -2034,6 +2036,32 @@ def caja_chica_conciliacion_lista():
         fondos=fondos,
         titulo=_("Conciliaciones de Caja Chica") + " - " + APPNAME,
     )
+
+
+def _tax_lines_from_form() -> tuple[PettyCashExpenseTaxLineInput, ...]:
+    """Lee las líneas fiscales opcionales del formulario de gasto."""
+    lines: list[PettyCashExpenseTaxLineInput] = []
+    for index in range(3):
+        base_raw = request.form.get(f"tax_base_{index}")
+        account = request.form.get(f"tax_account_{index}") or ""
+        if base_raw in (None, "") and not account:
+            continue
+        try:
+            base = Decimal(base_raw or 0)
+            rate = Decimal(request.form.get(f"tax_rate_{index}") or 0)
+        except InvalidOperation as exc:
+            raise ValueError(_("La base o la tasa de la línea fiscal no es válida.")) from exc
+        lines.append(
+            PettyCashExpenseTaxLineInput(
+                concept=request.form.get(f"tax_concept_{index}") or _("Impuesto"),
+                base_amount=base,
+                rate=rate,
+                account_id=account,
+                is_included=bool(request.form.get(f"tax_included_{index}")),
+                is_exempt=bool(request.form.get(f"tax_exempt_{index}")),
+            )
+        )
+    return tuple(lines)
 
 
 def _denominations_from_form() -> list[tuple[Decimal, int]]:

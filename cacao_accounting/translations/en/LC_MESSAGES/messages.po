@@ -30423,3 +30423,27 @@ msgstr "The denomination or its quantity is not valid."
 
 msgid "El descuento de la línea no es válido."
 msgstr "The line discount is not valid."
+
+msgid "Líneas fiscales"
+msgstr "Tax lines"
+
+msgid "IVA incluido"
+msgstr "VAT included"
+
+msgid "Exento"
+msgstr "Exempt"
+
+msgid "Código de cuenta"
+msgstr "Account code"
+
+msgid "La cuenta fiscal de la línea no es válida para la compañía."
+msgstr "The tax account of the line is not valid for the company."
+
+msgid "La base y la tasa de la línea fiscal deben ser válidas."
+msgstr "The base and rate of the tax line must be valid."
+
+msgid "Las líneas fiscales deben cuadrar con el importe del gasto."
+msgstr "Tax lines must match the expense amount."
+
+msgid "La base o la tasa de la línea fiscal no es válida."
+msgstr "The tax line base or rate is not valid."
