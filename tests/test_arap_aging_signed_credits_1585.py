@@ -85,6 +85,7 @@ class _DocumentOptions:
     transaction_currency: str = "NIO"
     base_amount: str | None = None
     reversal_of: str | None = None
+    document_type: str | None = None
 
 
 def _document(
@@ -94,13 +95,15 @@ def _document(
     *,
     options: _DocumentOptions = _DocumentOptions(),
 ):
-    """Persist one posted invoice or credit note with company-currency amounts."""
+    """Persist one posted AR/AP document with company-currency amounts."""
     credit = options.credit
     company = options.company
     transaction_currency = options.transaction_currency
     base_amount = options.base_amount or amount
     party_id = _party_id(party_type)
-    document_type = ("sales" if party_type == "customer" else "purchase") + ("_credit_note" if credit else "_invoice")
+    document_type = options.document_type or (
+        ("sales" if party_type == "customer" else "purchase") + ("_credit_note" if credit else "_invoice")
+    )
     fields = {
         "company": company,
         "document_type": document_type,
@@ -327,6 +330,32 @@ def test_credit_note_uses_its_own_date_and_signed_bucket_totals(entorno_contable
         query_items = {item["document_no"]: item for item in query_result["items"]}
         assert {Decimal(item["outstanding"]) for item in query_items.values()} == {Decimal("100"), Decimal("-20")}
         assert Decimal(query_result["summary"]["total"]) == Decimal("80")
+
+
+def test_linked_sales_debit_note_is_in_ar_subledger_and_aging(entorno_contable_aislado):
+    """An open sales debit note stays visible beside the invoice it references."""
+    with entorno_contable_aislado.app.app_context():
+        party_id = _party_id("customer")
+        invoice = _document("customer", "100", date(2026, 6, 1))
+        debit_note = _document(
+            "customer",
+            "300",
+            date(2026, 6, 20),
+            options=_DocumentOptions(document_type="sales_debit_note", reversal_of=str(invoice.id)),
+        )
+        database.session.commit()
+
+        filters = SubledgerFilters(company="cacao", party_type="customer", party_id=party_id, as_of_date=AS_OF)
+        subledger = get_ar_ap_subledger(filters)
+        aging = get_aging_report(AgingFilters(company="cacao", party_type="customer", party_id=party_id, as_of_date=AS_OF))
+        subledger_by_id = {row.source_id: row.values["outstanding_amount"] for row in subledger.rows}
+        aging_by_id = {row.source_id: row.values["outstanding_amount"] for row in aging.rows}
+
+        expected = {str(invoice.id): Decimal("100"), str(debit_note.id): Decimal("300")}
+        assert {key: subledger_by_id[key] for key in expected} == expected
+        assert {key: aging_by_id[key] for key in expected} == expected
+        assert subledger.totals["outstanding_amount"] == Decimal("400")
+        assert aging.totals["total"] == Decimal("400")
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])

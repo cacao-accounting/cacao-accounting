@@ -398,7 +398,7 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
                 SalesInvoice.reversal_of.is_(None),
                 SalesInvoice.reversal_of == "",
                 SalesInvoice.is_return.is_(True),
-                SalesInvoice.document_type.in_(("sales_credit_note", "sales_return")),
+                SalesInvoice.document_type.in_(("sales_credit_note", "sales_debit_note", "sales_return")),
             )
         )
         if filters.party_id:
