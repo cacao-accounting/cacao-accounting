@@ -6263,7 +6263,9 @@ def _get_original_gl_entries(company: str, voucher_type: str, voucher_id: str, d
         .scalars()
         .all()
     )
-    if not original_entries and not isinstance(document, StockEntry):
+    # Un expediente aprobado puede no haber generado GL todavía (sin recepción
+    # ni facturación); su anulación no tiene asientos que reversar.
+    if not original_entries and not isinstance(document, (StockEntry, ImportLandedCost)):
         raise PostingError(_("El documento no tiene entradas GL para reversar."))
     return original_entries
 
