@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 William José Moreno Reyes
+
+"""#2739: cada cargo del ILC conserva la tasa con la que se valoró."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from cacao_accounting.compras.services import _save_import_landed_cost_charges
+from cacao_accounting.database import ImportLandedCost, ImportLandedCostCharge, database
+
+FECHA = date(2026, 5, 15)
+
+
+def _ilc() -> ImportLandedCost:
+    """Expediente en NIO con tasa de origen 36."""
+    landed = ImportLandedCost(
+        company="cacao",
+        posting_date=FECHA,
+        document_date=FECHA,
+        docstatus=1,
+        allocation_method="by_value",
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("36"),
+    )
+    database.session.add(landed)
+    database.session.commit()
+    return landed
+
+
+def test_cargo_conserva_su_tasa_y_hereda_la_del_ilc(entorno_contable_aislado):
+    """El flete a 37 usa 740 y el cargo sin tasa hereda 36 y usa 720."""
+    app = entorno_contable_aislado.app
+    landed = _ilc()
+    with app.test_request_context(
+        "/",
+        method="POST",
+        data={
+            "charge_concept_0": "Flete",
+            "charge_amount_0": "20",
+            "charge_exchange_rate_0": "37",
+            "charge_accounting_treatment_0": "capitalizable_inventory_cost",
+            "charge_concept_1": "Seguro",
+            "charge_amount_1": "20",
+            "charge_accounting_treatment_1": "capitalizable_inventory_cost",
+        },
+    ):
+        total = _save_import_landed_cost_charges(landed)
+
+    charges = {
+        charge.concept: charge
+        for charge in database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed.id))
+        .scalars()
+        .all()
+    }
+    assert total == Decimal("40.00")
+    assert charges["Flete"].exchange_rate == Decimal("37.000000000")
+    assert charges["Flete"].base_amount == Decimal("740.00")
+    assert charges["Seguro"].exchange_rate == Decimal("36.000000000")
+    assert charges["Seguro"].base_amount == Decimal("720.00")

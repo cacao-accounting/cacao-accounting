@@ -5399,6 +5399,7 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
         [
             "concept",
             "amount",
+            "exchange_rate",
             "charge_type",
             "accounting_treatment",
             "account_id",
@@ -5439,13 +5440,16 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     if registro.purchase_order_id and (not supplier_id or not support_reference):
         raise ValueError(_("Los cargos de una importación requieren proveedor y referencia de respaldo."))
 
-    exchange_rate = Decimal(str(registro.exchange_rate or "1"))
+    exchange_rate = Decimal(str(data.get("exchange_rate") or registro.exchange_rate or "1"))
+    if exchange_rate <= 0:
+        raise ValueError(_("La tasa de cambio del cargo debe ser mayor que cero."))
     charge = ImportLandedCostCharge(
         import_landed_cost_id=registro.id,
         concept=data["concept"].strip(),
         charge_type=data.get("charge_type", "charge"),
         amount=amount,
         base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
+        exchange_rate=exchange_rate,
         allocation_method=None,
         accounting_treatment=treatment,
         account_id=account_id,

@@ -2924,6 +2924,7 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     charge_type = database.Column(database.String(30), nullable=False, default="charge")
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    exchange_rate = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
     allocation_method = database.Column(database.String(30), nullable=True)
     accounting_treatment = database.Column(database.String(50), nullable=False, default="capitalizable_inventory_cost")
     account_id = database.Column(
