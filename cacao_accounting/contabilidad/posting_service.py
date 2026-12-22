@@ -2126,12 +2126,24 @@ def _remaining_receipt_landed_costs(layer: StockValuationLayer, posting_date: da
         .distinct()
     ).scalars()
     remaining: dict[str, Decimal] = {}
+    stock_values: dict[str, Decimal] = {}
     for warehouse in warehouses:
         queue = _valuation_queue(layer.company, layer.item_code, warehouse, as_of_date=posting_date)
         amount = sum((_decimal_value(entry[3].get(str(layer.id))) for entry in queue), Decimal("0"))
         if amount:
             remaining[str(warehouse)] = amount
-    return remaining
+        value = sum((_decimal_value(entry[1]) * _decimal_value(entry[2]) for entry in queue), Decimal("0"))
+        if value > 0:
+            stock_values[str(warehouse)] = value
+    receipt_cost = _receipt_layer_landed_costs([layer]).get(str(layer.id), Decimal("0"))
+    total_value = sum(stock_values.values(), Decimal("0"))
+    original_value = abs(_decimal_value(layer.remaining_stock_value)) or abs(_decimal_value(layer.stock_value_difference))
+    if len(stock_values) <= 1 or receipt_cost <= 0 or total_value <= 0 or original_value <= 0:
+        return remaining
+    # El costo de la recepción sigue a las unidades: se reparte entre todas las
+    # bodegas con stock vigente, no solo donde la cola conserva la atribución.
+    remaining_total = receipt_cost * min(total_value / original_value, Decimal("1"))
+    return {warehouse: remaining_total * value / total_value for warehouse, value in stock_values.items()}
 
 
 def _queue_landed_cost_totals(queue: list[list]) -> dict[str, Decimal]:
@@ -4480,11 +4492,9 @@ def _create_stock_ledger_for_document_type(
 def _should_reconcile_purchase_receipt(document: PurchaseInvoice) -> bool:
     """Check if purchase receipt should be reconciled and validate it."""
     receipt_ids = _purchase_invoice_receipt_ids(document)
-    if len(receipt_ids) > 1:
-        raise PostingError(_("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."))
     if receipt_ids:
-        purchase_receipt_id = receipt_ids[0]
-        _validate_purchase_receipt_for_reconciliation(document, purchase_receipt_id)
+        for purchase_receipt_id in receipt_ids:
+            _validate_purchase_receipt_for_reconciliation(document, purchase_receipt_id)
         return True
     return bool(getattr(document, "purchase_order_id", None))
 
