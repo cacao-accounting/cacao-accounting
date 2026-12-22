@@ -52,6 +52,8 @@
             filter_sources=["#company"],
             required_filters=["company"],
             required=True,
+            initial_value_expr="header.from_warehouse",
+            initial_label_expr="header.from_warehouse",
             x_model="header.from_warehouse"
         ) }}
       </div>

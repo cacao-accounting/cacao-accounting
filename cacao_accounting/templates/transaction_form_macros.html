@@ -234,7 +234,7 @@
           locked_expr="typeof isFlowFieldLocked === 'function' && isFlowFieldLocked('currency')",
           x_model="header.currency"
       ) }}
-      <div class="invalid-feedback d-block" x-show="!header.currency" x-cloak>{{ _('La moneda transaccional es obligatoria.') }}</div>
+      <div class="invalid-feedback" :class="{'d-block': !header.currency}" x-cloak>{{ _('La moneda transaccional es obligatoria.') }}</div>
     </div>
     {% endif %}
     <div class="col-md-6">

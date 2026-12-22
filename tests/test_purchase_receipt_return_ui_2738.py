@@ -50,6 +50,7 @@ def _receipt() -> str:
                 uom="UND",
                 rate=Decimal("30"),
                 amount=Decimal("300"),
+                warehouse="BOD01",
             ),
             PurchaseReceiptItem(
                 purchase_receipt_id=receipt.id,
@@ -60,6 +61,7 @@ def _receipt() -> str:
                 uom="UND",
                 rate=Decimal("40"),
                 amount=Decimal("200"),
+                warehouse="BOD01",
             ),
         ]
     )
@@ -81,8 +83,11 @@ def test_devolucion_precarga_moneda_y_permite_cantidad_cero(entorno_contable_ais
     html = response.get_data(as_text=True)
     assert '"currency": "NIO"' in html
     assert '"transaction_currency": "NIO"' in html
+    assert '"to_warehouse": "BOD01"' in html
+    assert "initialValue: header.to_warehouse" in html
     assert '"allowZeroQty": true' in html
     assert ':min="allowZeroQty ? 0 : 0.0001"' in html
+    assert 'x-show="!header.currency"' not in html
 
     normal = client.get("/buying/purchase-receipt/new").get_data(as_text=True)
     assert '"allowZeroQty": false' in normal
@@ -109,6 +114,7 @@ def test_devolucion_precarga_moneda_y_permite_cantidad_cero(entorno_contable_ais
                 uom="UND",
                 rate=Decimal("40"),
                 amount=Decimal("200"),
+                warehouse="BOD01",
             )
         )
         database.session.commit()
@@ -117,6 +123,8 @@ def test_devolucion_precarga_moneda_y_permite_cantidad_cero(entorno_contable_ais
     edit_html = client.get(f"/buying/purchase-receipt/{draft_id}/edit").get_data(as_text=True)
     assert '"allowZeroQty": true' in edit_html
     assert '"currency": "NIO"' in edit_html
+    assert '"to_warehouse": "BOD01"' in edit_html
+    assert "initialValue: header.to_warehouse" in edit_html
 
 
 def test_hidrata_moneda_funcional_si_el_documento_no_la_tiene(entorno_contable_aislado):

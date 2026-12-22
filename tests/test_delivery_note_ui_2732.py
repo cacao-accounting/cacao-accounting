@@ -11,7 +11,7 @@ from datetime import date
 
 from sqlalchemy import select
 
-from cacao_accounting.database import DeliveryNote, NamingSeries, Party, User, database
+from cacao_accounting.database import DeliveryNote, DeliveryNoteItem, NamingSeries, Party, User, database
 
 FECHA = date(2026, 5, 15)
 
@@ -57,6 +57,20 @@ def test_edicion_precarga_serie_de_numeracion(entorno_contable_aislado):
             docstatus=0,
         )
         database.session.add(note)
+        database.session.flush()
+        database.session.add(
+            DeliveryNoteItem(
+                delivery_note_id=note.id,
+                item_code="ART01",
+                item_name="Articulo Comercial",
+                qty=FECHA.day,
+                qty_in_base_uom=FECHA.day,
+                uom="UND",
+                rate=100,
+                amount=100 * FECHA.day,
+                warehouse="BOD01",
+            )
+        )
         database.session.commit()
         admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
         note_id = str(note.id)
@@ -65,9 +79,13 @@ def test_edicion_precarga_serie_de_numeracion(entorno_contable_aislado):
     response = _authenticated_client(app, admin_id).get(f"/sales/delivery-note/{note_id}/edit")
 
     assert response.status_code == 200
-    header = _initial_header(response.get_data(as_text=True))
+    html = response.get_data(as_text=True)
+    header = _initial_header(html)
     assert header["naming_series"] == series_id
     assert header["naming_series_label"] == "REM-2732"
+    assert header["from_warehouse"] == "BOD01"
+    assert "initialValue: header.from_warehouse" in html
+    assert 'x-show="!header.currency"' not in html
 
 
 def test_edicion_hidrata_moneda_funcional_si_el_borrador_no_la_tiene(entorno_contable_aislado):

@@ -2876,6 +2876,18 @@ def _receipt_initial_header(recepcion_origen, orden_origen, company_id: str | No
     )
     header = {key: value for key, value in proposal["header"].items() if value not in (None, "")}
     header["posting_date"] = str(date.today())
+    from cacao_accounting.document_flow.repository import get_document_items
+
+    warehouse = next(
+        (
+            getattr(item, "warehouse", None)
+            for item in get_document_items(source_type, str(source.id))
+            if getattr(item, "warehouse", None)
+        ),
+        None,
+    )
+    if warehouse:
+        header["to_warehouse"] = warehouse
     return header
 
 
@@ -3136,6 +3148,7 @@ def compras_recepcion_editar(receipt_id: str):
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
             "party_label": registro.supplier_name or "",
+            "to_warehouse": next((item.warehouse for item in lineas if item.warehouse), ""),
         },
         "initialLines": [_receipt_edit_initial_line(item, line_sources[item.id], hide_source_prices) for item in lineas],
     }
