@@ -693,6 +693,8 @@ def _validate_project_edit_form(formulario: Any, proyecto: Any) -> tuple[str | N
     _validate_active_entity_submission(entity)
     if entity != proyecto.entity:
         raise ValueError(_("La compañía de un proyecto no puede cambiarse después de crearlo."))
+    if formulario.inicio.data and formulario.fin.data and formulario.fin.data < formulario.inicio.data:
+        raise ValueError(_("La fecha fin no puede ser anterior a la fecha inicio."))
     parent_id = request.form.get("parent_id") or None
     check_hierarchy_cycle(Project, proyecto.id, parent_id, entity=entity, current_entity=proyecto.entity)
 

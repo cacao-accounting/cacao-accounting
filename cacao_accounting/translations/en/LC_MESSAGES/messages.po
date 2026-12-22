@@ -30468,3 +30468,9 @@ msgstr "PDF generation is not available in this environment; check WeasyPrint an
 
 msgid "Seleccione una sola recepción por factura de compra."
 msgstr "Select a single purchase receipt per purchase invoice."
+
+msgid "Cada línea de la factura debe conservar una relación activa con su documento origen."
+msgstr "Each invoice line must keep an active relation with its source document."
+
+msgid "La fecha fin no puede ser anterior a la fecha inicio."
+msgstr "The end date cannot be earlier than the start date."
