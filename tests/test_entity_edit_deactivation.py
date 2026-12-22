@@ -150,6 +150,35 @@ def test_cloud_service_rejects_disabling_only_entity(desktop_entity_app):
         assert entity.enabled is True
 
 
+def test_cloud_service_allows_disabling_one_of_two_entities(desktop_entity_app):
+    """#2757: con dos compañías activas se permite desactivar una, no la última."""
+    app, _, _, _ = desktop_entity_app
+    app.config["MODO_ESCRITORIO"] = False
+    with app.app_context():
+        from cacao_accounting.contabilidad.services import _validate_entity_can_be_deactivated
+
+        database.session.add(
+            Entity(
+                code="C002",
+                company_name="Compañía Dos",
+                name="Dos",
+                tax_id="J-SEGUNDA",
+                currency="NIO",
+                enabled=True,
+                status="inactivo",
+            )
+        )
+        database.session.commit()
+
+        _validate_entity_can_be_deactivated("C001")
+
+        segunda = database.session.execute(database.select(Entity).filter_by(code="C002")).scalar_one()
+        segunda.enabled = False
+        database.session.commit()
+        with pytest.raises(ValueError, match="única entidad activa"):
+            _validate_entity_can_be_deactivated("C001")
+
+
 def test_delete_rejects_removing_only_entity_in_desktop(desktop_entity_app):
     """#1771: la baja rechaza en Desktop antes de tocar filas de evidencia, no por dependencias."""
     app, username, password, original_tax_id = desktop_entity_app

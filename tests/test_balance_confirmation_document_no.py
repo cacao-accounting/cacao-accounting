@@ -76,3 +76,26 @@ def test_confirmaciones_consecutivas_no_repiten_numero(confirmation_scene, monke
         assert primera.document_no == f"CONF-{primera.id.upper()}"
         assert segunda.document_no == f"CONF-{segunda.id.upper()}"
         assert primera.document_no != segunda.document_no
+
+
+def test_numero_de_confirmacion_no_se_reescribe_despues_del_alta(confirmation_scene):
+    """#2756: la autorización de alta no deja reescribible el número visible."""
+    application, party_id = confirmation_scene
+    with application.app_context():
+        application.config["MODO_ESCRITORIO"] = False
+        application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+        confirmation = create_balance_confirmation(
+            "cacao", party_id, "customer", date(2026, 5, 15), ["cliente@example.com"], None
+        )
+        database.session.commit()
+        identificador = confirmation.id
+        numero_original = confirmation.document_no
+
+        confirmation.document_no = "CONF-MANIPULADO"
+        with pytest.raises(ValueError, match="inmutable"):
+            database.session.flush()
+        database.session.rollback()
+
+        persisted = database.session.get(type(confirmation), identificador)
+        assert persisted is not None
+        assert persisted.document_no == numero_original
