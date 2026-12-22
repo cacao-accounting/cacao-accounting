@@ -5593,6 +5593,10 @@ def _reopen_petty_cash_replenishment_for_cancelled_payment(payment: PaymentEntry
         replenishment.bank_account_id = None
         replenishment.bank_debit_note_id = None
         replenishment.replenished_by = None
+        # El flush debe ocurrir dentro del contexto que autoriza la transición:
+        # el guard de inmutabilidad evalúa los cambios al vaciar la sesión y el
+        # commit del llamador ya no tendría la autorización activa.
+        database.session.flush()
 
 
 def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
