@@ -93,6 +93,7 @@ from cacao_accounting.fiscal_persistence_service import (
 
 from cacao_accounting.inventario.service import convert_item_qty
 from cacao_accounting.inventario.service import InsufficientStockError
+from cacao_accounting.inventario.service import transaction_form_item_catalog
 
 from cacao_accounting.list_filters import apply_list_filters
 from cacao_accounting.runtime_mode import is_desktop_mode
@@ -3687,17 +3688,7 @@ def _sales_invoice_sources_and_type(formulario) -> dict[str, Any]:
 
 def _sales_invoice_catalogs() -> tuple[list[dict[str, str | None]], list[dict[str, str]]]:
     """Load sales invoice catalogs with batch/serial controls for the transaction grid."""
-    items = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items = transaction_form_item_catalog()
     uoms = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     return items, uoms
 

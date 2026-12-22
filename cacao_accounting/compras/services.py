@@ -3808,21 +3808,9 @@ def _purchase_invoice_sources(
 
 def _purchase_invoice_catalogs() -> tuple[list[dict[str, str | None]], list[dict[str, str]]]:
     """Load the catalogs reused by purchase invoices."""
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-            "weight": str(item.weight) if item.weight is not None else None,
-            "weight_uom": item.weight_uom,
-            "volume": str(item.volume) if item.volume is not None else None,
-            "volume_uom": item.volume_uom,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     return items_disponibles, uoms_disponibles
 

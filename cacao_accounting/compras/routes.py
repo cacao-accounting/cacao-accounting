@@ -2844,18 +2844,9 @@ def _receipt_catalogs(
 ) -> tuple[list[dict[str, object]], list[dict[str, str]], list[dict[str, str]]]:
     """Load the item, UOM and warehouse catalogs for the receipt form."""
     from cacao_accounting.database import Warehouse
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     # INV-03: Filtrar almacenes por compañía usando WarehouseCompanyAccount
     bodegas_disponibles = [
@@ -3095,17 +3086,9 @@ def compras_recepcion_editar(receipt_id: str):
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
     formulario.naming_series.choices = _series_choices("purchase_receipt", selected_company)
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     # INV-03: Filtrar almacenes por compañía usando WarehouseCompanyAccount
     bodegas_disponibles = [
@@ -3619,17 +3602,9 @@ def compras_factura_compra_editar(invoice_id: str):
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
     formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
-    items_disponibles = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":

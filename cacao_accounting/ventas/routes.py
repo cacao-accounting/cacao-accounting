@@ -23,8 +23,6 @@ from cacao_accounting.database import (
     DeliveryNote,
     DeliveryNoteItem,
     DocumentRelation,
-    Item,
-    ItemUOMConversion,
     Party,
     SalesInvoice,
     SalesInvoiceItem,
@@ -179,41 +177,13 @@ ventas = Blueprint("ventas", __name__, template_folder="templates")
 def _item_catalog_for_transaction_form() -> list[dict[str, Any]]:
     """Catalogo de items con UOM permitidas, factores y trazabilidad.
 
-    #1624: el formulario necesita las UOM comerciales del articulo para no
-    reemplazar una unidad valida por la base conservando la cantidad. Los
-    catalogos que solo enviaban code/name/uom perdian esa informacion.
+    #1624/#2721: el formulario necesita las UOM comerciales del articulo para
+    no reemplazar una unidad valida por la base conservando la cantidad. La
+    fuente unica vive en ``transaction_form_item_catalog``.
     """
-    items = database.session.execute(database.select(Item)).scalars().all()
-    item_codes = [item.code for item in items]
-    conversions = (
-        database.session.execute(database.select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes)))
-        .scalars()
-        .all()
-        if item_codes
-        else []
-    )
-    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
-    for conversion in conversions:
-        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    catalog: list[dict[str, Any]] = []
-    for item in items:
-        factors = {item.default_uom: "1"} if item.default_uom else {}
-        for conversion in conversions_by_item.get(item.code, []):
-            factors[conversion.from_uom] = str(conversion.conversion_factor)
-        catalog.append(
-            {
-                "code": item.code,
-                "name": item.name,
-                "uom": item.default_uom,
-                "allowed_uoms": list(factors),
-                "uom_factors": factors,
-                "has_batch": item.has_batch,
-                "has_serial_no": item.has_serial_no,
-                "has_expiry_date": item.has_expiry_date,
-            }
-        )
-    return catalog
+    return transaction_form_item_catalog()
 
 
 VENTAS_CLIENTE_NUEVO_TEMPLATE = "ventas/cliente_nuevo.html"
@@ -292,18 +262,9 @@ def _delivery_note_catalogs(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Load item, unit, and warehouse selectors for a delivery note."""
     from cacao_accounting.database import Warehouse
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    items = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items = transaction_form_item_catalog()
     uoms = [{"code": uom.code, "name": uom.name} for (uom,) in database.session.execute(database.select(UOM)).all()]
     warehouses = [
         {"code": warehouse.code, "name": warehouse.name}

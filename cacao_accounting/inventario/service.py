@@ -869,14 +869,29 @@ def _aplica_campos_item(
 
 
 def _reemplaza_conversiones_uom(item: Item, resolved_uom_rows: list[ItemUOMRow], default_uom: str) -> None:
-    """Reemplaza por completo las conversiones UOM del item."""
-    for old in database.session.execute(select(ItemUOMConversion).filter_by(item_code=item.code)).scalars():
-        database.session.delete(old)
-    for uom_row in resolved_uom_rows:
+    """Sincroniza las conversiones UOM del item sin borrar y reinsertar las vigentes.
+
+    Borrar e insertar la misma clave en un solo flush viola la restricción única
+    ``item_uom_conversion(item_code, from_uom)`` porque el INSERT se ejecuta
+    antes del DELETE (#2721). Las filas conservadas se actualizan en su lugar.
+    """
+    existentes = {
+        conversion.from_uom: conversion
+        for conversion in database.session.execute(select(ItemUOMConversion).filter_by(item_code=item.code)).scalars()
+    }
+    propuestas = {uom_row.uom_code: uom_row for uom_row in resolved_uom_rows if uom_row.uom_code}
+    for from_uom, conversion in existentes.items():
+        uom_row = propuestas.pop(from_uom, None)
+        if uom_row is None:
+            database.session.delete(conversion)
+            continue
+        conversion.to_uom = default_uom
+        conversion.conversion_factor = uom_row.conversion_factor
+    for from_uom, uom_row in propuestas.items():
         database.session.add(
             ItemUOMConversion(
                 item_code=item.code,
-                from_uom=uom_row.uom_code,
+                from_uom=from_uom,
                 to_uom=default_uom,
                 conversion_factor=uom_row.conversion_factor,
             )
@@ -952,6 +967,49 @@ def list_item_uom_conversions(item_code: str) -> list[ItemUOMConversion]:
     """Lista las conversiones UOM configuradas para un item."""
     query = select(ItemUOMConversion).filter_by(item_code=item_code).order_by(ItemUOMConversion.from_uom)
     return list(database.session.execute(query).scalars().all())
+
+
+def transaction_form_item_catalog() -> list[dict[str, Any]]:
+    """Catálogo de artículos para las grillas de transacción.
+
+    Expone la UOM base, cada UOM con conversión configurada y sus factores,
+    además de los flags de trazabilidad. Los formularios que solo enviaban
+    ``code/name/uom`` reemplazaban la unidad comercial elegida por la base
+    (#1624, #2721): una sola fuente evita que los catálogos diverjan.
+    """
+    items = database.session.execute(select(Item)).scalars().all()
+    item_codes = [item.code for item in items]
+    conversions = (
+        database.session.execute(select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes))).scalars().all()
+        if item_codes
+        else []
+    )
+    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
+    for conversion in conversions:
+        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+
+    catalog: list[dict[str, Any]] = []
+    for item in items:
+        factors: dict[str, str] = {item.default_uom: "1"} if item.default_uom else {}
+        for conversion in conversions_by_item.get(item.code, []):
+            factors[conversion.from_uom] = str(conversion.conversion_factor)
+        catalog.append(
+            {
+                "code": item.code,
+                "name": item.name,
+                "uom": item.default_uom,
+                "allowed_uoms": list(factors),
+                "uom_factors": factors,
+                "has_batch": item.has_batch,
+                "has_serial_no": item.has_serial_no,
+                "has_expiry_date": item.has_expiry_date,
+                "weight": str(item.weight) if item.weight is not None else None,
+                "weight_uom": item.weight_uom,
+                "volume": str(item.volume) if item.volume is not None else None,
+                "volume_uom": item.volume_uom,
+            }
+        )
+    return catalog
 
 
 def parse_item_uom_rows(form: Mapping[str, Any]) -> list[ItemUOMRow]:
