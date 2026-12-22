@@ -137,10 +137,10 @@ def test_alta_pedido_guarda_lineas_despues_de_hueco(app, entorno_contable, authe
 
 
 def test_plantilla_del_formulario_exige_cantidad_minima_positiva():
-    """La macro del formulario declara min="0.0001" en el campo de cantidad (defensa en cliente)."""
+    """La macro del formulario fija 0.0001 como mínimo salvo líneas excluibles."""
     plantilla = Path(cacao_accounting.__file__).parent / "templates" / "transaction_form_macros.html"
     contenido = plantilla.read_text(encoding="utf-8")
     posicion = contenido.index("column.field === 'qty'")
     segmento_cantidad = contenido[posicion : posicion + 400]
     assert ":name=\"'qty_' + index\"" in segmento_cantidad
-    assert 'min="0.0001"' in segmento_cantidad
+    assert ':min="allowZeroQty ? 0 : 0.0001"' in segmento_cantidad
