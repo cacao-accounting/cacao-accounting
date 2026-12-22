@@ -22,6 +22,7 @@ from cacao_accounting.database import (
     PaymentEntry,
     PaymentReference,
     PurchaseInvoice,
+    SalesInvoice,
     database,
 )
 from cacao_accounting.document_flow.payment import compute_payment_unallocated_amount
@@ -103,6 +104,45 @@ def _purchase_credit_note(payment: PaymentEntry, document_no: str) -> PurchaseIn
             party_type="supplier",
             party_id=payment.party_id,
             document_type="purchase_credit_note",
+            document_id=str(note.id),
+            document_no=document_no,
+            posting_date=FECHA,
+            event_type="opening",
+            currency="NIO",
+            document_amount=Decimal("-100"),
+        )
+    )
+    database.session.flush()
+    return note
+
+
+def _sales_credit_note(payment: PaymentEntry, document_no: str) -> SalesInvoice:
+    """Crea una nota de crédito de venta abierta por 100 NIO."""
+    note = SalesInvoice(
+        company="cacao",
+        customer_id=payment.party_id,
+        document_type="sales_credit_note",
+        document_no=document_no,
+        posting_date=FECHA,
+        docstatus=1,
+        is_return=True,
+        total=Decimal("100"),
+        grand_total=Decimal("100"),
+        base_total=Decimal("100"),
+        base_grand_total=Decimal("100"),
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+    )
+    database.session.add(note)
+    database.session.flush()
+    database.session.add(
+        ARAPLedgerEntry(
+            company="cacao",
+            ledger_type="AR",
+            party_type="customer",
+            party_id=payment.party_id,
+            document_type="sales_credit_note",
             document_id=str(note.id),
             document_no=document_no,
             posting_date=FECHA,
@@ -230,3 +270,35 @@ def test_reembolso_de_proveedor_se_aplica_a_nota_de_credito(entorno_contable_ais
             )
         ).scalar_one()
         assert relation.amount == Decimal("100")
+
+
+def test_reembolso_a_cliente_se_aplica_a_nota_de_credito(entorno_contable_aislado):
+    """El reembolso a cliente consume la nota de crédito de venta abierta."""
+    from cacao_accounting.document_flow.payment import apply_payment_reconciliation
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        payment = _payment("pay", "customer", Decimal("100"))
+        note = _sales_credit_note(payment, "NCV-2713")
+        database.session.commit()
+
+        apply_payment_reconciliation(
+            company="cacao",
+            party_type="customer",
+            party_id=payment.party_id,
+            allocation_date=FECHA,
+            lines=[
+                {
+                    "payment_id": payment.id,
+                    "flow_source_type": "sales_credit_note",
+                    "reference_id": note.id,
+                    "allocated_amount": "100",
+                    "payment_amount": "100",
+                }
+            ],
+        )
+        database.session.commit()
+
+        assert compute_payment_unallocated_amount(payment) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("payment_entry", str(payment.id)) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", str(note.id)) == Decimal("0")
