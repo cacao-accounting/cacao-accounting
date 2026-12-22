@@ -2982,6 +2982,89 @@ def _persist_landed_cost_allocation_record(
     )
 
 
+def _consume_outgoing_layers(
+    document: Any,
+    line: Any,
+    warehouse: str,
+    qty_change: Decimal,
+    valuation_rate: Decimal,
+    value_change: Decimal,
+) -> tuple[Decimal, Decimal, Any, str | None]:
+    """Consume capas para una salida y resuelve su costo publicado.
+
+    Sin capas suficientes se usa la tasa de respaldo cuando el artículo
+    admite stock negativo; de lo contrario la salida se rechaza. Devuelve la
+    tasa, el valor, las capas consumidas y la capa origen fijada.
+    """
+    item = _stock_item_for(line)
+    consumed_layers = None
+    source_layer_id = None
+    try:
+        cost_amount, cost_rate, consumed_source_layer, consumed_layers = _consume_stock_valuation_layers(
+            company=document.company,
+            item_code=line.item_code,
+            warehouse=warehouse,
+            quantity=abs(qty_change),
+            batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
+        )
+        source_layer_id = consumed_source_layer
+        valuation_rate = quantize_scale(cost_rate, 9)
+        value_change = -cost_amount
+        line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
+        line._consumed_layers = consumed_layers
+    except PostingError:
+        if not item.allow_negative_stock:
+            raise PostingError(_negative_stock_message(item.name, warehouse))
+        cost_rate = _consume_available_layers_for_negative_stock(
+            company=document.company,
+            item_code=line.item_code,
+            warehouse=warehouse,
+            total_qty=abs(qty_change),
+            fallback_rate=_line_rate(line),
+            batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
+        )
+        cost_amount = cost_rate * abs(qty_change)
+        line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
+        valuation_rate = quantize_scale(cost_rate, 9)
+        value_change = -cost_amount
+        consumed_layers = []
+        line._consumed_layers = consumed_layers
+    return valuation_rate, value_change, consumed_layers, source_layer_id
+
+
+def _reject_backdated_stock_movement(document: Any, item_code: str, warehouse: str) -> None:
+    """Rechaza un movimiento anterior a otro ya contabilizado (#2701).
+
+    El kardex es append-only: un movimiento retroactivo no puede recalcular los
+    snapshots ni el costo de salidas ya publicadas. La historia se congela
+    cerrando el período contable, no reescribiendo evidencia.
+    """
+    posting_date = getattr(document, "posting_date", None)
+    company = getattr(document, "company", None)
+    if posting_date is None or not company or not item_code:
+        return
+    later_movement = database.session.execute(
+        select(StockLedgerEntry.id)
+        .where(
+            StockLedgerEntry.company == company,
+            StockLedgerEntry.item_code == item_code,
+            StockLedgerEntry.warehouse == warehouse,
+            StockLedgerEntry.is_cancelled.is_(False),
+            StockLedgerEntry.posting_date > posting_date,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if later_movement is not None:
+        raise PostingError(
+            _(
+                "No se puede registrar un movimiento de inventario con fecha anterior a movimientos ya "
+                "contabilizados; use la fecha vigente o cierre el período."
+            )
+        )
+
+
 def _create_stock_movement(
     *,
     document: Any,
@@ -2999,6 +3082,7 @@ def _create_stock_movement(
 
     if not warehouse:
         raise PostingError(_ERROR_INVENTARIO_REQUIERE_ALMACEN)
+    _reject_backdated_stock_movement(document, str(getattr(line, "item_code", "") or ""), warehouse)
     # La tasa es un snapshot de la columna Numeric(20, 9): se cuantiza en la
     # frontera de persistencia sin alterar el valor ni el costo consumido.
     valuation_rate = quantize_scale(_decimal_value(valuation_rate), 9)
@@ -3021,39 +3105,9 @@ def _create_stock_movement(
     # no la actualizacion de StockBin. Ver docstring de _upsert_stock_bin.
     consumed_layers = None
     if qty_change < 0 and not _skip_layer_consumption:
-        item = _stock_item_for(line)
-        try:
-            cost_amount, cost_rate, consumed_source_layer, consumed_layers = _consume_stock_valuation_layers(
-                company=document.company,
-                item_code=line.item_code,
-                warehouse=warehouse,
-                quantity=abs(qty_change),
-                batch_id=getattr(line, "batch_id", None),
-                as_of_date=getattr(document, "posting_date", None),
-            )
-            source_layer_id = consumed_source_layer
-            valuation_rate = quantize_scale(cost_rate, 9)
-            value_change = -cost_amount
-            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
-            line._consumed_layers = consumed_layers
-        except PostingError:
-            if not item.allow_negative_stock:
-                raise PostingError(_negative_stock_message(item.name, warehouse))
-            cost_rate = _consume_available_layers_for_negative_stock(
-                company=document.company,
-                item_code=line.item_code,
-                warehouse=warehouse,
-                total_qty=abs(qty_change),
-                fallback_rate=_line_rate(line),
-                batch_id=getattr(line, "batch_id", None),
-                as_of_date=getattr(document, "posting_date", None),
-            )
-            cost_amount = cost_rate * abs(qty_change)
-            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
-            valuation_rate = quantize_scale(cost_rate, 9)
-            value_change = -cost_amount
-            consumed_layers = []
-            line._consumed_layers = consumed_layers
+        valuation_rate, value_change, consumed_layers, source_layer_id = _consume_outgoing_layers(
+            document, line, warehouse, qty_change, valuation_rate, value_change
+        )
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
     if qty_change > 0 and getattr(document, "purpose", "") == "material_transfer":
@@ -3295,6 +3349,7 @@ def _create_stock_reconciliation_movement(document: StockEntry, line: StockEntry
     from cacao_accounting.inventario.service import update_serial_state
 
     warehouse = _reconciliation_warehouse(document, line)
+    _reject_backdated_stock_movement(document, str(getattr(line, "item_code", "") or ""), warehouse)
     snapshot = _reconciliation_snapshot(document, line, warehouse)
     if snapshot is None:
         return None
