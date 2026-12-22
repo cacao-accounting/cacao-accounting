@@ -764,9 +764,18 @@ def _assert_ledger_balances(ledger_entries: list[GLEntry]) -> None:
 
 
 def _build_currency_groups(ledger_entries: list[GLEntry]) -> dict[str, list[GLEntry]]:
-    """Group ledger entries by account currency."""
+    """Group ledger entries by account currency.
+
+    Las líneas de redondeo son el ajuste del libro en su moneda funcional, no
+    un movimiento de la moneda de transacción: se excluyen del grupo para no
+    partir en dos lados una pata que en origen es de un solo lado (p. ej. fondo
+    NIO 100 con banco USD 2,70 y redondeo NIO 0,10). El balance por libro sigue
+    incluyéndolas y se valida aparte.
+    """
     currency_groups: dict[str, list[GLEntry]] = {}
     for entry in ledger_entries:
+        if entry.reference_type == ROUNDING_REFERENCE:
+            continue
         curr = getattr(entry, "account_currency", None)
         if curr is not None:
             currency_groups.setdefault(curr, []).append(entry)
@@ -827,6 +836,9 @@ def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currenc
     return quantize_money(amount * exchange_rate, decimals)
 
 
+ROUNDING_REFERENCE = "rounding_adjustment"
+
+
 def resolve_rounding_account_id(company: str) -> str | None:
     """Return the configured rounding account for a company, if any."""
     defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalar_one_or_none()
@@ -878,6 +890,7 @@ def create_book_currency_rounding_entry(
             debit_in_account_currency=amount if is_debit else None,
             credit_in_account_currency=None if is_debit else amount,
             exchange_rate=Decimal("1"),
+            reference_type=ROUNDING_REFERENCE,
             entry_remarks=remarks or _("Ajuste de redondeo"),
         ),
     )
@@ -6321,28 +6334,28 @@ def _create_gl_reversals(
             exchange_rate=entry.exchange_rate,
             document_remarks=getattr(document, "remarks", None),
         )
-        reversals.append(
-            _create_gl_entry(
-                context=context,
-                params=GLEntryParams(
-                    account_id=entry.account_id,
-                    debit=_decimal_value(entry.credit),
-                    credit=_decimal_value(entry.debit),
-                    debit_in_account_currency=entry.credit_in_account_currency,
-                    credit_in_account_currency=entry.debit_in_account_currency,
-                    party_type=entry.party_type,
-                    party_id=entry.party_id,
-                    cost_center_code=entry.cost_center_code,
-                    unit_code=entry.unit_code,
-                    project_code=entry.project_code,
-                    bank_account_id=entry.bank_account_id,
-                    entry_remarks="Reversion " + (entry.remarks or ""),
-                    is_reversal=True,
-                    reversal_of=entry.id,
-                    is_fiscal_year_closing=entry.is_fiscal_year_closing,
-                ),
-            )
+        reversal = _create_gl_entry(
+            context=context,
+            params=GLEntryParams(
+                account_id=entry.account_id,
+                debit=_decimal_value(entry.credit),
+                credit=_decimal_value(entry.debit),
+                debit_in_account_currency=entry.credit_in_account_currency,
+                credit_in_account_currency=entry.debit_in_account_currency,
+                party_type=entry.party_type,
+                party_id=entry.party_id,
+                cost_center_code=entry.cost_center_code,
+                unit_code=entry.unit_code,
+                project_code=entry.project_code,
+                bank_account_id=entry.bank_account_id,
+                entry_remarks="Reversion " + (entry.remarks or ""),
+                is_reversal=True,
+                reversal_of=entry.id,
+                is_fiscal_year_closing=entry.is_fiscal_year_closing,
+                reference_type=entry.reference_type if entry.reference_type == ROUNDING_REFERENCE else None,
+            ),
         )
+        reversals.append(reversal)
         entry.is_cancelled = True
     return reversals
 

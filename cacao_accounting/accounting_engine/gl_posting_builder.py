@@ -20,6 +20,7 @@ from cacao_accounting.contabilidad.posting import (
     _lookup_exchange_rate,
 )
 from cacao_accounting.contabilidad.posting_service import (
+    ROUNDING_REFERENCE,
     LedgerContext,
     create_book_currency_rounding_entry,
     resolve_rounding_account_id,
@@ -187,7 +188,7 @@ def _gl_entry_from_line(
         LedgerContext,
         replace(persistence_context, transaction_currency=source_currency),
     )
-    return _create_gl_entry(  # type: ignore[misc]
+    entry = _create_gl_entry(  # type: ignore[misc]
         context=line_context,
         params=GLEntryParams(
             account_id=account_id,
@@ -205,9 +206,10 @@ def _gl_entry_from_line(
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
             is_internal_fx_difference=line.is_internal_fx_difference,
-            reference_type=line.reference_type,
+            reference_type=ROUNDING_REFERENCE if line.is_rounding_difference else line.reference_type,
         ),
     )
+    return entry
 
 
 def _validate_rounding_account(account_id: str, company: str) -> None:
