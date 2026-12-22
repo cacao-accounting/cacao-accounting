@@ -469,7 +469,7 @@ def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping
             tax_template_id=_submitted_row_value(values, "tax_template_id", index),
             default_tax_rule_id=_submitted_row_value(values, "default_tax_rule_id", index),
             default_price_list_id=_row_value(fields["default_price_list_id"], index) or None,
-            payment_terms_id=_row_value(fields["payment_terms_id"], index) or None,
+            payment_terms_id=_submitted_row_value(values, "payment_terms_id", index),
             allow_purchase_invoice_without_order=allow_without_order,
             allow_purchase_invoice_without_receipt=allow_without_receipt,
         )
@@ -610,7 +610,6 @@ def upsert_party_company_settings(
     default_price_list_id = params.default_price_list_id if role == "customer" else None
     if default_price_list_id:
         _validate_price_list(company, default_price_list_id, role)
-    _validate_payment_terms(params.payment_terms_id)
 
     company_party = _party_company_record(party_id, company)
     if company_party is None:
@@ -628,7 +627,6 @@ def upsert_party_company_settings(
         company_party.tax_template_id = params.tax_template_id or None
     if params.default_tax_rule_id is not None or is_new:
         company_party.default_tax_rule_id = params.default_tax_rule_id or None
-    company_party.payment_terms_id = params.payment_terms_id or None
     # #1725: el formulario de proveedor no edita la lista de ventas del rol
     # cliente; en un tercero dual la configuración de proveedor debe conservarla.
     if role == "customer":
