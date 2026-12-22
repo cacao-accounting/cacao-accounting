@@ -47,6 +47,7 @@ _ACTOR: ContextVar[tuple[str | None, str] | None] = ContextVar("icfr_actor", def
 _USER_COMPANY_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_user_company_access_transition", default=frozenset()
 )
+_ROLE_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_role_access_transition", default=frozenset())
 _APPROVAL_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_approval_transition", default=frozenset())
 _FLOW_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_flow_transition", default=frozenset())
 _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
@@ -285,6 +286,21 @@ def user_company_access_transition(*assignments: UserCompanyAccess) -> Iterator[
         yield
     finally:
         _USER_COMPANY_ACCESS_TRANSITION.reset(token)
+
+
+@contextmanager
+def role_access_transition(*permissions: Any) -> Iterator[None]:
+    """Authorize deletion of exact persisted role-permission rows during replacement."""
+    from cacao_accounting.database import RolesAccess
+
+    if any(not isinstance(row, RolesAccess) or not inspect(row).persistent for row in permissions):
+        raise ValueError("A role-access transition requires persisted RolesAccess rows")
+    allowed = _ROLE_ACCESS_TRANSITION.get().union(id(row) for row in permissions)
+    token = _ROLE_ACCESS_TRANSITION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _ROLE_ACCESS_TRANSITION.reset(token)
 
 
 @contextmanager
@@ -1221,6 +1237,7 @@ def _clear_transaction_posted_documents(session: Session, transaction: Any) -> N
     """Clear posting allowances after the outer database transaction ends."""
     if transaction.parent is None:
         session.info.pop(_POSTED_DOCUMENTS_IN_TRANSACTION, None)
+        session.info.pop("icfr_balance_confirmation_creation_ids", None)
 
 
 def _posted_in_current_transaction(session: Session, target: Any) -> bool:
@@ -1244,6 +1261,8 @@ def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
         return
     if isinstance(target, UserCompanyAccess) and id(target) in _USER_COMPANY_ACCESS_TRANSITION.get():
         return
+    if target.__table__.name == "roles_access" and id(target) in _ROLE_ACCESS_TRANSITION.get():
+        return
     raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
@@ -1259,6 +1278,9 @@ def _guard_authorized_transition(target: Any, table: str, changed: set[str]) -> 
 
 def _guard_balance_confirmation_flush(session: Session, target: Any, changed: set[str], deleted: bool) -> None:
     """Preserve confirmation snapshots and allow a single authorized response."""
+    creation_ids = session.info.get("icfr_balance_confirmation_creation_ids", set())
+    if not deleted and changed == {"document_no"} and str(target.id) in creation_ids:
+        return
     if deleted or changed.intersection(BALANCE_CONFIRMATION_SNAPSHOT_FIELDS):
         raise ValueError(_("La evidencia de confirmación de saldos es inmutable."))
     response_fields_changed = bool(changed.intersection(BALANCE_CONFIRMATION_RESPONSE_FIELDS))

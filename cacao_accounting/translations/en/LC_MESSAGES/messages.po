@@ -17840,6 +17840,9 @@ msgstr "The specified entity is inactive."
 msgid "No se puede desactivar la única entidad activa en modo escritorio."
 msgstr "You cannot deactivate the only active entity in desktop mode."
 
+msgid "No se puede desactivar la Ãºnica entidad activa."
+msgstr "You cannot deactivate the only active entity."
+
 #: cacao_accounting/contabilidad/services.py:276
 #: cacao_accounting/contabilidad/services.py:292
 msgid "La cuenta padre indicada no existe para la entidad seleccionada."

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -337,6 +339,38 @@ def test_edicion_admin_normaliza_el_correo_guardado():
         with application.app_context():
             edited = database.session.get(User, "editable")
             assert edited is not None and edited.e_mail == "edit.user@example.com"
+    finally:
+        _close_app(application)
+
+
+def test_edicion_admin_precarga_usuario_y_guarda_otros_cambios():
+    """#2755: the username field is populated from User.user on GET and remains valid on POST."""
+    application = _create_app()
+    try:
+        _create_user(application, user_id="editable", username="editable", email=None)
+        client = _admin_client(application)
+
+        page = client.get("/settings/users/editable/edit")
+        assert page.status_code == 200
+        username_input = re.search(r'<input[^>]*name="usuario"[^>]*>', page.get_data(as_text=True))
+        assert username_input is not None and 'value="editable"' in username_input.group(0)
+
+        response = client.post(
+            "/settings/users/editable/edit",
+            data={
+                "usuario": "editable",
+                "phone": "555-0199",
+                "classification": "system",
+                "active": "y",
+                "guardar_usuario": "Actualizar Usuario",
+            },
+        )
+        assert response.status_code == 302
+        with application.app_context():
+            edited = database.session.get(User, "editable")
+            assert edited is not None
+            assert edited.user == "editable"
+            assert edited.phone == "555-0199"
     finally:
         _close_app(application)
 

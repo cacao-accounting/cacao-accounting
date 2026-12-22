@@ -1,4 +1,4 @@
-"""#1771/#2231: no permite desactivar la única entidad en modo Desktop."""
+"""#1771/#2231/#2757: no permite dejar el sistema sin entidades activas."""
 
 from __future__ import annotations
 
@@ -129,12 +129,25 @@ def test_set_inactive_rejects_disabling_only_entity_in_desktop(desktop_entity_ap
 
     assert response.status_code == 302
     assert "/accounting/entity/C001" in (response.headers.get("Location") or "")
-    assert any("modo escritorio" in aviso.lower() for aviso in avisos), avisos
+    assert any("única entidad activa" in aviso.lower() for aviso in avisos), avisos
 
     with app.app_context():
         entity = database.session.execute(database.select(Entity).filter_by(code="C001")).scalar_one()
         assert entity.enabled is True
         assert entity.status == "default"
+
+
+def test_cloud_service_rejects_disabling_only_entity(desktop_entity_app):
+    """#2757: Cloud also preserves one enabled company so administrators retain recovery access."""
+    app, _, _, _ = desktop_entity_app
+    app.config["MODO_ESCRITORIO"] = False
+    with app.app_context():
+        from cacao_accounting.contabilidad.services import _validate_entity_can_be_deactivated
+
+        with pytest.raises(ValueError, match="única entidad activa"):
+            _validate_entity_can_be_deactivated("C001")
+        entity = database.session.execute(database.select(Entity).filter_by(code="C001")).scalar_one()
+        assert entity.enabled is True
 
 
 def test_delete_rejects_removing_only_entity_in_desktop(desktop_entity_app):
