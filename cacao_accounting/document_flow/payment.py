@@ -1777,6 +1777,17 @@ def _persist_reconciliation_allocation(
             allocation_date=allocation_ctx.allocation_date,
             reference_type=flow_source_type,
         )
+        # #2704: la aplicación del anticipo mueve el subledger; su neteo en GL
+        # debe publicarse en la misma transacción para que la guarda AR/AP-GL
+        # compare ambos lados ya conciliados.
+        _settle_advance_for_reconciliation(
+            payment=payment,
+            document=document,
+            flow_source_type=flow_source_type,
+            amount=allocation_line.document_amount,
+            payment_amount=allocation_line.source_amount,
+            allocation_date=allocation_ctx.allocation_date,
+        )
         from cacao_accounting.contabilidad.posting_service import _validate_arap_gl_transition
 
         _validate_arap_gl_transition(payment, as_of_date=allocation_ctx.allocation_date)
@@ -2144,6 +2155,36 @@ def apply_advance_to_invoice(
     return reference
 
 
+def _settle_advance_for_reconciliation(
+    *,
+    payment: PaymentEntry,
+    document: Any,
+    flow_source_type: str,
+    amount: Decimal,
+    payment_amount: Decimal,
+    allocation_date: date,
+) -> None:
+    """Publica el neteo GL cuando la conciliación aplica un anticipo (#2704).
+
+    La conciliación ya creó la referencia del subledger; aquí solo se completa
+    la pata contable usando la misma lógica del flujo de anticipos, sin crear
+    una segunda referencia.
+    """
+    if not getattr(payment, "is_advance", False):
+        return
+    reference_type = normalize_doctype(flow_source_type)
+    if reference_type not in {"purchase_invoice", "sales_invoice"}:
+        return
+    _maybe_settle_advance_against_invoice(
+        payment,
+        document,
+        reference_type,
+        amount,
+        allocation_date,
+        payment_amount=payment_amount,
+    )
+
+
 def _maybe_settle_advance_against_invoice(
     payment: PaymentEntry,
     invoice: SalesInvoice | PurchaseInvoice,
@@ -2208,7 +2249,6 @@ def _post_advance_settlement_journal(
     exchange_loss_account_id: str | None,
 ) -> None:
     """Crea y publica el asiento de neteo de anticipo contra factura."""
-    from cacao_accounting.contabilidad.posting import post_comprobante_contable
     from cacao_accounting.document_identifiers import IdentifierConfigurationError, assign_document_identifier
 
     books = list(
@@ -2225,7 +2265,9 @@ def _post_advance_settlement_journal(
         reference=payment.document_no or payment.id,
         memo="Neteo de anticipo contra factura",
         status="draft",
-        voucher_type="journal_entry",
+        # Identifica el neteo ante el dispatcher de posting: es un comprobante
+        # interno que no debe volver a mover el subledger AR/AP (#2704).
+        voucher_type="advance_settlement",
         book_codes=json.dumps([book.code for book in books]) if books else None,
         transaction_currency=payment.transaction_currency or invoice.transaction_currency,
         base_currency=payment.base_currency or invoice.base_currency,
@@ -2259,9 +2301,10 @@ def _post_advance_settlement_journal(
         exchange_loss_account_id=exchange_loss_account_id,
     )
     from cacao_accounting.approval_engine import approved_child_execution
+    from cacao_accounting.contabilidad.posting_service import post_document_to_gl
 
     with approved_child_execution(payment, journal, "journal_entry"):
-        post_comprobante_contable(journal, ledger_code=[book.code for book in books] or None)  # type: ignore[misc]
+        post_document_to_gl(journal, ledger_code=[book.code for book in books] or None)
     journal.status = "submitted"
     database.session.add(journal)
     from cacao_accounting.document_flow.service import create_document_relation

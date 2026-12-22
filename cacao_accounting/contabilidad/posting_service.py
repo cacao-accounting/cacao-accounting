@@ -5910,6 +5910,11 @@ def _post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> None:
         # #1512: el saldo de las facturas se refresca después de aplicar el
         # pago al subledger; hacerlo antes descontaba dos veces la referencia.
         _refresh_referenced_outstanding(document)
+    elif isinstance(document, ComprobanteContable) and getattr(document, "voucher_type", None) == "advance_settlement":
+        # #2704: el neteo de anticipo solo publica GL; la aplicación AR/AP ya
+        # la registró el flujo de conciliación y volver a moverla duplicaría
+        # el subledger.
+        return
     elif isinstance(document, ComprobanteContable):
         post_journal_ar_ap(document, entries)
     else:

@@ -36,6 +36,7 @@ from cacao_accounting.document_flow.payment import (
     apply_advance_to_invoice,
     apply_payment_reconciliation,
     compute_outstanding_amount,
+    compute_payment_unallocated_amount,
 )
 from cacao_accounting.document_flow.service import DocumentFlowError
 from cacao_accounting.internal_control_service import audit_actor
@@ -539,6 +540,107 @@ def test_neteo_multimoneda_sin_tasa_no_deja_evidencia(entorno_contable_aislado):
         assert before[:3] == ([], [], [])
         assert len(before[3]) == 4 * len(books)
         assert after == before
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_conciliacion_de_anticipo_publica_el_neteo_en_gl(request, environment_fixture):
+    """#2704: aplicar el anticipo desde conciliación debe asentar el neteo en GL."""
+    app = request.getfixturevalue(environment_fixture).app
+    with app.app_context():
+        invoice, payment, advance_account_id, books, payable_id = _prepare_purchase_invoice_and_advance()
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_payment_reconciliation(
+                company="cacao",
+                party_type="supplier",
+                party_id=payment.party_id,
+                allocation_date=date(2026, 5, 20),
+                lines=[
+                    {
+                        "payment_id": payment.id,
+                        "flow_source_type": "purchase_invoice",
+                        "reference_id": invoice.id,
+                        "allocated_amount": "100",
+                        "payment_amount": "100",
+                    }
+                ],
+            )
+        database.session.flush()
+
+        journal = database.session.execute(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).scalar_one()
+        lines = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == journal.id,
+            )
+        ).all()
+        assert len(lines) == 2 * len(books)
+        for book in books:
+            book_lines = [entry for entry in lines if entry.ledger_id == book.id]
+            payable_line = next(entry for entry in book_lines if entry.account_id == payable_id)
+            advance_line = next(entry for entry in book_lines if entry.account_id == advance_account_id)
+            assert payable_line.debit == Decimal("100")
+            assert advance_line.credit == Decimal("100")
+            assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        assert compute_payment_unallocated_amount(payment) == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    "environment_fixture",
+    ["entorno_contable_aislado", "entorno_contable_postgresql"],
+    ids=["sqlite", "postgresql"],
+)
+def test_conciliacion_de_anticipo_cliente_publica_el_neteo_en_gl(request, environment_fixture):
+    """#2704: el neteo del anticipo de cliente también se asienta en GL."""
+    app = request.getfixturevalue(environment_fixture).app
+    with app.app_context():
+        invoice, payment, advance_account_id, books, receivable_id = _prepare_usd_invoice_and_nio_advance()
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_payment_reconciliation(
+                company="cacao",
+                party_type="customer",
+                party_id=payment.party_id,
+                allocation_date=date(2026, 5, 20),
+                lines=[
+                    {
+                        "payment_id": payment.id,
+                        "flow_source_type": "sales_invoice",
+                        "reference_id": invoice.id,
+                        "allocated_amount": "100",
+                        "payment_amount": "3650",
+                        "exchange_rate": "36.5",
+                    }
+                ],
+            )
+        database.session.flush()
+
+        journal = database.session.execute(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).scalar_one()
+        lines = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == journal.id,
+            )
+        ).all()
+        assert len(lines) == 2 * len(books)
+        for book in books:
+            book_lines = [entry for entry in lines if entry.ledger_id == book.id]
+            advance_line = next(entry for entry in book_lines if entry.account_id == advance_account_id)
+            receivable_line = next(entry for entry in book_lines if entry.account_id == receivable_id)
+            assert advance_line.debit == Decimal("3650")
+            assert receivable_line.credit == Decimal("3650")
+            assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
 
 
 def test_valor_en_libros_del_anticipo_usa_su_moneda(entorno_contable):
