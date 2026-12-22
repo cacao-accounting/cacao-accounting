@@ -16,6 +16,8 @@
         payable_account_label: "",
         default_price_list_id: "",
         default_price_list_label: "",
+        payment_terms_id: "",
+        payment_terms_label: "",
         default_tax_rule_id: "",
         default_tax_rule_label: "",
         tax_template_id: "",
@@ -56,6 +58,7 @@
               {% if party_role == "customer" %}
               <th>{{ _('Lista de Precio') }}</th>
               {% endif %}
+              <th>{{ _('Condiciones de pago') }}</th>
               <th>{% if party_role == "supplier" %}{{ _('Retención al pagar') }}{% else %}{{ _('Regla Fiscal') }}{% endif %}</th>
               <th>{{ _('Plantilla de impuestos') }}</th>
               {% if party_role == "supplier" %}
@@ -219,6 +222,47 @@
                   </div>
                 </td>
                 {% endif %}
+                <td style="min-width: 16rem;">
+                  <div class="ca-smart-select" x-data='smartSelect({
+                    doctype: "payment_terms",
+                    name: "payment_terms_id",
+                    minChars: 1,
+                    initialValue: row.payment_terms_id,
+                    initialLabel: row.payment_terms_label,
+                    filters: { is_active: true },
+                    onSelect(option) {
+                      row.payment_terms_id = option.value || option.id || "";
+                      row.payment_terms_label = option.display_name || option.label || row.payment_terms_id;
+                    },
+                    onClear() {
+                      row.payment_terms_id = "";
+                      row.payment_terms_label = "";
+                    },
+                    messages: {
+                      placeholder: {{ _('Buscar condición de pago')|tojson }},
+                      loading: {{ _('Buscando opciones...')|tojson }},
+                      noResults: {{ _('No hay resultados compatibles.')|tojson }},
+                      minChars: {{ _('Escriba para buscar.')|tojson }},
+                      clear: {{ _('Limpiar selección')|tojson }},
+                      invalid: {{ _('Seleccione una opción válida de la lista.')|tojson }},
+                      error: {{ _('No se pudieron cargar las opciones.')|tojson }}
+                    }
+                  })'>
+                    <input type="hidden" name="payment_terms_id" x-model="row.payment_terms_id">
+                    <div x-effect="if (!selectedValue) { row.payment_terms_id = ''; row.payment_terms_label = ''; }"></div>
+                    <div class="ca-smart-select-input-wrap">
+                      <input class="form-control ca-smart-select-input" type="text" x-model="search" @input.debounce.300ms="onInput" @focus="fetchOptions" @blur="closeSoon" :placeholder="messages.placeholder" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" :aria-expanded="open" :aria-controls="'party-payment-terms-' + index + '-listbox'" :aria-activedescendant="open && highlightedIndex >= 0 ? 'party-payment-terms-' + index + '-option-' + highlightedIndex : null">
+                      <button class="ca-smart-select-clear" type="button" x-show="selectedValue || search" @click="clearSelection" :title="messages.clear" :aria-label="messages.clear" x-cloak><i class="bi bi-x-lg"></i></button>
+                    </div>
+                    <div class="ca-smart-select-menu" x-show="open" x-cloak :id="'party-payment-terms-' + index + '-listbox'" role="listbox">
+                      <div class="ca-smart-select-state" x-show="loading"><span class="spinner-border spinner-border-sm me-1"></span><span x-text="messages.loading"></span></div>
+                      <template x-for="(option, optIndex) in options" :key="option.id"><button class="ca-smart-select-option" type="button" role="option" :id="'party-payment-terms-' + index + '-option-' + optIndex" :aria-selected="optIndex === highlightedIndex" :class="{ 'is-highlighted': optIndex === highlightedIndex }" @mousemove="highlightedIndex = optIndex" @blur="closeSoon" @click="selectOption(option)"><span x-text="option.display_name"></span></button></template>
+                      <div class="ca-smart-select-state" x-show="!loading && !error && search.trim().length < minChars" x-text="messages.minChars"></div>
+                      <div class="ca-smart-select-state" x-show="!loading && !error && search.trim().length >= minChars && options.length === 0" x-text="messages.noResults"></div>
+                      <div class="ca-smart-select-state text-danger" x-show="error" x-text="error"></div>
+                    </div>
+                  </div>
+                </td>
                 <td style="min-width: 16rem;">
                   <div class="ca-smart-select" x-data='smartSelect({
                     doctype: "tax_rule",

@@ -17,6 +17,7 @@ from cacao_accounting.database import (
     CompanyParty,
     Party,
     PartyAccount,
+    PaymentTerms,
     PriceList,
     TaxRule,
     TaxTemplate,
@@ -55,6 +56,8 @@ class PartyCompanySettings:
     default_price_list_label: str
     allow_purchase_invoice_without_order: bool
     allow_purchase_invoice_without_receipt: bool
+    payment_terms_id: str | None = None
+    payment_terms_label: str = ""
     default_cost_center: str | None = None
     default_business_unit: str | None = None
     block_overdue: bool = False
@@ -72,6 +75,7 @@ class PartyCompanySettingsParams:
     default_price_list_id: str | None
     allow_purchase_invoice_without_order: bool
     allow_purchase_invoice_without_receipt: bool
+    payment_terms_id: str | None = None
     default_cost_center: str | None = None
     default_business_unit: str | None = None
     block_overdue: bool = False
@@ -121,6 +125,17 @@ def _price_list_by_id(price_list_id: str | None) -> PriceList | None:
 def _price_list_label(price_list_id: str | None) -> str:
     price_list = _price_list_by_id(price_list_id)
     return price_list.name if price_list else ""
+
+
+def _payment_terms_by_id(payment_terms_id: str | None) -> PaymentTerms | None:
+    if not payment_terms_id:
+        return None
+    return database.session.get(PaymentTerms, payment_terms_id)
+
+
+def _payment_terms_label(payment_terms_id: str | None) -> str:
+    terms = _payment_terms_by_id(payment_terms_id)
+    return terms.name if terms else ""
 
 
 def _company_label(company: str) -> str:
@@ -182,6 +197,8 @@ def _build_settings(
         default_tax_rule_label=_tax_rule_label(values["default_tax_rule_id"]),
         default_price_list_id=price_list.id if price_list else None,
         default_price_list_label=price_list.name if price_list else "",
+        payment_terms_id=values["payment_terms_id"],
+        payment_terms_label=_payment_terms_label(values["payment_terms_id"]),
         allow_purchase_invoice_without_order=values["allow_purchase_invoice_without_order"],
         allow_purchase_invoice_without_receipt=values["allow_purchase_invoice_without_receipt"],
         default_cost_center=values["default_cost_center"],
@@ -195,6 +212,7 @@ def _party_company_values(company_party: CompanyParty | None) -> dict[str, Any]:
     fields = (
         "tax_template_id",
         "default_tax_rule_id",
+        "payment_terms_id",
         "default_cost_center",
         "default_business_unit",
     )
@@ -299,6 +317,8 @@ def _party_company_settings_row(settings: PartyCompanySettings) -> dict[str, Any
         "payable_account_label": settings.payable_account_label or "",
         "default_price_list_id": settings.default_price_list_id or "",
         "default_price_list_label": settings.default_price_list_label or "",
+        "payment_terms_id": settings.payment_terms_id or "",
+        "payment_terms_label": settings.payment_terms_label or "",
         "default_tax_rule_id": settings.default_tax_rule_id or "",
         "default_tax_rule_label": settings.default_tax_rule_label or "",
         "tax_template_id": settings.tax_template_id or "",
@@ -316,6 +336,7 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
         "receivable_account_id",
         "payable_account_id",
         "default_price_list_id",
+        "payment_terms_id",
         "default_tax_rule_id",
         "tax_template_id",
         "company_is_active",
@@ -337,6 +358,8 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
                 "payable_account_label": _row_value(fields["payable_account_id"], index) if role == "supplier" else "",
                 "default_price_list_id": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "default_price_list_label": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
+                "payment_terms_id": _row_value(fields["payment_terms_id"], index),
+                "payment_terms_label": _row_value(fields["payment_terms_id"], index),
                 "default_tax_rule_id": _row_value(fields["default_tax_rule_id"], index),
                 "default_tax_rule_label": _row_value(fields["default_tax_rule_id"], index),
                 "tax_template_id": _row_value(fields["tax_template_id"], index),
@@ -360,6 +383,8 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
             "payable_account_label": "",
             "default_price_list_id": "",
             "default_price_list_label": "",
+            "payment_terms_id": "",
+            "payment_terms_label": "",
             "default_tax_rule_id": "",
             "default_tax_rule_label": "",
             "tax_template_id": "",
@@ -400,6 +425,7 @@ def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping
         "receivable_account_id": _request_values(values, "receivable_account_id"),
         "payable_account_id": _request_values(values, "payable_account_id"),
         "default_price_list_id": _request_values(values, "default_price_list_id"),
+        "payment_terms_id": _request_values(values, "payment_terms_id"),
         "allow_purchase_invoice_without_order": _request_values(values, "allow_purchase_invoice_without_order"),
         "allow_purchase_invoice_without_receipt": _request_values(values, "allow_purchase_invoice_without_receipt"),
     }
@@ -428,6 +454,7 @@ def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping
             tax_template_id=_submitted_row_value(values, "tax_template_id", index),
             default_tax_rule_id=_submitted_row_value(values, "default_tax_rule_id", index),
             default_price_list_id=_row_value(fields["default_price_list_id"], index) or None,
+            payment_terms_id=_submitted_row_value(values, "payment_terms_id", index),
             allow_purchase_invoice_without_order=allow_without_order,
             allow_purchase_invoice_without_receipt=allow_without_receipt,
         )
@@ -508,6 +535,17 @@ def _price_list_for_company(company: str, price_list_id: str | None) -> PriceLis
     return price_list
 
 
+def _validate_payment_terms(payment_terms_id: str | None) -> None:
+    """Valida existencia y vigencia antes de asignar condiciones de pago."""
+    if not payment_terms_id:
+        return
+    terms = _payment_terms_by_id(payment_terms_id)
+    if terms is None:
+        raise ValueError(_("Las condiciones de pago seleccionadas no existen."))
+    if not terms.is_active:
+        raise ValueError(_("Las condiciones de pago seleccionadas no están activas."))
+
+
 def _validate_price_list(company: str, price_list_id: str | None, role: str) -> None:
     if not price_list_id:
         return
@@ -556,6 +594,7 @@ def upsert_party_company_settings(
     default_price_list_id = params.default_price_list_id if role == "customer" else None
     if default_price_list_id:
         _validate_price_list(company, default_price_list_id, role)
+    _validate_payment_terms(params.payment_terms_id)
 
     company_party = _party_company_record(party_id, company)
     if company_party is None:
@@ -577,6 +616,10 @@ def upsert_party_company_settings(
     # cliente; en un tercero dual la configuración de proveedor debe conservarla.
     if role == "customer":
         company_party.default_price_list_id = default_price_list_id
+    # La condición de pago pertenece a la fila compartida del tercero; solo se
+    # toca cuando el formulario la envía (vacío = decisión explícita de limpiar).
+    if params.payment_terms_id is not None or is_new:
+        company_party.payment_terms_id = params.payment_terms_id or None
     company_party.allow_purchase_invoice_without_order = params.allow_purchase_invoice_without_order
     company_party.allow_purchase_invoice_without_receipt = params.allow_purchase_invoice_without_receipt
     if is_new or update_extended:
