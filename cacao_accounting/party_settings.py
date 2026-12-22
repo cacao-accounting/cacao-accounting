@@ -138,17 +138,6 @@ def _payment_terms_label(payment_terms_id: str | None) -> str:
     return terms.name if terms else ""
 
 
-def _validate_payment_terms(payment_terms_id: str | None) -> None:
-    """Rechaza condiciones inexistentes o inactivas antes de asignarlas."""
-    if not payment_terms_id:
-        return
-    terms = _payment_terms_by_id(payment_terms_id)
-    if terms is None:
-        raise ValueError(_("Las condiciones de pago seleccionadas no existen."))
-    if not terms.is_active:
-        raise ValueError(_("Las condiciones de pago seleccionadas están inactivas."))
-
-
 def _company_label(company: str) -> str:
     return company
 
@@ -370,13 +359,11 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
                 "default_price_list_id": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "default_price_list_label": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "payment_terms_id": _row_value(fields["payment_terms_id"], index),
-                "payment_terms_label": _row_value(fields["payment_terms_id"], index),
+                "payment_terms_label": _payment_terms_label(_row_value(fields["payment_terms_id"], index)),
                 "default_tax_rule_id": _row_value(fields["default_tax_rule_id"], index),
                 "default_tax_rule_label": _row_value(fields["default_tax_rule_id"], index),
                 "tax_template_id": _row_value(fields["tax_template_id"], index),
                 "tax_template_label": _row_value(fields["tax_template_id"], index),
-                "payment_terms_id": _row_value(fields["payment_terms_id"], index),
-                "payment_terms_label": _payment_terms_label(_row_value(fields["payment_terms_id"], index)),
                 "allow_purchase_invoice_without_order": _truthy_row_value(
                     fields["allow_purchase_invoice_without_order"], index
                 ),
@@ -402,8 +389,6 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
             "default_tax_rule_label": "",
             "tax_template_id": "",
             "tax_template_label": "",
-            "payment_terms_id": "",
-            "payment_terms_label": "",
             "allow_purchase_invoice_without_order": False,
             "allow_purchase_invoice_without_receipt": False,
         }
