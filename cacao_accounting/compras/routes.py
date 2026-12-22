@@ -3659,7 +3659,7 @@ def compras_factura_compra_editar(invoice_id: str):
             {"value": "purchase_receipt", "label": _("Recepción de Compra")},
             {"value": "purchase_invoice", "label": _(LABEL_FACTURA_COMPRA_LONG)},
         ],
-        "singleSourceDocumentTypes": ["purchase_receipt"],
+        "singleSourceDocumentTypes": [],
         "columns": [{"field": "discount_percentage", "label": _("Descuento %"), "visible": True}],
         "initialHeader": {
             "company": registro.company or "",

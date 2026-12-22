@@ -116,9 +116,20 @@ def test_reconciliation_rejects_unknown_matching_type_without_receipt():
 
 def test_three_way_reconciliation_keeps_its_exact_receipt_requirement():
     """A 3-way row remains valid only for its linked receipt and company."""
+
+    class _NoRelations:
+        def scalars(self):
+            return self
+
+        def __iter__(self):
+            return iter(())
+
     receipt = SimpleNamespace(company="cacao", purchase_order_id="po-1")
-    session = SimpleNamespace(get=lambda model, _receipt_id: receipt if model is PurchaseReceipt else None)
-    invoice = SimpleNamespace(company="cacao", purchase_order_id="po-1")
+    session = SimpleNamespace(
+        get=lambda model, _receipt_id: receipt if model is PurchaseReceipt else None,
+        execute=lambda *_args, **_kwargs: _NoRelations(),
+    )
+    invoice = SimpleNamespace(id="invoice-1", company="cacao", purchase_order_id="po-1")
     target = SimpleNamespace(purchase_receipt_id="receipt-1", matching_type="3-way")
 
     valid, resolved_receipt = internal_control_service._reconciliation_receipt(session, invoice, target, "receipt-1")

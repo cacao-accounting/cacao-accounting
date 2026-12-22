@@ -159,13 +159,12 @@ def test_direct_purchase_invoice_capitalizable_tax_posts_with_selected_warehouse
     assert response.status_code == 200
     html = unescape(response.get_data(as_text=True))
     assert '"searchSelect": true' in html
-    assert "Para esta factura, seleccione una sola recepción de compra." in html
     with app.app_context():
         from cacao_accounting.compras.services import _purchase_invoice_transaction_config
 
         config = _purchase_invoice_transaction_config(items=[], uoms=[], company_id="cacao")
     assert config["showLineWarehouse"] is True
-    assert config["singleSourceDocumentTypes"] == ["purchase_receipt"]
+    assert config["singleSourceDocumentTypes"] == []
     assert config["columns"][0]["searchSelect"] is True
     assert config["warehouses"] == [{"code": values["warehouse_code"], "name": values["warehouse_name"]}]
     warehouse_catalog = client.get("/api/search-select?doctype=warehouse&company=cacao&limit=50")
@@ -234,11 +233,9 @@ def test_direct_purchase_invoice_capitalizable_tax_posts_with_selected_warehouse
         )
 
 
-def test_purchase_invoice_rejects_multiple_receipt_sources_before_posting(entorno_contable_aislado):
-    """A purchase invoice cannot post against multiple receipts until matching supports it."""
+def test_purchase_invoice_accepts_receipt_sources_from_several_receipts(entorno_contable_aislado):
+    """Multiple receipt sources are accepted; per-line matching validates each one."""
     from datetime import date
-
-    import pytest
 
     from cacao_accounting.compras.services import _validate_invoice_quantities_against_receipt
 
@@ -273,7 +270,24 @@ def test_purchase_invoice_rejects_multiple_receipt_sources_before_posting(entorn
         ]
         database.session.add_all([invoice, *receipts])
         database.session.flush()
-        for index, receipt in enumerate(receipts):
+        invoice_lines = [
+            PurchaseInvoiceItem(
+                purchase_invoice_id=invoice.id,
+                item_code=values["item_code"],
+                item_name=values["item_name"],
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom=values["item_uom"],
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+                base_amount=Decimal("10"),
+                base_rate=Decimal("10"),
+            )
+            for _index in range(2)
+        ]
+        database.session.add_all(invoice_lines)
+        database.session.flush()
+        for index, (receipt, invoice_line) in enumerate(zip(receipts, invoice_lines, strict=True)):
             database.session.add(
                 DocumentRelation(
                     company="cacao",
@@ -282,7 +296,7 @@ def test_purchase_invoice_rejects_multiple_receipt_sources_before_posting(entorn
                     source_item_id=f"receipt-line-{index}",
                     target_type="purchase_invoice",
                     target_id=invoice.id,
-                    target_item_id=f"invoice-line-{index}",
+                    target_item_id=invoice_line.id,
                     qty=Decimal("1"),
                     relation_type="billing",
                     status="active",
@@ -290,8 +304,7 @@ def test_purchase_invoice_rejects_multiple_receipt_sources_before_posting(entorn
             )
         database.session.flush()
 
-        with pytest.raises(ValueError, match="no puede consolidar varias recepciones"):
-            _validate_invoice_quantities_against_receipt(invoice.id)
+        _validate_invoice_quantities_against_receipt(invoice.id)
 
         assert invoice.docstatus == 0
         assert database.session.query(GLEntry).filter_by(voucher_id=invoice.id).count() == 0

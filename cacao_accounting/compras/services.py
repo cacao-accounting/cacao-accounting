@@ -3351,7 +3351,14 @@ def _set_purchase_document_totals(document: Any, total: Decimal) -> None:
     document.base_total = quantize_currency_amount(total * exchange_rate, base_currency_value)
 
 
-def _validate_purchase_source_link(document: Any, source_type: str, source_id: str, items: Sequence[Any] | None = None) -> Any:
+def _validate_purchase_source_link(
+    document: Any,
+    source_type: str,
+    source_id: str,
+    items: Sequence[Any] | None = None,
+    *,
+    enforce_order_link: bool = True,
+) -> Any:
     """Valida estado, compañía, proveedor y relaciones de un origen S2P."""
     source_models = {
         "purchase_request": PurchaseRequest,
@@ -3375,7 +3382,7 @@ def _validate_purchase_source_link(document: Any, source_type: str, source_id: s
     target_currency = getattr(document, "transaction_currency", None)
     if target_currency and effective_currency(source) != target_currency:
         raise ValueError(_("El documento origen y el documento destino deben usar la misma moneda."))
-    if source_type == "purchase_receipt" and getattr(document, "purchase_order_id", None):
+    if enforce_order_link and source_type == "purchase_receipt" and getattr(document, "purchase_order_id", None):
         if getattr(source, "purchase_order_id", None) != document.purchase_order_id:
             raise ValueError(_("La recepción no pertenece a la orden de compra indicada."))
     if items is not None:
@@ -3552,6 +3559,67 @@ def _validate_purchase_order_source_capacity(order_id: str) -> None:
             )
 
 
+def _invoice_receipt_source_ids(invoice: PurchaseInvoice) -> set[str]:
+    """Recepciones activas vinculadas a la factura por línea o por cabecera."""
+    receipt_ids = {
+        str(receipt_id)
+        for receipt_id in database.session.execute(
+            database.select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == PURCHASE_INVOICE,
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if receipt_id
+    }
+    if invoice.purchase_receipt_id:
+        receipt_ids.add(str(invoice.purchase_receipt_id))
+    return receipt_ids
+
+
+def _invoice_items_linked_to_receipt(invoice_id: str, receipt_id: str, items: Sequence[Any]) -> list[Any]:
+    """Líneas de la factura que conservan una relación activa con la recepción."""
+    item_ids = {str(item.id) for item in items}
+    linked_ids = {
+        str(relation.target_item_id)
+        for relation in database.session.execute(
+            database.select(DocumentRelation).where(
+                DocumentRelation.target_type == PURCHASE_INVOICE,
+                DocumentRelation.target_id == invoice_id,
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.source_id == receipt_id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if relation.target_item_id
+    }
+    return [item for item in items if str(item.id) in linked_ids & item_ids]
+
+
+def _validate_purchase_invoice_receipt_sources(invoice: PurchaseInvoice, items: Sequence[Any]) -> None:
+    """Valida cada recepción vinculada contra sus propias líneas de factura."""
+    receipt_ids = _invoice_receipt_source_ids(invoice)
+    if not receipt_ids:
+        return
+    covered: set[str] = set()
+    for receipt_id in sorted(receipt_ids):
+        linked = _invoice_items_linked_to_receipt(invoice.id, receipt_id, items)
+        _validate_purchase_source_link(
+            invoice,
+            "purchase_receipt",
+            receipt_id,
+            linked,
+            enforce_order_link=len(receipt_ids) == 1,
+        )
+        covered.update(str(item.id) for item in linked)
+    if any(str(item.id) not in covered for item in items):
+        raise ValueError(
+            _("Cada línea debe conservar una relación activa con el documento origen (%(source_type)s:%(source_id)s).")
+            % {"source_type": "purchase_receipt", "source_id": ", ".join(sorted(receipt_ids))}
+        )
+
+
 def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
     """Valida que las cantidades facturadas no excedan las recibidas/recepcionadas (3-way match).
 
@@ -3566,22 +3634,9 @@ def _validate_invoice_quantities_against_receipt(invoice_id: str) -> None:
             # Financial adjustments reverse an invoice balance; they do not
             # consume receipt/order quantities or require a receipt line link.
             return
-        receipt_ids = set(
-            database.session.execute(
-                database.select(DocumentRelation.source_id).where(
-                    DocumentRelation.source_type == "purchase_receipt",
-                    DocumentRelation.target_type == target_type,
-                    DocumentRelation.target_id == invoice_id,
-                    DocumentRelation.status == "active",
-                )
-            ).scalars()
-        )
-        if len(receipt_ids) > 1:
-            raise ValueError(_("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."))
-        if invoice.purchase_receipt_id:
-            _validate_purchase_source_link(invoice, "purchase_receipt", invoice.purchase_receipt_id, invoice_items)
-        elif receipt_ids:
-            _validate_purchase_source_link(invoice, "purchase_receipt", next(iter(receipt_ids)), invoice_items)
+        receipt_ids = _invoice_receipt_source_ids(invoice)
+        if receipt_ids:
+            _validate_purchase_invoice_receipt_sources(invoice, invoice_items)
         elif invoice.purchase_order_id:
             _validate_purchase_source_link(invoice, "purchase_order", invoice.purchase_order_id, invoice_items)
     relations = database.session.execute(
@@ -3789,7 +3844,7 @@ def _purchase_invoice_transaction_config(
         "uoms": uoms,
         "warehouses": _purchase_invoice_warehouses(company_id),
         "showLineWarehouse": True,
-        "singleSourceDocumentTypes": ["purchase_receipt"],
+        "singleSourceDocumentTypes": [],
         "columns": [
             {"field": "warehouse", "label": _("Almacén"), "visible": True, "width": 2, "searchSelect": True},
             {"field": "discount_percentage", "label": _("Descuento %"), "visible": True},
@@ -4753,8 +4808,8 @@ def _validate_purchase_invoice_source(factura: PurchaseInvoice, items: Sequence[
     """Validate the active upstream relation for a non-reversal invoice."""
     if factura.document_type in (PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE):
         return
-    if factura.purchase_receipt_id:
-        _validate_purchase_source_link(factura, "purchase_receipt", factura.purchase_receipt_id, items)
+    if _invoice_receipt_source_ids(factura):
+        _validate_purchase_invoice_receipt_sources(factura, items)
     elif factura.purchase_order_id:
         _validate_purchase_source_link(factura, "purchase_order", factura.purchase_order_id, items)
 
@@ -4810,29 +4865,9 @@ def _finalize_purchase_invoice(
     log_create(factura, comment=audit_comment)
 
 
-def _receipt_source_ids(form: Mapping[str, Any]) -> set[str]:
-    """Recepciones distintas referenciadas por las líneas del formulario."""
-    receipt_ids: set[str] = set()
-    for key, value in form.items():
-        if not str(key).startswith("source_type_") or str(value) != "purchase_receipt":
-            continue
-        index = str(key).rsplit("_", 1)[-1]
-        source_id = str(form.get(f"source_id_{index}") or "").strip()
-        if source_id:
-            receipt_ids.add(source_id)
-    return receipt_ids
-
-
-def _reject_multiple_receipt_sources(form: Mapping[str, Any]) -> None:
-    """Evita consolidar varias recepciones mientras el flujo no lo soporte."""
-    if len(_receipt_source_ids(form)) > 1:
-        raise ValueError(_("Seleccione una sola recepción por factura de compra."))
-
-
 def _create_purchase_invoice_from_request():
     """Create a purchase invoice from the submitted form."""
     try:
-        _reject_multiple_receipt_sources(request.form)
         context = _purchase_invoice_creation_context()
         factura = _build_purchase_invoice(context)
         _total_qty, total = _save_purchase_invoice_items(factura.id)

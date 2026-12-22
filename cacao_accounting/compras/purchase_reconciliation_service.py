@@ -566,6 +566,22 @@ def _active_receipt_item_for_invoice_line(
     return linked
 
 
+def _invoice_item_has_other_receipt(invoice_item_id: str, receipt_id: str) -> bool:
+    """Return whether the invoice line is linked to a different receipt."""
+    return (
+        database.session.execute(
+            select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_item_id == invoice_item_id,
+                DocumentRelation.source_id != receipt_id,
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        is not None
+    )
+
+
 def _allocate_invoice_lines(
     receipt: PurchaseReceipt,
     invoice: PurchaseInvoice,
@@ -578,6 +594,9 @@ def _allocate_invoice_lines(
         if remaining_invoice_qty <= 0:
             continue
         linked_item = _active_receipt_item_for_invoice_line(receipt, invoice_item, receipt_items)
+        if linked_item is None and _invoice_item_has_other_receipt(invoice_item.id, receipt.id):
+            # La línea pertenece a otra recepción del mismo documento consolidado.
+            continue
         candidates = [linked_item] if linked_item is not None else receipt_items
         for receipt_item in candidates:
             if remaining_invoice_qty <= 0:
@@ -1168,22 +1187,28 @@ def _available_line_slices(
     invoice_qty: Decimal,
     *,
     order_mode: bool,
+    consumed: dict[str, Decimal] | None = None,
 ) -> list[tuple[Any, Decimal]]:
     """Split an invoice quantity across every compatible source line with balance.
 
     Group-level matching may legitimately span several receipt or purchase
     order lines.  Persisting only the first line would make reconciliation
-    detail disagree with its aggregate header.
+    detail disagree with its aggregate header.  ``consumed`` tracks slices
+    already reserved in this transaction, because the new detail rows are not
+    flushed yet.
     """
     remaining_qty = invoice_qty
     slices: list[tuple[Any, Decimal]] = []
+    consumed = consumed if consumed is not None else {}
     for line in lines:
         line_qty = _line_qty(line)
         matched_qty = _matched_qty_for_order_item(line.id) if order_mode else _matched_qty_for_receipt_item(line.id)
+        matched_qty += consumed.get(str(line.id), Decimal("0"))
         available_qty = max(Decimal("0"), line_qty - matched_qty)
         allocated_qty = min(remaining_qty, available_qty)
         if allocated_qty > 0:
             slices.append((line, allocated_qty))
+            consumed[str(line.id)] = consumed.get(str(line.id), Decimal("0")) + allocated_qty
             remaining_qty -= allocated_qty
         if remaining_qty <= 0:
             break
@@ -1571,11 +1596,12 @@ def _persist_three_way_items(
     """Persist source-line allocations after a successful or partial 3-way match."""
     currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
     items: list[PurchaseReconciliationItem] = []
+    consumed: dict[str, Decimal] = {}
     for invoice_item in invoice_items:
         receipt_group = _compatible_group(receipt_groups, invoice_item)
         if receipt_group is None:
             raise PurchaseReconciliationError(RECEIPT_LINE_NOT_FOUND_ERROR)
-        slices = _available_line_slices(receipt_group.lines, _line_qty(invoice_item), order_mode=False)
+        slices = _available_line_slices(receipt_group.lines, _line_qty(invoice_item), order_mode=False, consumed=consumed)
         if not slices:
             raise PurchaseReconciliationError(_("No queda cantidad pendiente en la recepción para la factura."))
         for receipt_item, matched_qty in slices:
@@ -1598,29 +1624,33 @@ def _reconcile_three_way(
     *,
     idempotency_key: str | None = None,
 ) -> PurchaseReconciliationResult:
-    """Match purchase receipt vs invoice validating received quantities."""
-    receipt = _load_purchase_receipt_for_invoice(invoice)
+    """Match purchase receipts vs invoice validating received quantities."""
+    receipts = _load_purchase_receipts_for_invoice(invoice)
     invoice_po_id = getattr(invoice, "purchase_order_id", None)
-    receipt_po_id = getattr(receipt, "purchase_order_id", None)
-    if config.require_purchase_order and not (invoice_po_id and receipt_po_id):
+    receipt_po_ids = {str(receipt.purchase_order_id) for receipt in receipts if receipt.purchase_order_id}
+    if config.require_purchase_order and not (invoice_po_id or receipt_po_ids):
         raise PurchaseReconciliationError(
             _("La configuración de la compañía requiere una orden de compra para la conciliación.")
         )
-    if invoice_po_id and receipt_po_id and invoice_po_id != receipt_po_id:
+    if len(receipts) == 1 and invoice_po_id and receipt_po_ids and invoice_po_id not in receipt_po_ids:
         raise PurchaseReconciliationError(_("La factura y la recepción deben pertenecer a la misma orden de compra."))
-    receipt_items = _lock_receipt_items(receipt.id)
+    receipt_items: list[PurchaseReceiptItem] = []
+    for receipt in receipts:
+        receipt_items.extend(_lock_receipt_items(receipt.id))
     invoice_items = _invoice_items(invoice.id)
     if not receipt_items or not invoice_items:
         raise PurchaseReconciliationError(_("La conciliación 3-way requiere lineas de recepción y factura."))
     receipt_groups = _aggregate_lines_by_item_and_uom(receipt_items)
     invoice_groups = _aggregate_lines_by_item_and_uom(invoice_items)
+    header_receipt_id = receipts[0].id if len(receipts) == 1 else None
+    header_order_id = invoice_po_id or (next(iter(receipt_po_ids)) if len(receipt_po_ids) == 1 else None)
 
     reconciliation = PurchaseReconciliation(
         id=obtiene_texto_unico(),
         idempotency_key=idempotency_key,
         company=invoice.company,
-        purchase_order_id=invoice_po_id or receipt_po_id,
-        purchase_receipt_id=receipt.id,
+        purchase_order_id=header_order_id,
+        purchase_receipt_id=header_receipt_id,
         purchase_invoice_id=invoice.id,
         matching_type=MatchingType.THREE_WAY,
         matched_amount=Decimal("0"),
@@ -1639,7 +1669,7 @@ def _reconcile_three_way(
         totals.total_amount_difference,
         totals.total_invoiced_qty,
         totals.total_reference_qty,
-        receipt_id=receipt.id,
+        receipt_id=header_receipt_id,
         price_tolerance_failed=totals.price_tolerance_failed,
     )
     # Inserta el encabezado con sus cifras finales, evitando un autoflush
@@ -1719,11 +1749,12 @@ def _persist_two_way_items(
     """Persist matched slices between invoice lines and order lines."""
     currency = database.session.get(PurchaseInvoice, invoice_items[0].purchase_invoice_id).transaction_currency
     items: list[PurchaseReconciliationItem] = []
+    consumed: dict[str, Decimal] = {}
     for invoice_item in invoice_items:
         order_group = _compatible_group(order_groups, invoice_item)
         if order_group is None:
             raise PurchaseReconciliationError(_("No existe linea de OC compatible para la linea de factura."))
-        slices = _available_line_slices(order_group.lines, _line_qty(invoice_item), order_mode=True)
+        slices = _available_line_slices(order_group.lines, _line_qty(invoice_item), order_mode=True, consumed=consumed)
         if not slices:
             raise PurchaseReconciliationError(_("No queda cantidad pendiente en la orden de compra para la factura."))
         for order_item, matched_qty in slices:
@@ -1810,10 +1841,11 @@ def _load_purchase_order_for_invoice(invoice: PurchaseInvoice) -> tuple[str, Any
     return purchase_order_id, order
 
 
-def _load_purchase_receipt_for_invoice(invoice: PurchaseInvoice) -> PurchaseReceipt:
-    """Carga y valida la recepcion asociada a una factura 3-way."""
-    receipt_ids = set(
-        database.session.execute(
+def _load_purchase_receipts_for_invoice(invoice: PurchaseInvoice) -> list[PurchaseReceipt]:
+    """Carga y valida las recepciones asociadas a una factura 3-way."""
+    receipt_ids = {
+        str(source_id)
+        for source_id in database.session.execute(
             select(DocumentRelation.source_id).where(
                 DocumentRelation.source_type == "purchase_receipt",
                 DocumentRelation.target_type == "purchase_invoice",
@@ -1821,28 +1853,27 @@ def _load_purchase_receipt_for_invoice(invoice: PurchaseInvoice) -> PurchaseRece
                 DocumentRelation.status == "active",
             )
         ).scalars()
-    )
+        if source_id
+    }
     if getattr(invoice, "purchase_receipt_id", None):
         receipt_ids.add(str(invoice.purchase_receipt_id))
-    if len(receipt_ids) > 1:
-        raise PurchaseReconciliationError(
-            _("La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción.")
-        )
-    purchase_receipt_id = next(iter(receipt_ids), None)
-    if not purchase_receipt_id:
+    if not receipt_ids:
         raise PurchaseReconciliationError(_("Matching 3-way requiere que la factura referencie una recepción de compra."))
-    receipt = database.session.get(PurchaseReceipt, purchase_receipt_id)
-    if not receipt:
-        raise PurchaseReconciliationError(_("La recepción de compra referenciada no existe."))
-    if receipt.company != invoice.company:
-        raise PurchaseReconciliationError(_("La factura y la recepción deben pertenecer a la misma compañía."))
-    if getattr(receipt, "supplier_id", None) != getattr(invoice, "supplier_id", None):
-        raise PurchaseReconciliationError(_("La factura y la recepción deben pertenecer al mismo proveedor."))
-    if getattr(receipt, "docstatus", 0) != 1:
-        raise PurchaseReconciliationError(_("La recepción de compra debe estar aprobada."))
-    if getattr(receipt, "transaction_currency", None) != getattr(invoice, "transaction_currency", None):
-        raise PurchaseReconciliationError(_("La factura y la recepción deben estar en la misma moneda."))
-    return receipt
+    receipts: list[PurchaseReceipt] = []
+    for purchase_receipt_id in sorted(receipt_ids):
+        receipt = database.session.get(PurchaseReceipt, purchase_receipt_id)
+        if not receipt:
+            raise PurchaseReconciliationError(_("La recepción de compra referenciada no existe."))
+        if receipt.company != invoice.company:
+            raise PurchaseReconciliationError(_("La factura y la recepción deben pertenecer a la misma compañía."))
+        if getattr(receipt, "supplier_id", None) != getattr(invoice, "supplier_id", None):
+            raise PurchaseReconciliationError(_("La factura y la recepción deben pertenecer al mismo proveedor."))
+        if getattr(receipt, "docstatus", 0) != 1:
+            raise PurchaseReconciliationError(_("La recepción de compra debe estar aprobada."))
+        if getattr(receipt, "transaction_currency", None) != getattr(invoice, "transaction_currency", None):
+            raise PurchaseReconciliationError(_("La factura y la recepción deben estar en la misma moneda."))
+        receipts.append(receipt)
+    return receipts
 
 
 def _purchase_receipt_items(purchase_receipt_id: str) -> list[Any]:

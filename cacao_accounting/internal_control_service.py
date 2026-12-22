@@ -1373,12 +1373,14 @@ def _reconciliation_receipt(
     invoice_receipt_id: str,
 ) -> tuple[bool, Any | None]:
     """Resolve and validate the receipt branch of the match row."""
-    from cacao_accounting.database import PurchaseReceipt
+    from cacao_accounting.database import DocumentRelation, PurchaseReceipt
 
     receipt_id = str(getattr(target, "purchase_receipt_id", None) or "")
     raw_matching_type = getattr(target, "matching_type", None)
     matching_type = str(getattr(raw_matching_type, "value", raw_matching_type) or "")
     if not receipt_id:
+        if matching_type == "3-way":
+            return (_invoice_has_linked_receipt(session, invoice), None)
         if matching_type != "2-way":
             return False, None
         if not invoice_receipt_id:
@@ -1387,12 +1389,47 @@ def _reconciliation_receipt(
         if receipt is None:
             return False, None
         return True, receipt
-    if matching_type != "3-way" or invoice_receipt_id != receipt_id:
+    if matching_type != "3-way":
         return False, None
     receipt = session.get(PurchaseReceipt, receipt_id)
     if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
         return False, None
+    linked_receipt_ids = {
+        str(source_id)
+        for source_id in session.execute(
+            select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if source_id
+    }
+    if invoice_receipt_id:
+        linked_receipt_ids.add(invoice_receipt_id)
+    if str(receipt_id) not in linked_receipt_ids:
+        return False, None
     return True, receipt
+
+
+def _invoice_has_linked_receipt(session: Session, invoice: Any) -> bool:
+    """Check that a 3-way invoice keeps at least one linked receipt."""
+    from cacao_accounting.database import DocumentRelation, PurchaseReceipt
+
+    if getattr(invoice, "purchase_receipt_id", None) and session.get(PurchaseReceipt, str(invoice.purchase_receipt_id)):
+        return True
+    return (
+        session.execute(
+            select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == str(invoice.id),
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        is not None
+    )
 
 
 def _two_way_source_receipt(session: Session, invoice: Any, receipt_id: str) -> Any | None:
