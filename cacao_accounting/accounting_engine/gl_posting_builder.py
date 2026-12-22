@@ -365,6 +365,23 @@ def _payment_open_balance_in_ledger(
     return valued_balance
 
 
+_CREDIT_BALANCE_DOCUMENT_TYPES = frozenset({"purchase_credit_note", "purchase_return", "sales_credit_note", "sales_return"})
+
+
+def _is_credit_balance_document(document_type: str | None) -> bool:
+    """Indica si el documento deja un saldo a favor del tercero.
+
+    ``PaymentReference.reference_type`` guarda el tipo fisico (por ejemplo
+    ``purchase_invoice`` también para una nota de crédito); el subtipo lógico
+    vive en el documento o en ``flow_source_type`` (#2709).
+    """
+    if not document_type:
+        return False
+    from cacao_accounting.document_flow.registry import normalize_doctype
+
+    return normalize_doctype(str(document_type)) in _CREDIT_BALANCE_DOCUMENT_TYPES
+
+
 def _reference_carrying_in_ledger(
     reference: PaymentReference,
     ledger_currency: str,
@@ -374,7 +391,10 @@ def _reference_carrying_in_ledger(
     """Valor en libros previo a la aplicacion de una referencia en un libro.
 
     Devuelve ``None`` cuando no hay entradas GL que soporten el saldo; en ese
-    caso el llamante usa el respaldo analitico por tasa historica.
+    caso el llamante usa el respaldo analitico por tasa historica. Para notas de
+    crédito y devoluciones el saldo de la cuenta de tercero es a favor y se
+    expone como magnitud positiva, de modo que no se interprete como una
+    diferencia cambiaria (#2709).
     """
     from cacao_accounting.accounting_engine.document_builders import (
         _document_carrying_value_in_ledger,
@@ -408,14 +428,10 @@ def _reference_carrying_in_ledger(
         receivable=receivable,
         include_revaluation_adjustments=True,
     )
-    if carrying is not None and _is_credit_balance_document(reference_type):
-        return abs(carrying)
-    return carrying
-
-
-def _is_credit_balance_document(document_type: str) -> bool:
-    """Return whether this document carries the opposite sign from a regular invoice."""
-    return document_type in {"purchase_credit_note", "sales_credit_note", "sales_return"}
+    if carrying is None:
+        return None
+    logical_type = getattr(invoice, "document_type", None) or reference.flow_source_type or reference_type
+    return abs(carrying) if _is_credit_balance_document(str(logical_type)) else carrying
 
 
 def _reference_balance_in_ledger(
