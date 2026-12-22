@@ -1212,6 +1212,22 @@ def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado,
         from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
 
         closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        # #2748: cuando hubo traslado parcial el cargo debe quedar en la bodega
+        # de la recepción; se captura el valor del destino antes del cierre para
+        # comprobar que no se redistribuye.
+        transfer_split = bool(transferred_qty and transferred_qty < 6)
+        target_value_before = source_value_before = Decimal("0")
+        if transfer_split:
+            target_value_before = database.session.execute(
+                select(StockBin.stock_value).filter_by(
+                    company="cacao", item_code=landed_item.item_code, warehouse=stock_warehouse
+                )
+            ).scalar_one()
+            source_value_before = database.session.execute(
+                select(StockBin.stock_value).filter_by(
+                    company="cacao", item_code=landed_item.item_code, warehouse=warehouse.code
+                )
+            ).scalar_one()
         post_charge_closure(closure)
         database.session.commit()
 
@@ -1229,20 +1245,26 @@ def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado,
             if entry.account_id == ids["expense_account_id"]:
                 totals["expense"] += Decimal(str(entry.debit or "0")) - Decimal(str(entry.credit or "0"))
 
-        expected_qty = Decimal("16") if mixed_stock else transferred_qty or Decimal("6")
-        assert stock.actual_qty == expected_qty
-        assert stock.stock_value == (Decimal("280") if mixed_stock else expected_qty * Decimal("25"))
-        if transferred_qty and transferred_qty < 6:
-            original = database.session.execute(
-                select(StockBin).filter_by(company="cacao", item_code=landed_item.item_code, warehouse=warehouse.code)
-            ).scalar_one()
-            assert original.actual_qty == Decimal("6") - transferred_qty
-            assert original.stock_value == (Decimal("6") - transferred_qty) * Decimal("25")
         expected_gl = (
             {"inventory": Decimal("40"), "expense": Decimal("10")}
             if mixed_stock
             else {"inventory": Decimal("30"), "expense": Decimal("20")}
         )
+        expected_qty = Decimal("16") if mixed_stock else transferred_qty or Decimal("6")
+        assert stock.actual_qty == expected_qty
+        if mixed_stock:
+            assert stock.stock_value == Decimal("280")
+        elif transfer_split:
+            assert stock.stock_value == target_value_before
+        else:
+            assert stock.stock_value == expected_qty * Decimal("25")
+        if transfer_split:
+            original = database.session.execute(
+                select(StockBin).filter_by(company="cacao", item_code=landed_item.item_code, warehouse=warehouse.code)
+            ).scalar_one()
+            assert original.actual_qty == Decimal("6") - transferred_qty
+            # La bodega de recepción absorbe todo el cargo de inventario del cierre.
+            assert original.stock_value == source_value_before + expected_gl["inventory"]
         assert by_book and all(row == expected_gl for row in by_book.values())
         pending_entries = (
             database.session.execute(select(GLEntry).filter_by(account_id=ids["pending_account_id"])).scalars().all()

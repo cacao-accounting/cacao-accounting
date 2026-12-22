@@ -2140,10 +2140,13 @@ def _remaining_receipt_landed_costs(layer: StockValuationLayer, posting_date: da
     original_value = abs(_decimal_value(layer.remaining_stock_value)) or abs(_decimal_value(layer.stock_value_difference))
     if len(stock_values) <= 1 or receipt_cost <= 0 or total_value <= 0 or original_value <= 0:
         return remaining
-    # El costo de la recepción sigue a las unidades: se reparte entre todas las
-    # bodegas con stock vigente, no solo donde la cola conserva la atribución.
+    # Decisión del propietario en #2748: el cargo sigue la bodega de la
+    # recepción. Un traslado no se redistribuye a la bodega de destino; el
+    # responsable de almacén lo regulariza con la herramienta de ajuste de
+    # valores. El cociente conserva la porción consumida (vendida) en el
+    # cálculo del cierre.
     remaining_total = receipt_cost * min(total_value / original_value, Decimal("1"))
-    return {warehouse: remaining_total * value / total_value for warehouse, value in stock_values.items()}
+    return {str(layer.warehouse): remaining_total}
 
 
 def _queue_landed_cost_totals(queue: list[list]) -> dict[str, Decimal]:
