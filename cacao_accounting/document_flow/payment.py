@@ -1643,6 +1643,15 @@ def _process_reconciliation_line(
         )
         if replayed:
             return
+    if payment.is_advance and values.flow_source_type in {"sales_invoice", "purchase_invoice"}:
+        _maybe_settle_advance_against_invoice(
+            payment,
+            document,
+            values.flow_source_type,
+            values.allocated,
+            allocation_date,
+            payment_amount=allocation_line.source_amount,
+        )
     payment_remaining[values.payment_id] -= allocation_line.source_amount
 
 
