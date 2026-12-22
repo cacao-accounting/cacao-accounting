@@ -588,6 +588,10 @@ def test_conciliacion_de_anticipo_publica_el_neteo_en_gl(request, environment_fi
             advance_line = next(entry for entry in book_lines if entry.account_id == advance_account_id)
             assert payable_line.debit == Decimal("100")
             assert advance_line.credit == Decimal("100")
+            assert payable_line.party_type == "supplier"
+            assert payable_line.party_id == payment.party_id
+            assert advance_line.party_type == "supplier"
+            assert advance_line.party_id == payment.party_id
             assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
         assert compute_outstanding_amount(invoice) == Decimal("0")
         assert compute_payment_unallocated_amount(payment) == Decimal("0")
@@ -640,6 +644,10 @@ def test_conciliacion_de_anticipo_cliente_publica_el_neteo_en_gl(request, enviro
             receivable_line = next(entry for entry in book_lines if entry.account_id == receivable_id)
             assert advance_line.debit == Decimal("3650")
             assert receivable_line.credit == Decimal("3650")
+            assert advance_line.party_type == "customer"
+            assert advance_line.party_id == payment.party_id
+            assert receivable_line.party_type == "customer"
+            assert receivable_line.party_id == payment.party_id
             assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
 
 

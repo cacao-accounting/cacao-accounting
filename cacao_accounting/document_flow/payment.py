@@ -1643,7 +1643,12 @@ def _process_reconciliation_line(
         )
         if replayed:
             return
-    if payment.is_advance and values.flow_source_type in {"sales_invoice", "purchase_invoice"}:
+    if payment.is_advance and values.flow_source_type in {
+        "sales_invoice",
+        "purchase_invoice",
+        "sales_credit_note",
+        "purchase_credit_note",
+    }:
         _maybe_settle_advance_against_invoice(
             payment,
             document,
@@ -1653,6 +1658,7 @@ def _process_reconciliation_line(
             payment_amount=allocation_line.source_amount,
         )
     payment_remaining[values.payment_id] -= allocation_line.source_amount
+    payment.unallocated_amount = compute_payment_unallocated_amount(payment)
 
 
 def _plan_reconciliation_allocation(
@@ -2172,7 +2178,8 @@ def _maybe_settle_advance_against_invoice(
     if amount <= 0:
         return
 
-    is_purchase = reference_type == "purchase_invoice"
+    is_purchase = reference_type.startswith("purchase_")
+    is_credit_note = reference_type in {"purchase_credit_note", "sales_credit_note"}
     party_account_id = defaults.default_payable if is_purchase else defaults.default_receivable
     advance_account_id = defaults.supplier_advance_account_id if is_purchase else defaults.customer_advance_account_id
     if not party_account_id or not advance_account_id:
@@ -2181,6 +2188,7 @@ def _maybe_settle_advance_against_invoice(
     _post_advance_settlement_journal(
         company=company,
         is_purchase=is_purchase,
+        is_credit_note=is_credit_note,
         party_account_id=party_account_id,
         advance_account_id=advance_account_id,
         payment=payment,
@@ -2197,6 +2205,7 @@ def _post_advance_settlement_journal(
     *,
     company: str,
     is_purchase: bool,
+    is_credit_note: bool = False,
     party_account_id: str,
     advance_account_id: str,
     payment: PaymentEntry,
@@ -2250,6 +2259,7 @@ def _post_advance_settlement_journal(
         party_account_id=party_account_id,
         advance_account_id=advance_account_id,
         is_purchase=is_purchase,
+        is_credit_note=is_credit_note,
         payment=payment,
         invoice=invoice,
         amount=amount,
@@ -2355,6 +2365,8 @@ def _add_settlement_line(
     value: Decimal,
     allocation_date: date,
     memo: str,
+    third_type: str | None = None,
+    third_code: str | None = None,
 ) -> None:
     """Agrega una línea funcional dirigida a un libro específico."""
     database.session.add(
@@ -2370,8 +2382,47 @@ def _add_settlement_line(
             currency_id=book.currency,
             memo=memo,
             voucher_type="journal_entry",
+            third_type=third_type,
+            third_code=third_code,
         )
     )
+
+
+def _carrying_net_in_book(document: Any, account_id: str, company: str, ledger_id: str) -> Decimal:
+    """Devuelve el saldo firmado del documento en la cuenta del libro."""
+    net = database.session.execute(
+        select(func.coalesce(func.sum(GLEntry.debit - GLEntry.credit), 0)).where(
+            GLEntry.company == company,
+            GLEntry.ledger_id == ledger_id,
+            GLEntry.voucher_id == document.id,
+            GLEntry.account_id == account_id,
+            GLEntry.is_cancelled.is_(False),
+            GLEntry.is_reversal.is_(False),
+        )
+    ).scalar_one()
+    return decimal_or_zero(net)
+
+
+def _settlement_accounts(
+    *,
+    party_account: Any,
+    advance_account: Any,
+    party_value: Decimal,
+    advance_value: Decimal,
+    party_net: Decimal,
+    is_purchase: bool,
+    is_credit_note: bool,
+) -> tuple[Any, Decimal, Any, Decimal]:
+    """Determina qué cuenta queda al debe para compensar el saldo del documento."""
+    if party_net < 0:
+        party_debit = True
+    elif party_net > 0:
+        party_debit = False
+    else:
+        party_debit = (not is_purchase) if is_credit_note else is_purchase
+    if party_debit:
+        return party_account, party_value, advance_account, advance_value
+    return advance_account, advance_value, party_account, party_value
 
 
 def _create_advance_settlement_lines(
@@ -2381,6 +2432,7 @@ def _create_advance_settlement_lines(
     party_account_id: str,
     advance_account_id: str,
     is_purchase: bool,
+    is_credit_note: bool = False,
     payment: PaymentEntry,
     invoice: SalesInvoice | PurchaseInvoice,
     amount: Decimal,
@@ -2414,6 +2466,10 @@ def _create_advance_settlement_lines(
 
     from cacao_accounting.currency_precision import quantize_currency_amount
 
+    party_type = "supplier" if is_purchase else "customer"
+    party_id = (getattr(invoice, "supplier_id", None) if is_purchase else getattr(invoice, "customer_id", None)) or getattr(
+        payment, "party_id", None
+    )
     for book in books:
         party_value = quantize_currency_amount(
             _allocated_carrying_value(invoice, party_account_id, company, book, amount, allocation_date), book.currency
@@ -2422,10 +2478,15 @@ def _create_advance_settlement_lines(
             _allocated_carrying_value(payment, advance_account_id, company, book, payment_amount, allocation_date),
             book.currency,
         )
-        debit_account, debit_value, credit_account, credit_value = (
-            (party_account, party_value, advance_account, advance_value)
-            if is_purchase
-            else (advance_account, advance_value, party_account, party_value)
+        party_net = _carrying_net_in_book(invoice, party_account_id, company, book.id)
+        debit_account, debit_value, credit_account, credit_value = _settlement_accounts(
+            party_account=party_account,
+            advance_account=advance_account,
+            party_value=party_value,
+            advance_value=advance_value,
+            party_net=party_net,
+            is_purchase=is_purchase,
+            is_credit_note=is_credit_note,
         )
         _add_settlement_line(
             journal=journal,
@@ -2435,6 +2496,8 @@ def _create_advance_settlement_lines(
             value=debit_value,
             allocation_date=allocation_date,
             memo="Neteo de anticipo",
+            third_type=party_type,
+            third_code=party_id,
         )
         _add_settlement_line(
             journal=journal,
@@ -2444,6 +2507,8 @@ def _create_advance_settlement_lines(
             value=-credit_value,
             allocation_date=allocation_date,
             memo="Neteo de anticipo",
+            third_type=party_type,
+            third_code=party_id,
         )
         difference = debit_value - credit_value
         if difference == 0:
