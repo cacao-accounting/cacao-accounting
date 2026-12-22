@@ -18,11 +18,15 @@ DATA_SVG_URI = (
 )
 
 try:
+    # ``weasyprint`` carga el runtime nativo (Pango/Cairo); ``weasyprint.urls``
+    # por sí solo no lo hace y dejaba ejecutar el test cuando faltaban las
+    # librerías del sistema, provocando un OSError en vez de un skip.
+    from weasyprint import HTML
     from weasyprint.urls import URLFetcher
 except (ImportError, OSError):
     _WEASYPRINT_AVAILABLE = False
 else:
-    _WEASYPRINT_AVAILABLE = URLFetcher is not None
+    _WEASYPRINT_AVAILABLE = HTML is not None and URLFetcher is not None
 
 pytestmark = [
     pytest.mark.skipif(not _WEASYPRINT_AVAILABLE, reason="WeasyPrint native runtime is unavailable."),
