@@ -1078,7 +1078,7 @@ def _add_entries(entries: list[GLEntry]) -> list[GLEntry]:
     _assert_entries_balance(entries)
     for entry in entries:
         try:
-            validate_gl_account_usage(entry.account_id, entry.voucher_type)
+            validate_gl_account_usage(entry.account_id, entry.voucher_type, entry.reference_type)
         except DefaultAccountError as exc:
             raise PostingError(str(exc)) from exc
     _lock_bank_candidate_scopes(entries)

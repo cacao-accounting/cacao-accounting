@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
 
 from cacao_accounting.accounting_engine.common.context import (
     AccountingReferences,
@@ -18,6 +21,12 @@ from cacao_accounting.accounting_engine.common.context import (
     LandedCostResult,
 )
 from cacao_accounting.accounting_engine.orchestrator.mapper import AccountingMapper
+from cacao_accounting.contabilidad import default_accounts as default_accounts_module
+from cacao_accounting.contabilidad.default_accounts import (
+    CAPITALIZED_INVENTORY_REFERENCE,
+    DefaultAccountError,
+    validate_gl_account_usage,
+)
 
 FECHA = date(2026, 5, 15)
 
@@ -128,3 +137,18 @@ def test_impuesto_capitalizable_debita_inventario_y_no_la_cuenta_fiscal():
     assert ("TAX-IVA", Decimal("165"), Decimal("0")) in lines
     assert ("AP-1", Decimal("0"), Decimal("1265")) in lines
     assert proforma.is_balanced
+    assert any(
+        line.account_id == "INV-1" and line.reference_type == CAPITALIZED_INVENTORY_REFERENCE for line in proforma.lines
+    )
+
+
+def test_guarda_permite_inventario_solo_para_capitalizacion(monkeypatch):
+    """La excepción por marcador no abre la cuenta de inventario a otras líneas."""
+    cuenta = SimpleNamespace(code="11.03.001", account_type="inventory")
+    monkeypatch.setattr(default_accounts_module, "_account_by_id", lambda _account_id: cuenta)
+
+    validate_gl_account_usage("INV-1", "purchase_invoice", CAPITALIZED_INVENTORY_REFERENCE)
+    with pytest.raises(DefaultAccountError, match="no puede afectarse"):
+        validate_gl_account_usage("INV-1", "purchase_invoice")
+    with pytest.raises(DefaultAccountError, match="no puede afectarse"):
+        validate_gl_account_usage("INV-1", "purchase_invoice", "other_reference")

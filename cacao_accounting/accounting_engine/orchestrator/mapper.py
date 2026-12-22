@@ -121,6 +121,8 @@ class AccountingMapper:
         landed: LandedCostResult,
     ) -> list[JournalEntryLineProforma]:
         """Debita a inventario el prorrateo capitalizable del expediente."""
+        from cacao_accounting.contabilidad.default_accounts import CAPITALIZED_INVENTORY_REFERENCE
+
         inventory_accounts = context.references.get("landed_inventory_accounts", {}) or {}
         lines: list[JournalEntryLineProforma] = []
         for allocation in landed.allocations:
@@ -136,6 +138,10 @@ class AccountingMapper:
                     side="debit",
                     description=f"{allocation.item_line_id} - Costo Importacion",
                     exchange_rate=self._document_exchange_rate(context),
+                    # La capitalización desde una factura es un ajuste de
+                    # valoración del inventario, no un movimiento de stock;
+                    # el marcador permite a la guarda de cuentas distinguirla.
+                    reference_type=CAPITALIZED_INVENTORY_REFERENCE,
                 )
             )
         return lines
@@ -518,6 +524,7 @@ class AccountingMapper:
         is_internal_fx_difference: bool = False,
         is_rounding_difference: bool = False,
         company_amount_override: Decimal | None = None,
+        reference_type: str | None = None,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
         transaction_value = amount if transaction_amount is None else transaction_amount
@@ -541,6 +548,7 @@ class AccountingMapper:
             party_id=party_id or None,
             is_internal_fx_difference=is_internal_fx_difference,
             is_rounding_difference=is_rounding_difference,
+            reference_type=reference_type,
         )
 
     def _finalize_proforma(

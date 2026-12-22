@@ -205,6 +205,7 @@ def _gl_entry_from_line(
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
             is_internal_fx_difference=line.is_internal_fx_difference,
+            reference_type=line.reference_type,
         ),
     )
 

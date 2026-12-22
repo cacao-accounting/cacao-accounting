@@ -139,6 +139,11 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
     "retained_earnings": frozenset({"period_close_run"}),
 }
 
+# Marca de las líneas GL que capitalizan impuestos o cargos en el inventario
+# desde un documento no logístico (por ejemplo una factura de compra). Es el
+# único caso en que una cuenta de inventario se afecta desde purchase_invoice.
+CAPITALIZED_INVENTORY_REFERENCE = "capitalized_inventory_cost"
+
 MANUAL_BLOCKED_ACCOUNT_TYPES: frozenset[str] = frozenset(
     {
         "inventory",
@@ -244,8 +249,13 @@ def apply_catalog_default_mapping(company: str, catalog_file: str | Path) -> Com
     return upsert_company_default_accounts(company, values)
 
 
-def validate_gl_account_usage(account_id: str, voucher_type: str | None) -> None:
-    """Valida restricciones estrictas de uso por tipo de cuenta."""
+def validate_gl_account_usage(account_id: str, voucher_type: str | None, reference_type: str | None = None) -> None:
+    """Valida restricciones estrictas de uso por tipo de cuenta.
+
+    ``reference_type`` identifica ajustes de valoración generados por el motor
+    contable; solo la capitalización en inventario puede afectar una cuenta de
+    stock desde una factura de compra (#2711).
+    """
     account = _account_by_id(account_id)
     if not account:
         raise DefaultAccountError(_("La cuenta contable configurada no existe."))
@@ -267,6 +277,12 @@ def validate_gl_account_usage(account_id: str, voucher_type: str | None) -> None
         return
     allowed_vouchers = ACCOUNT_TYPE_ALLOWED_VOUCHERS.get(account_type)
     if allowed_vouchers and voucher_type not in allowed_vouchers:
+        if (
+            account_type == "inventory"
+            and voucher_type == "purchase_invoice"
+            and reference_type == CAPITALIZED_INVENTORY_REFERENCE
+        ):
+            return
         raise DefaultAccountError(
             _("La cuenta %(account_code)s de tipo %(account_type)s no puede afectarse desde %(source)s.")
             % {
