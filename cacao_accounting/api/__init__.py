@@ -902,6 +902,7 @@ _SEARCH_SELECT_MODULE: dict[str, Any] = {
     "customer_group": ("sales", "purchases"),
     "supplier_group": ("sales", "purchases"),
     "price_list": ("sales", "purchases"),
+    "payment_terms": ("sales", "purchases"),
     # Catálogos de ítems y medidas usados por compras, ventas e inventario.
     "item": ("sales", "purchases", "inventory"),
     "batch": ("sales", "purchases", "inventory"),
