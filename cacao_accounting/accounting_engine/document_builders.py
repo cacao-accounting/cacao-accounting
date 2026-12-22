@@ -843,9 +843,14 @@ def _allocate_receipt_shipment_charges(
 ) -> tuple[list[dict[str, Any]], Decimal]:
     """Allocate the shipment's final charge shares by cumulative receipt quantity."""
     relation_by_landed_item = {str(relation.target_item_id): relation for relation in shipment_relations}
-    if any(str(item.id) not in relation_by_landed_item for item in landed_items):
-        raise CalculationContextBuilderError(_("Cada artículo del expediente debe estar vinculado a su orden de compra."))
-    item_categories = resolve_item_category_ids(item.item_code for item in landed_items)
+    # Las relaciones OC→ILC representan solo lo efectivamente recibido: una
+    # línea excluida del embarque (cantidad cero) no participa en el prorrateo
+    # y su cargo queda pendiente para el siguiente embarque (#2741).
+    received_landed_items = [item for item in landed_items if str(item.id) in relation_by_landed_item]
+    if not received_landed_items:
+        return [], Decimal("0")
+    received_landed_item_ids = {str(item.id) for item in received_landed_items}
+    item_categories = resolve_item_category_ids(item.item_code for item in received_landed_items)
     planned_items = [
         ItemContext(
             line_id=str(item.id),
@@ -860,7 +865,7 @@ def _allocate_receipt_shipment_charges(
             weight=_decimal_value(item.weight),
             volume=_decimal_value(item.volume),
         )
-        for item in landed_items
+        for item in received_landed_items
     ]
     actual_invoice_amounts = _posted_landed_cost_charge_amounts(landed_cost, charges, document)
     target_by_charge = {
@@ -899,7 +904,7 @@ def _allocate_receipt_shipment_charges(
             "source_rule_id": str(charge.id),
         }
         for charge in charges
-        if target_by_charge.get(str(charge.id))
+        if target_by_charge.get(str(charge.id)) in received_landed_item_ids
     ]
     planned_result = LandedCostEngine().calculate(
         planned_items,

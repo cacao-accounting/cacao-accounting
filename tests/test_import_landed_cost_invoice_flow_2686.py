@@ -3426,3 +3426,79 @@ def test_factura_de_cargos_aplica_plantilla_explicita(entorno_contable_aislado):
             select(DocumentTaxSummary).filter_by(document_type="purchase_invoice", document_id=invoice.id)
         ).scalar_one()
         assert summary.document_tax_total == Decimal("15.00")
+
+
+def test_linea_excluida_del_embarque_no_bloquea_el_prorrateo(entorno_contable_aislado):
+    """Una línea no recibida del expediente no participa ni bloquea el embarque (#2741).
+
+    La relación OC→ILC de la línea excluida queda revertida por la recepción;
+    el prorrateo debe cubrir solo las líneas recibidas y dejar pendiente el
+    cargo de la otra.
+    """
+    from cacao_accounting.accounting_engine.document_builders import _receipt_landed_cost_costs
+
+    env = entorno_contable_aislado
+    ids = _crear_flujo(env, con_recepcion=False)
+    with env.app.app_context():
+        landed = database.session.get(ImportLandedCost, ids["landed_cost_id"])
+        assert landed is not None
+        original_item = database.session.execute(
+            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id)
+        ).scalar_one()
+        charge = database.session.get(ImportLandedCostCharge, ids["charge_id"])
+        supplier = database.session.get(Party, landed.supplier_id)
+        warehouse = database.session.execute(select(Warehouse).filter_by(code=ids["warehouse_code"])).scalar_one()
+        assert charge is not None and supplier is not None and warehouse
+
+        charge.amount = charge.base_amount = Decimal("120")
+        second_order_item = PurchaseOrderItem(
+            purchase_order_id=landed.purchase_order_id,
+            item_code=original_item.item_code,
+            item_name=original_item.item_name,
+            qty=Decimal("10"),
+            qty_in_base_uom=Decimal("10"),
+            uom=original_item.uom,
+            rate=Decimal("40"),
+            amount=Decimal("400"),
+            base_rate=Decimal("40"),
+            base_amount=Decimal("400"),
+        )
+        second_landed_item = ImportLandedCostItem(
+            import_landed_cost_id=landed.id,
+            item_code=original_item.item_code,
+            item_name=original_item.item_name,
+            qty=Decimal("10"),
+            uom=original_item.uom,
+            rate=Decimal("40"),
+            amount=Decimal("400"),
+            base_rate=Decimal("40"),
+            base_amount=Decimal("400"),
+            warehouse=original_item.warehouse,
+        )
+        database.session.add_all([second_order_item, second_landed_item])
+        database.session.flush()
+        database.session.add(
+            DocumentRelation(
+                source_type="purchase_order",
+                source_id=landed.purchase_order_id,
+                source_item_id=second_order_item.id,
+                target_type="import_landed_cost",
+                target_id=landed.id,
+                target_item_id=second_landed_item.id,
+                company="cacao",
+                qty=Decimal("10"),
+                qty_in_base_uom=Decimal("10"),
+                uom=original_item.uom,
+                rate=Decimal("40"),
+                amount=Decimal("400"),
+                relation_type="shipment",
+                status="reverted",
+            )
+        )
+        receipt, receipt_item = _partial_receipt_for_landed_item(
+            landed, original_item, supplier, warehouse, date(2026, 5, 15), Decimal("10"), Decimal("600")
+        )
+        allocations, total = _receipt_landed_cost_costs(receipt, [receipt_item])
+
+    assert total > Decimal("0")
+    assert {str(row["item_line_id"]) for row in allocations} == {str(receipt_item.id)}
