@@ -3085,6 +3085,8 @@ def compras_recepcion_editar(receipt_id: str):
     formulario = FormularioRecepcionCompra(obj=registro)
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
     formulario.naming_series.choices = _series_choices("purchase_receipt", selected_company)
     from cacao_accounting.inventario.service import transaction_form_item_catalog
 
@@ -3130,7 +3132,7 @@ def compras_recepcion_editar(receipt_id: str):
         "initialHeader": {
             "company": registro.company or "",
             "posting_date": str(registro.posting_date or ""),
-            "currency": registro.transaction_currency or "",
+            "currency": registro.transaction_currency or company_functional_currency(selected_company) or "",
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
             "party_label": registro.supplier_name or "",
@@ -3601,6 +3603,8 @@ def compras_factura_compra_editar(invoice_id: str):
     formulario = FormularioFacturaCompra(obj=registro)
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
     formulario.naming_series.choices = _series_choices("purchase_invoice", selected_company)
     from cacao_accounting.inventario.service import transaction_form_item_catalog
 
@@ -3639,7 +3643,7 @@ def compras_factura_compra_editar(invoice_id: str):
         "initialHeader": {
             "company": registro.company or "",
             "posting_date": str(registro.posting_date or ""),
-            "currency": registro.transaction_currency or "",
+            "currency": registro.transaction_currency or company_functional_currency(selected_company) or "",
             "remarks": registro.remarks or "",
             "party": registro.supplier_id or "",
             "party_label": registro.supplier_name or "",

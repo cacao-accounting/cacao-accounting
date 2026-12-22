@@ -586,11 +586,15 @@ def _build_header(
         allow_mixed=spec.target_type == "payment_entry",
     )
     party_header = _party_header(documents, spec)
+    # Sin moneda transaccional en el origen se hereda la funcional de la
+    # compañía: el formulario no debe quedar bloqueado por un campo vacío
+    # cuando no hay conversión que resolver (#2732, #2738).
+    inherited_currency = transaction_currency or base_currency or ""
     header: dict[str, Any] = {
         "company": company,
         "posting_date": posting_date,
-        "transaction_currency": transaction_currency or "",
-        "currency": transaction_currency or "",
+        "transaction_currency": inherited_currency,
+        "currency": inherited_currency,
         "base_currency": base_currency or "",
         "exchange_rate": exchange_rate,
         **party_header,

@@ -2084,6 +2084,8 @@ def ventas_entrega_editar(note_id: str):
 
     lineas = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=registro.id)).scalars()
     naming_series = database.session.get(NamingSeries, registro.naming_series_id) if registro.naming_series_id else None
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
     transaction_config = {
         "formKey": _FORMKEY_DELIVERY_NOTE,
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
@@ -2097,7 +2099,7 @@ def ventas_entrega_editar(note_id: str):
             "company": registro.company or "",
             "naming_series": registro.naming_series_id or "",
             "naming_series_label": naming_series.name if naming_series else "",
-            "currency": registro.transaction_currency or "",
+            "currency": registro.transaction_currency or company_functional_currency(selected_company) or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",

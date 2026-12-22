@@ -117,3 +117,66 @@ def test_devolucion_precarga_moneda_y_permite_cantidad_cero(entorno_contable_ais
     edit_html = client.get(f"/buying/purchase-receipt/{draft_id}/edit").get_data(as_text=True)
     assert '"allowZeroQty": true' in edit_html
     assert '"currency": "NIO"' in edit_html
+
+
+def test_hidrata_moneda_funcional_si_el_documento_no_la_tiene(entorno_contable_aislado):
+    """Ni la edición ni la devolución derivada quedan bloqueadas por moneda vacía."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
+        receipt = PurchaseReceipt(
+            company="cacao",
+            supplier_id=supplier.id,
+            supplier_name=supplier.name,
+            posting_date=FECHA,
+            docstatus=1,
+            transaction_currency=None,
+            base_currency=None,
+            exchange_rate=None,
+        )
+        database.session.add(receipt)
+        database.session.flush()
+        database.session.add(
+            PurchaseReceiptItem(
+                purchase_receipt_id=receipt.id,
+                item_code="ART01",
+                item_name="Articulo Comercial",
+                qty=Decimal("5"),
+                qty_in_base_uom=Decimal("5"),
+                uom="UND",
+                rate=Decimal("40"),
+                amount=Decimal("200"),
+            )
+        )
+        draft = PurchaseReceipt(
+            company="cacao",
+            posting_date=FECHA,
+            docstatus=0,
+            is_return=True,
+            transaction_currency=None,
+            base_currency=None,
+            exchange_rate=None,
+        )
+        database.session.add(draft)
+        database.session.flush()
+        database.session.add(
+            PurchaseReceiptItem(
+                purchase_receipt_id=draft.id,
+                item_code="ART01",
+                item_name="Articulo Comercial",
+                qty=Decimal("5"),
+                qty_in_base_uom=Decimal("5"),
+                uom="UND",
+                rate=Decimal("40"),
+                amount=Decimal("200"),
+            )
+        )
+        database.session.commit()
+        admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
+        receipt_id, draft_id = str(receipt.id), str(draft.id)
+
+    client = _authenticated_client(app, admin_id)
+    edit_html = client.get(f"/buying/purchase-receipt/{draft_id}/edit").get_data(as_text=True)
+    assert '"currency": "NIO"' in edit_html
+    return_html = client.get(f"/buying/purchase-receipt/new?from_receipt={receipt_id}").get_data(as_text=True)
+    assert '"currency": "NIO"' in return_html

@@ -70,6 +70,31 @@ def test_edicion_precarga_serie_de_numeracion(entorno_contable_aislado):
     assert header["naming_series_label"] == "REM-2732"
 
 
+def test_edicion_hidrata_moneda_funcional_si_el_borrador_no_la_tiene(entorno_contable_aislado):
+    """Un borrador sin moneda transaccional no puede quedar bloqueado al editar."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+        note = DeliveryNote(
+            company="cacao",
+            customer_id=customer.id,
+            customer_name=customer.name,
+            posting_date=FECHA,
+            transaction_currency=None,
+            docstatus=0,
+        )
+        database.session.add(note)
+        database.session.commit()
+        admin_id = str(database.session.execute(select(User.id).filter_by(user="admin")).scalar_one())
+        note_id = str(note.id)
+
+    response = _authenticated_client(app, admin_id).get(f"/sales/delivery-note/{note_id}/edit")
+
+    assert response.status_code == 200
+    header = _initial_header(response.get_data(as_text=True))
+    assert header["currency"] == "NIO"
+
+
 def test_grilla_envia_tarifa_aunque_la_columna_este_oculta(entorno_contable_aislado):
     """La tarifa resuelta del catálogo viaja en un input oculto si no se muestra el precio."""
     app = entorno_contable_aislado.app
