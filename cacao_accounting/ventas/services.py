@@ -3993,8 +3993,9 @@ def _persist_sales_reversal_relation(invoice: SalesInvoice) -> None:
     if target_type in {"sales_credit_note", "sales_return"}:
         from cacao_accounting.document_flow.payment import compute_outstanding_amount
 
-        # Only the source's still-open AR is applied; any excess remains customer credit.
-        amount = min(amount, compute_outstanding_amount(source))
+        # Exclude this note's line relations: they are already present when
+        # the header relation is finalized and must not consume its capacity twice.
+        amount = min(amount, compute_outstanding_amount(source, exclude_note_id=str(invoice.id)))
     assert_relation_same_party("sales_invoice", invoice.reversal_of, target_type, invoice.id)
     new_relation = DocumentRelation(
         source_type="sales_invoice",

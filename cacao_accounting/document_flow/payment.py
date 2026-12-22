@@ -457,12 +457,16 @@ def compute_outstanding_amount(
     *,
     signed: bool = False,
     exclude_payment_id: str | None = None,
+    exclude_note_id: str | None = None,
 ) -> Decimal:
     """Calcula el saldo vivo de un documento y opcionalmente conserva su signo contable.
 
     El valor predeterminado es positivo para mantener el contrato de los
     flujos de asignación; ``signed=True`` expone como crédito negativo el
     saldo pendiente de una nota de crédito o devolución.
+
+    ``exclude_note_id`` permite medir el saldo previo a una nota cuando sus
+    relaciones de línea ya existen y todavía se calcula su aplicación de cabecera.
     """
     current_view = as_of_date is None or as_of_date >= date.today()
     if as_of_date is None:
@@ -522,7 +526,12 @@ def compute_outstanding_amount(
         balance += pending_amount if is_return else -pending_amount
         # Una aplicación reduce la factura origen y acerca a cero el saldo
         # firmado negativo de la nota de crédito aplicada.
-        allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date, current_view=current_view)
+        allocated_notes = _compute_allocated_notes_amount(
+            document,
+            as_of_date=as_of_date,
+            current_view=current_view,
+            exclude_note_id=exclude_note_id,
+        )
         if is_return:
             allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
         balance += allocated_notes if is_return else -allocated_notes
@@ -531,7 +540,12 @@ def compute_outstanding_amount(
         decimal_or_zero(reference.allocated_amount)
         for reference in _document_payment_references(document, as_of_date=as_of_date, exclude_payment_id=exclude_payment_id)
     )
-    allocated_notes = _compute_allocated_notes_amount(document, as_of_date=as_of_date, current_view=current_view)
+    allocated_notes = _compute_allocated_notes_amount(
+        document,
+        as_of_date=as_of_date,
+        current_view=current_view,
+        exclude_note_id=exclude_note_id,
+    )
     if is_return:
         allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
     outstanding = grand_total - allocated_payments - allocated_notes
@@ -556,9 +570,10 @@ def _note_relation_amount_subquery(
     relation_types: tuple[str, ...],
     target_types: tuple[str, ...],
     current_view: bool,
+    exclude_note_id: str | None = None,
 ):
     """Construye la subconsulta de importes de notas aplicadas a un documento."""
-    return (
+    query = (
         select(
             DocumentRelation.source_id.label("source_id"),
             DocumentRelation.target_id.label("target_id"),
@@ -596,8 +611,10 @@ def _note_relation_amount_subquery(
             invoice_model.posting_date <= as_of_date,
         )
         .group_by(DocumentRelation.source_id, DocumentRelation.target_id)
-        .subquery()
     )
+    if exclude_note_id:
+        query = query.where(DocumentRelation.target_id != exclude_note_id)
+    return query.subquery()
 
 
 def _sum_applied_note_amounts(
@@ -608,6 +625,7 @@ def _sum_applied_note_amounts(
     as_of_date: date,
     target_types: tuple[str, ...],
     current_view: bool,
+    exclude_note_id: str | None = None,
 ) -> Decimal:
     """Suma las notas aplicadas en ventas y compras para los tipos indicados."""
     total = Decimal("0")
@@ -625,12 +643,19 @@ def _sum_applied_note_amounts(
             relation_types=relation_types,
             target_types=target_types,
             current_view=current_view,
+            exclude_note_id=exclude_note_id,
         )
         total += decimal_or_zero(database.session.execute(select(func.sum(subquery.c.amount))).scalar())
     return total
 
 
-def _compute_allocated_notes_amount(document: Any, as_of_date: date, *, current_view: bool = False) -> Decimal:
+def _compute_allocated_notes_amount(
+    document: Any,
+    as_of_date: date,
+    *,
+    current_view: bool = False,
+    exclude_note_id: str | None = None,
+) -> Decimal:
     """Suma el monto de notas de credito aplicadas y posteadas al documento.
 
     Las notas de debito son documentos AR/AP independientes con su propio
@@ -649,6 +674,7 @@ def _compute_allocated_notes_amount(document: Any, as_of_date: date, *, current_
         as_of_date=as_of_date,
         target_types=("sales_credit_note", "sales_return", "purchase_credit_note"),
         current_view=current_view,
+        exclude_note_id=exclude_note_id,
     )
 
 
