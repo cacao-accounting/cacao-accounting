@@ -1612,7 +1612,7 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
     return result
 
 
-def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None = None) -> list[GLEntry]:
+def post_import_landed_cost(document: ImportLandedCost) -> list[GLEntry]:
     """Genera GL para un costo de importacion aprobado."""
     from cacao_accounting.approval_engine import assert_execution_authorized
 
@@ -5884,7 +5884,7 @@ def post_document_to_gl(document: Any, ledger_code: str | None = None) -> list[G
     elif isinstance(document, ComprobanteContable):
         entries = post_comprobante_contable(document, ledger_code=ledger_code)
     elif isinstance(document, ImportLandedCost):
-        entries = post_import_landed_cost(document, ledger_code=ledger_code)
+        entries = post_import_landed_cost(document)
     else:
         raise PostingError(_("Tipo de documento no soportado para posting contable."))
     _post_document_ar_ap(document, entries)

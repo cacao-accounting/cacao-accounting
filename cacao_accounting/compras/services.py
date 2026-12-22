@@ -1749,69 +1749,86 @@ def _purchase_line_discount(
     return percentage, amount or None, quantize_currency_amount(net, currency)
 
 
+def _purchase_receipt_exchange_rate(receipt: PurchaseReceipt) -> Decimal:
+    """Resuelve la tasa de la recepción o la vigente para su moneda."""
+    if receipt.exchange_rate:
+        return Decimal(str(receipt.exchange_rate))
+    return _purchase_exchange_rate(receipt.company, receipt.posting_date, receipt.transaction_currency)
+
+
+def _build_purchase_receipt_item(
+    receipt: PurchaseReceipt,
+    receipt_id: str,
+    index: int,
+    item_code: str,
+    form: Mapping[str, Any],
+    exchange_rate: Decimal,
+) -> PurchaseReceiptItem | None:
+    """Construye y persiste una línea de recepción desde el formulario.
+
+    Devuelve ``None`` cuando la línea se excluye dejando la cantidad en cero.
+    """
+    qty = _form_decimal(f"qty_{index}", "1", values=form)
+    if qty < 0:
+        raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
+    if qty == 0:
+        # #2741: una línea del embarque puede excluirse dejándola en cero.
+        return None
+    uom = form.get(f"uom_{index}") or None
+    warehouse_code = form.get("to_warehouse") or form.get("warehouse") or form.get(f"warehouse_{index}") or None
+    _validate_receipt_warehouse(warehouse_code, item_code, receipt.company)
+    linea = PurchaseReceiptItem(
+        purchase_receipt_id=receipt_id,
+        item_code=item_code,
+        item_name=form.get(f"item_name_{index}", ""),
+        description=form.get(f"description_{index}"),
+        qty=qty,
+        uom=uom,
+        rate=Decimal("0"),
+        amount=Decimal("0"),
+        warehouse=warehouse_code,
+        batch_id=form.get(f"batch_id_{index}") or None,
+        serial_no=form.get(f"serial_no_{index}") or None,
+    )
+    linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
+    source_rate = _purchase_receipt_source_rate(index, receipt, item_code, qty, linea.qty_in_base_uom, values=form)
+    rate = (
+        source_rate if source_rate is not None else _form_decimal(f"rate_{index}", "0", max_fractional_digits=8, values=form)
+    )
+    gross_amount = quantize_currency_amount(qty * rate, receipt.transaction_currency)
+    discount_percentage, discount_amount, amount = _purchase_line_discount(
+        index, gross_amount, receipt.transaction_currency, form
+    )
+    linea.rate = rate
+    linea.amount = amount
+    linea.discount_percentage = discount_percentage
+    linea.discount_amount = discount_amount
+    linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
+    database.session.add(linea)
+    database.session.flush()
+    _create_line_relation(index, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount, values=form)
+    return linea
+
+
 def _save_purchase_receipt_items(receipt_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
     """Guarda las líneas de una recepción de compra desde el formulario."""
     receipt = database.session.get(PurchaseReceipt, receipt_id)
-    company = receipt.company if receipt is not None else None
-    exchange_rate = (
-        Decimal(str(receipt.exchange_rate))
-        if receipt is not None and receipt.exchange_rate
-        else _purchase_exchange_rate(
-            company,
-            receipt.posting_date if receipt else None,
-            receipt.transaction_currency if receipt else None,
-        )
-    )
+    if receipt is None:
+        raise DocumentFlowError(_("La recepción no existe."), 404)
+    exchange_rate = _purchase_receipt_exchange_rate(receipt)
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
     form = _purchase_form(values)
-    for i, item_code in form_line_items(form, "item_code"):
-        if item_code.strip():
-            qty = _form_decimal(f"qty_{i}", "1", values=form)
-            if qty < 0:
-                raise DocumentFlowError(_msg_cantidad_item(item_code), 400)
-            if qty == 0:
-                # #2741: una línea del embarque puede excluirse dejándola en cero.
-                continue
-            uom = form.get(f"uom_{i}") or None
-            warehouse_code = form.get("to_warehouse") or form.get("warehouse") or form.get(f"warehouse_{i}") or None
-            _validate_receipt_warehouse(warehouse_code, item_code, company)
-            linea = PurchaseReceiptItem(
-                purchase_receipt_id=receipt_id,
-                item_code=item_code,
-                item_name=form.get(f"item_name_{i}", ""),
-                description=form.get(f"description_{i}"),
-                qty=qty,
-                uom=uom,
-                rate=Decimal("0"),
-                amount=Decimal("0"),
-                warehouse=warehouse_code,
-                batch_id=form.get(f"batch_id_{i}") or None,
-                serial_no=form.get(f"serial_no_{i}") or None,
-            )
-            linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
-            source_rate = _purchase_receipt_source_rate(i, receipt, item_code, qty, linea.qty_in_base_uom, values=form)
-            rate = (
-                source_rate
-                if source_rate is not None
-                else _form_decimal(f"rate_{i}", "0", max_fractional_digits=8, values=form)
-            )
-            gross_amount = quantize_currency_amount(qty * rate, receipt.transaction_currency)
-            discount_percentage, discount_amount, amount = _purchase_line_discount(
-                i, gross_amount, receipt.transaction_currency, form
-            )
-            linea.rate = rate
-            linea.amount = amount
-            linea.discount_percentage = discount_percentage
-            linea.discount_amount = discount_amount
-            linea.base_amount, _base_rate = _compute_base_amounts(linea.amount, exchange_rate, receipt.base_currency)
-            database.session.add(linea)
-            database.session.flush()
-            _create_line_relation(i, "purchase_receipt", receipt_id, linea.id, qty, uom, rate, amount, values=form)
-            total_qty += qty
-            total += amount
-            line_count += 1
+    for index, item_code in form_line_items(form, "item_code"):
+        if not item_code.strip():
+            continue
+        linea = _build_purchase_receipt_item(receipt, receipt_id, index, item_code, form, exchange_rate)
+        if linea is None:
+            continue
+        total_qty += linea.qty
+        total += linea.amount
+        line_count += 1
     if line_count == 0:
         raise DocumentFlowError(DOCUMENT_REQUIRES_LINE_MSG, 400)
     return total_qty, total
@@ -2868,11 +2885,8 @@ def _create_purchase_receipt_from_form():
         return None
 
 
-def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseReceipt:
-    """Build a receipt draft through the same S2P validations as the web flow."""
-    form = _purchase_form(values)
-    posting_date = _parse_date(form.get("posting_date"))
-    supplier_id = form.get("supplier_id") or None
+def _purchase_receipt_source_context(form: Mapping[str, Any]) -> tuple[Any, str | None, Any, str, str]:
+    """Resuelve fuente documental, compañía y moneda de la recepción."""
     from_receipt = form.get("from_receipt") or None
     from_order = form.get("from_order") or None
     from_landed_cost_id = form.get("from_landed_cost") or None
@@ -2882,18 +2896,51 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
     source, from_order = _resolve_receipt_creation_source(from_receipt, from_order)
     company, transaction_currency = _validate_purchase_flow_header(source, form_data=form)
     _validate_landed_cost_receipt_source(landed_cost_source, source, company, transaction_currency)
+    return source, from_order, landed_cost_source, company, transaction_currency
+
+
+def _purchase_receipt_base_currency(company: str) -> str:
+    """Exige una moneda funcional configurada para la compañía."""
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency
 
     base_currency = company_functional_currency(company)
     if not base_currency:
         raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
+    return base_currency
+
+
+def _purchase_receipt_supplier(
+    form: Mapping[str, Any],
+    source: Any,
+    company: str,
+) -> tuple[str | None, Party | None]:
+    """Resuelve y autoriza el proveedor de la recepción."""
+    supplier_id = form.get("supplier_id") or None
     supplier_id = supplier_id or getattr(source, "supplier_id", None)
-    if from_receipt:
+    if form.get("from_receipt"):
         _validate_purchase_return_supplier(source, supplier_id, company)
     supplier = database.session.get(Party, supplier_id) if supplier_id else None
     # The S2P receipt remains an Inventory operation and enforces inventory.create.
     exige_acceso_compania("inventory", company, "crear")
     _validate_supplier_company_membership(supplier_id, company)
+    return supplier_id, supplier
+
+
+def _new_purchase_receipt(
+    *,
+    source: Any,
+    from_order: str | None,
+    landed_cost_source: Any,
+    company: str,
+    supplier_id: str | None,
+    supplier: Party | None,
+    form: Mapping[str, Any],
+    posting_date: Any,
+    transaction_currency: str,
+    base_currency: str,
+) -> PurchaseReceipt:
+    """Construye, numera y persiste el encabezado de la recepción."""
+    from_receipt = bool(form.get("from_receipt"))
     receipt = PurchaseReceipt(
         supplier_id=supplier_id,
         supplier_name=supplier.name if supplier else None,
@@ -2909,7 +2956,7 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
             if getattr(landed_cost_source or source, "exchange_rate", None)
             else _purchase_exchange_rate(company, posting_date, transaction_currency)
         ),
-        is_return=bool(from_receipt),
+        is_return=from_receipt,
         reversal_of=source.id if from_receipt else None,
         docstatus=0,
     )
@@ -2923,7 +2970,11 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
         posting_date_raw=posting_date,
         naming_series_id=form.get("naming_series") or None,
     )
-    _total_qty, total = _save_purchase_receipt_items(receipt.id, form)
+    return receipt
+
+
+def _finalize_purchase_receipt(receipt: PurchaseReceipt, landed_cost_source: Any, total: Decimal) -> None:
+    """Valida vínculos de origen, cierra remanentes y fija totales."""
     if receipt.purchase_order_id and not receipt.is_return:
         receipt_items = _active_receipt_items(receipt.id)
         _validate_purchase_source_link(receipt, "purchase_order", receipt.purchase_order_id, receipt_items)
@@ -2931,6 +2982,29 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
         _link_receipt_lines_to_landed_cost(receipt, landed_cost_source)
         _close_unreceived_landed_cost_relations(receipt, landed_cost_source)
     _set_purchase_receipt_totals(receipt, total)
+
+
+def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseReceipt:
+    """Build a receipt draft through the same S2P validations as the web flow."""
+    form = _purchase_form(values)
+    posting_date = _parse_date(form.get("posting_date"))
+    source, from_order, landed_cost_source, company, transaction_currency = _purchase_receipt_source_context(form)
+    base_currency = _purchase_receipt_base_currency(company)
+    supplier_id, supplier = _purchase_receipt_supplier(form, source, company)
+    receipt = _new_purchase_receipt(
+        source=source,
+        from_order=from_order,
+        landed_cost_source=landed_cost_source,
+        company=company,
+        supplier_id=supplier_id,
+        supplier=supplier,
+        form=form,
+        posting_date=posting_date,
+        transaction_currency=transaction_currency,
+        base_currency=base_currency,
+    )
+    _total_qty, total = _save_purchase_receipt_items(receipt.id, form)
+    _finalize_purchase_receipt(receipt, landed_cost_source, total)
     return receipt
 
 
