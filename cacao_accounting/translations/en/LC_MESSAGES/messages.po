@@ -30373,6 +30373,60 @@ msgstr "Complete or cancel pending expenses before closing the petty cash fund."
 msgid "Sin condiciones"
 msgstr "No terms"
 
+msgid "Condiciones de Pago"
+msgstr "Payment Terms"
+
+msgid "Días plazo"
+msgstr "Due days"
+
+msgid "Días dcto."
+msgstr "Discount days"
+
+msgid "Porcentaje dcto."
+msgstr "Discount percent"
+
+msgid "Catálogo de condiciones de pago"
+msgstr "Payment terms catalog"
+
+msgid "Buscar condición de pago"
+msgstr "Search payment terms"
+
+msgid "El nombre de la condición de pago es obligatorio."
+msgstr "The payment terms name is required."
+
+msgid "El plazo en días debe ser un número entero."
+msgstr "The due days must be an integer."
+
+msgid "El plazo en días no puede ser negativo."
+msgstr "The due days cannot be negative."
+
+msgid "Los días de descuento debe ser un número entero."
+msgstr "The discount days must be an integer."
+
+msgid "Los días de descuento no puede ser negativo."
+msgstr "The discount days cannot be negative."
+
+msgid "El porcentaje de descuento no es válido."
+msgstr "The discount percentage is not valid."
+
+msgid "El porcentaje de descuento debe estar entre 0 y 100."
+msgstr "The discount percentage must be between 0 and 100."
+
+msgid "Los días y el porcentaje de descuento deben configurarse juntos."
+msgstr "Discount days and percentage must be configured together."
+
+msgid "Ya existe una condición de pago con ese nombre."
+msgstr "A payment term with that name already exists."
+
+msgid "La condición de pago seleccionada no existe."
+msgstr "The selected payment term does not exist."
+
+msgid "Estado de la condición de pago actualizado."
+msgstr "Payment term status updated."
+
+msgid "Condición de pago guardada correctamente."
+msgstr "Payment term saved successfully."
+
 msgid "Las condiciones de pago seleccionadas no existen."
 msgstr "The selected payment terms do not exist."
 
@@ -30477,3 +30531,6 @@ msgstr "Each invoice line must keep an active relation with its source document.
 
 msgid "La fecha fin no puede ser anterior a la fecha inicio."
 msgstr "The end date cannot be earlier than the start date."
+
+msgid "Las condiciones de pago seleccionadas no están activas."
+msgstr "The selected payment terms are not active."

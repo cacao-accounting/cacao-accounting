@@ -38,6 +38,7 @@ from cacao_accounting.database import (
     Party,
     PartyGroup,
     PettyCashAccount,
+    PaymentTerms,
     PurchaseOrder,
     PriceList,
     Project,
@@ -695,6 +696,15 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
             "recognition_event": "recognition_event",
             "is_active": "is_active",
         },
+        default_filters={"is_active": True},
+    ),
+    "payment_terms": SearchSelectSpec(
+        doctype="payment_terms",
+        model=PaymentTerms,
+        search_fields=("name", "description"),
+        value_field="id",
+        label_builder=lambda terms: terms.name,
+        allowed_filters={"is_active": "is_active"},
         default_filters={"is_active": True},
     ),
     "price_list": SearchSelectSpec(

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block contenido %}
+<div class="ca-page-header"><h4>{{ _("Condiciones de Pago") }}</h4></div>
+<form method="post" class="mb-4">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+  <input type="hidden" name="terms_id" value="{{ editing.id if editing else '' }}" />
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label" for="payment-terms-name">{{ _("Nombre") }}</label>
+      <input class="form-control" id="payment-terms-name" name="name" value="{{ editing.name if editing else '' }}" required maxlength="100">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="payment-terms-description">{{ _("Descripción") }}</label>
+      <input class="form-control" id="payment-terms-description" name="description" value="{{ editing.description or '' if editing else '' }}">
+    </div>
+    <div class="col-md-1">
+      <label class="form-label" for="payment-terms-due-days">{{ _("Días plazo") }}</label>
+      <input class="form-control" id="payment-terms-due-days" name="due_days" type="number" min="0" step="1" value="{{ editing.due_days if editing else 0 }}">
+    </div>
+    <div class="col-md-1">
+      <label class="form-label" for="payment-terms-discount-days">{{ _("Días dcto.") }}</label>
+      <input class="form-control" id="payment-terms-discount-days" name="discount_days" type="number" min="0" step="1" value="{{ editing.discount_days if editing and editing.discount_days is not none else '' }}">
+    </div>
+    <div class="col-md-1">
+      <label class="form-label" for="payment-terms-discount-percent">{{ _("Porcentaje dcto.") }}</label>
+      <input class="form-control" id="payment-terms-discount-percent" name="discount_percent" type="number" min="0" max="100" step="0.01" value="{{ editing.discount_percent if editing and editing.discount_percent is not none else '' }}">
+    </div>
+    <div class="col-md-1 form-check">
+      <input class="form-check-input" type="checkbox" name="is_active" id="payment-terms-active" {% if not editing or editing.is_active %}checked{% endif %}>
+      <label class="form-check-label" for="payment-terms-active">{{ _("Activa") }}</label>
+    </div>
+    <div class="col-md-2">
+      <button class="btn btn-primary" type="submit">{{ _("Guardar") }}</button>
+      {% if editing %}<a class="btn btn-outline-secondary" href="{{ url_for('admin.condiciones_pago') }}">{{ _("Cancelar") }}</a>{% endif %}
+    </div>
+  </div>
+</form>
+<table class="table table-sm">
+  <caption>{{ _("Catálogo de condiciones de pago") }}</caption>
+  <thead>
+    <tr><th>{{ _("Nombre") }}</th><th>{{ _("Descripción") }}</th><th>{{ _("Días plazo") }}</th><th>{{ _("Días dcto.") }}</th><th>{{ _("Porcentaje dcto.") }}</th><th>{{ _("Activa") }}</th><th>{{ _("Acciones") }}</th></tr>
+  </thead>
+  <tbody>
+    {% for terms in payment_terms %}
+    <tr>
+      <td>{{ terms.name }}</td>
+      <td>{{ terms.description or "" }}</td>
+      <td>{{ terms.due_days }}</td>
+      <td>{{ terms.discount_days if terms.discount_days is not none else "" }}</td>
+      <td>{{ terms.discount_percent if terms.discount_percent is not none else "" }}</td>
+      <td>{{ _("Sí") if terms.is_active else _("No") }}</td>
+      <td class="d-flex gap-2">
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('admin.condiciones_pago', edit_id=terms.id) }}">{{ _("Editar") }}</a>
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
+          <input type="hidden" name="terms_id" value="{{ terms.id }}" />
+          <input type="hidden" name="action" value="toggle" />
+          <button class="btn btn-outline-secondary btn-sm" type="submit">{{ _("Deshabilitar") if terms.is_active else _("Habilitar") }}</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

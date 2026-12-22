@@ -43,6 +43,7 @@ from cacao_accounting.database import (
     Modules,
     PartyGroup,
     Party,
+    PaymentTerms,
     PriceList,
     PurchaseMatchingConfig,
     Roles,
@@ -165,6 +166,7 @@ ADMIN_LISTA_IMPUESTOS = "admin.lista_impuestos"
 ADMIN_LISTA_PLANTILLAS_IMPUESTO = "admin.lista_plantillas_impuesto"
 ADMIN_ITEMS_PLANTILLA_IMPUESTO = "admin.items_plantilla_impuesto"
 ADMIN_LISTA_PRECIOS = "admin.lista_precios"
+ADMIN_CONDICIONES_PAGO = "admin.condiciones_pago"
 MENSAJE_TARIFA_DUPLICADA = "Ya existe una tarifa con los mismos criterios para este artículo."
 ADMIN_PRECIOS_ITEM = "admin.precios_item"
 ADMIN_CONFIG_CONCILIACION_COMPRAS = "admin.config_conciliacion_compras"
@@ -1239,6 +1241,120 @@ def lista_precios():
         if _can_access_price_list_company(price_list)
     ]
     return render_template("admin/price_lists.html", price_lists=price_lists, titulo=_("Listas de Precios"))
+
+
+def _optional_non_negative_int(raw: str, label: str) -> int | None:
+    """Convierte un entero opcional no negativo o explica el rechazo."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ValueError(_("%(label)s debe ser un número entero.") % {"label": label}) from exc
+    if parsed < 0:
+        raise ValueError(_("%(label)s no puede ser negativo.") % {"label": label})
+    return parsed
+
+
+def _payment_terms_form_payload() -> dict[str, object]:
+    """Valida los campos editables del catálogo de condiciones de pago."""
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        raise ValueError(_("El nombre de la condición de pago es obligatorio."))
+    due_days = _optional_non_negative_int(request.form.get("due_days") or "0", _("El plazo en días")) or 0
+    discount_days = _optional_non_negative_int(request.form.get("discount_days") or "", _("Los días de descuento"))
+    discount_raw = (request.form.get("discount_percent") or "").strip()
+    discount_percent = None
+    if discount_raw:
+        try:
+            discount_percent = Decimal(discount_raw).quantize(Decimal("0.01"))
+        except InvalidOperation as exc:
+            raise ValueError(_("El porcentaje de descuento no es válido.")) from exc
+        if discount_percent < 0 or discount_percent > 100:
+            raise ValueError(_("El porcentaje de descuento debe estar entre 0 y 100."))
+    if (discount_days is None) != (discount_percent is None):
+        raise ValueError(_("Los días y el porcentaje de descuento deben configurarse juntos."))
+    return {
+        "name": name,
+        "description": (request.form.get("description") or "").strip() or None,
+        "due_days": due_days,
+        "discount_days": discount_days,
+        "discount_percent": discount_percent,
+        "is_active": request.form.get("is_active") is not None,
+    }
+
+
+def _payment_terms_name_taken(name: str, exclude_id: str | None) -> bool:
+    """Comprueba la unicidad del nombre del catálogo."""
+    query = database.select(PaymentTerms.id).where(PaymentTerms.name == name)
+    if exclude_id:
+        query = query.where(PaymentTerms.id != exclude_id)
+    return database.session.execute(query.limit(1)).scalar_one_or_none() is not None
+
+
+def _payment_terms_target(terms_id: str | None) -> PaymentTerms | None:
+    """Carga la condición a editar y avisa si la referencia no existe."""
+    if not terms_id:
+        return None
+    terms = database.session.get(PaymentTerms, terms_id)
+    if terms is None:
+        flash(_("La condición de pago seleccionada no existe."), "danger")
+    return terms
+
+
+def _save_payment_terms(terms: PaymentTerms | None, terms_id: str | None) -> str | None:
+    """Guarda el formulario y devuelve la URL a la que redirigir."""
+    try:
+        values = _payment_terms_form_payload()
+        if _payment_terms_name_taken(str(values["name"]), terms.id if terms else None):
+            raise ValueError(_("Ya existe una condición de pago con ese nombre."))
+        if terms is None:
+            terms = PaymentTerms()
+            database.session.add(terms)
+        for field, value in values.items():
+            setattr(terms, field, value)
+        database.session.commit()
+    except ValueError as exc:
+        database.session.rollback()
+        flash(str(exc), "danger")
+        return url_for(ADMIN_CONDICIONES_PAGO, edit_id=terms_id) if terms_id else url_for(ADMIN_CONDICIONES_PAGO)
+    flash(_("Condición de pago guardada correctamente."), "success")
+    return url_for(ADMIN_CONDICIONES_PAGO)
+
+
+def _toggle_payment_terms(terms: PaymentTerms | None) -> None:
+    """Habilita o deshabilita una condición conservando su historial."""
+    if terms is None:
+        flash(_("La condición de pago seleccionada no existe."), "danger")
+        return
+    terms.is_active = not terms.is_active
+    database.session.commit()
+    flash(_("Estado de la condición de pago actualizado."), "success")
+
+
+@admin.route("/settings/payment-terms", methods=["GET", "POST"])
+@login_required
+@modulo_activo("admin")
+def condiciones_pago():
+    """Administra el catálogo de condiciones de pago de terceros."""
+    _require_system_admin()
+    terms_id = request.form.get("terms_id") or request.args.get("edit_id") or None
+    terms = _payment_terms_target(terms_id)
+    if terms_id and terms is None:
+        return redirect(url_for(ADMIN_CONDICIONES_PAGO))
+    if request.method == "POST":
+        if (request.form.get("action") or "save") == "toggle":
+            _toggle_payment_terms(terms)
+            return redirect(url_for(ADMIN_CONDICIONES_PAGO))
+        return redirect(_save_payment_terms(terms, terms_id) or url_for(ADMIN_CONDICIONES_PAGO))
+    payment_terms = database.session.execute(database.select(PaymentTerms).order_by(PaymentTerms.name)).scalars().all()
+    return render_template(
+        "admin/payment_terms.html",
+        payment_terms=payment_terms,
+        editing=terms,
+        titulo=_("Condiciones de Pago"),
+    )
 
 
 def _validated_item_price_references(item_code: str, uom: str | None) -> str | None:

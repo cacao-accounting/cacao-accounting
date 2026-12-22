@@ -62,6 +62,7 @@ CONFIGURATION_SECTIONS: tuple[ConfigurationSection, ...] = (
         links=(
             ConfigurationLink("admin.lista_precios", _l("Listas de precios")),
             ConfigurationLink("admin.precios_item", _l("Precios por artículo")),
+            ConfigurationLink("admin.condiciones_pago", _l("Condiciones de pago")),
         ),
     ),
     ConfigurationSection(

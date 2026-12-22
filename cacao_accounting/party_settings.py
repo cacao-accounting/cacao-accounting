@@ -347,9 +347,9 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
         "receivable_account_id",
         "payable_account_id",
         "default_price_list_id",
+        "payment_terms_id",
         "default_tax_rule_id",
         "tax_template_id",
-        "payment_terms_id",
         "company_is_active",
         "allow_purchase_invoice_without_order",
         "allow_purchase_invoice_without_receipt",
@@ -369,6 +369,8 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
                 "payable_account_label": _row_value(fields["payable_account_id"], index) if role == "supplier" else "",
                 "default_price_list_id": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "default_price_list_label": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
+                "payment_terms_id": _row_value(fields["payment_terms_id"], index),
+                "payment_terms_label": _row_value(fields["payment_terms_id"], index),
                 "default_tax_rule_id": _row_value(fields["default_tax_rule_id"], index),
                 "default_tax_rule_label": _row_value(fields["default_tax_rule_id"], index),
                 "tax_template_id": _row_value(fields["tax_template_id"], index),
@@ -394,6 +396,8 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
             "payable_account_label": "",
             "default_price_list_id": "",
             "default_price_list_label": "",
+            "payment_terms_id": "",
+            "payment_terms_label": "",
             "default_tax_rule_id": "",
             "default_tax_rule_label": "",
             "tax_template_id": "",
@@ -546,6 +550,17 @@ def _price_list_for_company(company: str, price_list_id: str | None) -> PriceLis
     return price_list
 
 
+def _validate_payment_terms(payment_terms_id: str | None) -> None:
+    """Valida existencia y vigencia antes de asignar condiciones de pago."""
+    if not payment_terms_id:
+        return
+    terms = _payment_terms_by_id(payment_terms_id)
+    if terms is None:
+        raise ValueError(_("Las condiciones de pago seleccionadas no existen."))
+    if not terms.is_active:
+        raise ValueError(_("Las condiciones de pago seleccionadas no están activas."))
+
+
 def _validate_price_list(company: str, price_list_id: str | None, role: str) -> None:
     if not price_list_id:
         return
@@ -595,6 +610,7 @@ def upsert_party_company_settings(
     default_price_list_id = params.default_price_list_id if role == "customer" else None
     if default_price_list_id:
         _validate_price_list(company, default_price_list_id, role)
+    _validate_payment_terms(params.payment_terms_id)
 
     company_party = _party_company_record(party_id, company)
     if company_party is None:
@@ -617,6 +633,10 @@ def upsert_party_company_settings(
     # cliente; en un tercero dual la configuración de proveedor debe conservarla.
     if role == "customer":
         company_party.default_price_list_id = default_price_list_id
+    # La condición de pago pertenece a la fila compartida del tercero; solo se
+    # toca cuando el formulario la envía (vacío = decisión explícita de limpiar).
+    if params.payment_terms_id is not None or is_new:
+        company_party.payment_terms_id = params.payment_terms_id or None
     company_party.allow_purchase_invoice_without_order = params.allow_purchase_invoice_without_order
     company_party.allow_purchase_invoice_without_receipt = params.allow_purchase_invoice_without_receipt
     if is_new or update_extended:
