@@ -1680,6 +1680,51 @@ _PURCHASE_SOURCE_LINE_MODELS: dict[str, tuple[type[Any], str]] = {
 }
 
 
+def _discount_source_item(source_type: str, source_id: str, source_item_id: str) -> Any:
+    """Resuelve la línea de compra que respalda el descuento comercial."""
+    model_data = _PURCHASE_SOURCE_LINE_MODELS.get(source_type)
+    if model_data is not None:
+        source_item = database.session.get(model_data[0], source_item_id)
+        if source_item is None or getattr(source_item, model_data[1]) != source_id:
+            return None
+        return source_item
+    if source_type == "import_landed_cost":
+        return _landed_cost_discount_source_line(source_id, source_item_id)
+    return None
+
+
+def _landed_cost_discount_source_line(landed_cost_id: str, landed_cost_item_id: str) -> Any:
+    """Sigue la relación OC/factura → costo de importación hasta la línea con descuento.
+
+    La línea del costo de importación no conserva el descuento comercial, pero
+    la relación documental creada al generarla sí apunta a la línea de origen.
+    """
+    relation = (
+        database.session.execute(
+            database.select(DocumentRelation)
+            .filter_by(
+                target_type="import_landed_cost",
+                target_id=landed_cost_id,
+                target_item_id=landed_cost_item_id,
+                status="active",
+            )
+            .where(DocumentRelation.source_type.in_(("purchase_order", "purchase_invoice")))
+            .order_by(DocumentRelation.id.desc())
+        )
+        .scalars()
+        .first()
+    )
+    if relation is None:
+        return None
+    model_data = _PURCHASE_SOURCE_LINE_MODELS.get(relation.source_type)
+    if model_data is None:
+        return None
+    source_item = database.session.get(model_data[0], relation.source_item_id)
+    if source_item is None or getattr(source_item, model_data[1]) != relation.source_id:
+        return None
+    return source_item
+
+
 def _purchase_source_line_discount(
     index: int,
     gross_amount: Decimal,
@@ -1693,11 +1738,8 @@ def _purchase_source_line_discount(
     source_item_id = form.get(f"source_item_id_{index}")
     if not (source_type and source_id and source_item_id):
         return None
-    model_data = _PURCHASE_SOURCE_LINE_MODELS.get(str(source_type))
-    if model_data is None:
-        return None
-    source_item: Any = database.session.get(model_data[0], source_item_id)
-    if source_item is None or getattr(source_item, model_data[1]) != source_id:
+    source_item: Any = _discount_source_item(str(source_type), source_id, source_item_id)
+    if source_item is None:
         return None
     percentage = Decimal(str(getattr(source_item, "discount_percentage", None) or "0"))
     if percentage:
@@ -5678,32 +5720,6 @@ def _save_import_landed_cost_items(registro: ImportLandedCost) -> Decimal:
     return total
 
 
-def _net_landed_cost_rate(data: dict[str, Any], rate: Decimal) -> Decimal:
-    """Ajusta la tarifa del expediente al costo neto de la línea de origen.
-
-    El costo de importación no tiene columnas de descuento comercial: si se
-    conservara el valor bruto, el prorrateo de cargos y la recepción derivada
-    perderían la reducción ya aplicada en la orden o factura de compra.
-    """
-    source_type = str(data.get("source_type") or "")
-    source_id = str(data.get("source_id") or "")
-    source_item_id = str(data.get("source_item_id") or "")
-    if not (source_type and source_id and source_item_id):
-        return rate
-    model_data = _PURCHASE_SOURCE_LINE_MODELS.get(source_type)
-    if model_data is None:
-        return rate
-    source_item = database.session.get(model_data[0], source_item_id)
-    if source_item is None or getattr(source_item, model_data[1]) != source_id:
-        return rate
-    source_qty = Decimal(str(getattr(source_item, "qty", 0) or 0))
-    source_amount = Decimal(str(getattr(source_item, "amount", 0) or 0))
-    if source_qty <= 0:
-        return rate
-    # Un importe origen cero es válido (bonificación al 100 %): la línea no vale nada.
-    return quantize_scale(source_amount / source_qty, 8)
-
-
 def _save_import_landed_cost_item(
     registro: ImportLandedCost,
     data: dict[str, Any],
@@ -5712,7 +5728,6 @@ def _save_import_landed_cost_item(
     item_code = data.get("item_code", "").strip()
     qty = coerce_decimal(data.get("qty", "1"), field_name=_("cantidad"), non_negative=True, max_fractional_digits=9)
     rate = coerce_decimal(data.get("rate", "0"), field_name=_("tarifa"), non_negative=True, max_fractional_digits=8)
-    rate = _net_landed_cost_rate(data, rate)
     item = _validate_import_landed_cost_item(item_code, qty, rate)
     uom = _validated_landed_cost_item_uom(data.get("uom"))
     weight, weight_uom = _landed_cost_dimension(data, item, "weight")

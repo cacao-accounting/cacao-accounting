@@ -831,6 +831,30 @@ def _charge_amount_at_rate(
     return _decimal_value(charge.amount)
 
 
+def _receipt_net_ratios(
+    current_relations: list[DocumentRelation],
+    receipt_items: list[PurchaseReceiptItem],
+) -> dict[str, Decimal]:
+    """Proporción neta/bruta por línea del expediente según la recepción.
+
+    La línea del costo de importación conserva el valor bruto; el descuento
+    comercial vive en la recepción. El prorrateo por valor debe usar el neto
+    efectivamente recibido sin reescalar entre monedas ni UOM.
+    """
+    receipt_by_id = {str(item.id): item for item in receipt_items}
+    gross_by_landed: dict[str, Decimal] = {}
+    net_by_landed: dict[str, Decimal] = {}
+    for relation in current_relations:
+        receipt_item = receipt_by_id.get(str(relation.target_item_id))
+        if receipt_item is None:
+            continue
+        key = str(relation.source_item_id)
+        gross = _decimal_value(receipt_item.qty) * _decimal_value(receipt_item.rate)
+        gross_by_landed[key] = gross_by_landed.get(key, Decimal("0")) + gross
+        net_by_landed[key] = net_by_landed.get(key, Decimal("0")) + _decimal_value(receipt_item.amount)
+    return {key: net_by_landed[key] / gross for key, gross in gross_by_landed.items() if gross}
+
+
 def _allocate_receipt_shipment_charges(
     document: PurchaseReceipt,
     receipt_items: list[PurchaseReceiptItem],
@@ -851,6 +875,7 @@ def _allocate_receipt_shipment_charges(
         return [], Decimal("0")
     received_landed_item_ids = {str(item.id) for item in received_landed_items}
     item_categories = resolve_item_category_ids(item.item_code for item in received_landed_items)
+    net_ratios = _receipt_net_ratios(current_relations, receipt_items)
     planned_items = [
         ItemContext(
             line_id=str(item.id),
@@ -859,7 +884,7 @@ def _allocate_receipt_shipment_charges(
             quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
             unit_price=_decimal_value(item.rate),
             gross_amount=_decimal_value(item.amount),
-            net_amount=_decimal_value(item.amount),
+            net_amount=_decimal_value(item.amount) * net_ratios.get(str(item.id), Decimal("1")),
             item_category=item_categories.get(str(item.item_code)),
             uom=item.uom or "unit",
             weight=_decimal_value(item.weight),

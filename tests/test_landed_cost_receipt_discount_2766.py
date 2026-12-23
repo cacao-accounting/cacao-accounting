@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""#2766: el costo de importación conserva el valor neto del descuento comercial."""
+"""#2766: la recepción desde costo de importación conserva el descuento de la OC."""
 
 from __future__ import annotations
 
@@ -10,17 +10,19 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from cacao_accounting.compras.services import _save_import_landed_cost_item
+from cacao_accounting.compras.services import _save_purchase_receipt_items
 from cacao_accounting.database import (
+    DocumentRelation,
     ImportLandedCost,
     ImportLandedCostItem,
     Party,
     PurchaseOrder,
     PurchaseOrderItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
     UOM,
     database,
 )
-from cacao_accounting.document_flow import project_source_line
 
 FECHA = date(2026, 5, 15)
 
@@ -29,14 +31,14 @@ def _uom() -> str:
     return database.session.execute(select(UOM.code)).scalars().first()
 
 
-def _order_line(
+def _landed_cost_from_order(
     *,
     qty: Decimal = Decimal("10"),
     rate: Decimal = Decimal("100"),
     discount_percentage: Decimal | None = None,
     discount_amount: Decimal | None = None,
-) -> tuple[ImportLandedCost, PurchaseOrderItem]:
-    """OC aprobada con una línea descontada y su expediente de importación."""
+) -> tuple[ImportLandedCost, ImportLandedCostItem]:
+    """OC aprobada con una línea descontada y su costo de importación vinculado."""
     supplier = database.session.execute(select(Party).filter_by(code="PRV001")).scalar_one()
     gross = qty * rate
     net = gross - (gross * (discount_percentage or Decimal("0")) / Decimal("100"))
@@ -82,75 +84,120 @@ def _order_line(
         exchange_rate=Decimal("1"),
     )
     database.session.add(landed)
-    database.session.commit()
-    return landed, order_item
-
-
-def _save_line(landed: ImportLandedCost, order_item: PurchaseOrderItem, qty: str = "10") -> ImportLandedCostItem:
-    """Guarda la línea del expediente desde el formulario hidratado de la OC."""
-    _save_import_landed_cost_item(
-        landed,
-        {
-            "item_code": "ART01",
-            "item_name": "Articulo Comercial",
-            "qty": qty,
-            "uom": _uom(),
-            "rate": "100",
-            "source_type": "purchase_order",
-            "source_id": str(order_item.purchase_order_id),
-            "source_item_id": str(order_item.id),
-        },
-    )
     database.session.flush()
-    return (
-        database.session.execute(
-            select(ImportLandedCostItem).filter_by(import_landed_cost_id=landed.id).order_by(ImportLandedCostItem.id.desc())
-        )
-        .scalars()
-        .first()
+    landed_item = ImportLandedCostItem(
+        import_landed_cost_id=landed.id,
+        item_code="ART01",
+        item_name="Articulo Comercial",
+        qty=qty,
+        uom=_uom(),
+        rate=rate,
+        amount=gross,
     )
+    database.session.add(landed_item)
+    database.session.flush()
+    database.session.add(
+        DocumentRelation(
+            source_type="purchase_order",
+            source_id=order.id,
+            source_item_id=order_item.id,
+            target_type="import_landed_cost",
+            target_id=landed.id,
+            target_item_id=landed_item.id,
+            company="cacao",
+            qty=qty,
+            qty_in_base_uom=qty,
+            uom=_uom(),
+            amount=gross,
+            relation_type="shipment",
+            status="active",
+        )
+    )
+    database.session.commit()
+    return landed, landed_item
 
 
-def test_expediente_guarda_tarifa_neta_con_descuento_porcentual(entorno_contable_aislado):
-    """10 × 100 con 20 %: la línea del expediente vale 80 por unidad, no 100."""
+def _receipt_from_landed_cost(
+    app, landed: ImportLandedCost, landed_item: ImportLandedCostItem, qty: str
+) -> PurchaseReceiptItem:
+    """Crea la recepción desde el expediente y devuelve su única línea."""
+    receipt = PurchaseReceipt(
+        company="cacao",
+        posting_date=FECHA,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        docstatus=0,
+    )
+    database.session.add(receipt)
+    database.session.commit()
+    with app.test_request_context(
+        "/",
+        method="POST",
+        data={
+            "item_code_0": "ART01",
+            "item_name_0": "Articulo Comercial",
+            "qty_0": qty,
+            "uom_0": _uom(),
+            "rate_0": "100",
+            "warehouse_0": "BOD01",
+            "source_type_0": "import_landed_cost",
+            "source_id_0": str(landed.id),
+            "source_item_id_0": str(landed_item.id),
+        },
+    ):
+        _save_purchase_receipt_items(receipt.id)
+    return database.session.execute(select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)).scalar_one()
+
+
+def test_recepcion_desde_importacion_hereda_descuento_porcentual(entorno_contable_aislado):
+    """10 × 100 con 20 % desde la OC: la recepción guarda 800 y el descuento."""
+    landed, landed_item = _landed_cost_from_order(discount_percentage=Decimal("20"))
+
+    item = _receipt_from_landed_cost(entorno_contable_aislado.app, landed, landed_item, "10")
+
+    assert item.rate == Decimal("100.00")
+    assert item.discount_percentage == Decimal("20.000000000")
+    assert item.amount == Decimal("800.00")
+
+
+def test_recepcion_desde_importacion_conserva_bonificacion_total(entorno_contable_aislado):
+    """Una línea bonificada al 100 % conserva tarifa positiva e importe cero."""
+    landed, landed_item = _landed_cost_from_order(discount_percentage=Decimal("100"))
+
+    item = _receipt_from_landed_cost(entorno_contable_aislado.app, landed, landed_item, "10")
+
+    assert item.rate == Decimal("100.00")
+    assert item.discount_percentage == Decimal("100.000000000")
+    assert item.amount == Decimal("0.00")
+
+
+def test_recepcion_desde_importacion_prorratea_descuento_fijo(entorno_contable_aislado):
+    """Un descuento fijo de 50 sobre 10 unidades se prorratea al recibir 5."""
+    landed, landed_item = _landed_cost_from_order(discount_amount=Decimal("50"))
+
+    item = _receipt_from_landed_cost(entorno_contable_aislado.app, landed, landed_item, "5")
+
+    assert item.discount_amount == Decimal("25.00")
+    assert item.amount == Decimal("475.00")
+
+
+def test_ratio_neto_bruto_alimenta_el_prorrateo_por_valor(entorno_contable_aislado):
+    """El prorrateo usa la proporción neta/bruta de cada línea recibida."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.accounting_engine.document_builders import _receipt_net_ratios
+
     del entorno_contable_aislado
-    landed, order_item = _order_line(discount_percentage=Decimal("20"))
+    receipt_items = [
+        SimpleNamespace(id="pr-1", qty=Decimal("10"), rate=Decimal("100"), amount=Decimal("800")),
+        SimpleNamespace(id="pr-2", qty=Decimal("10"), rate=Decimal("100"), amount=Decimal("0")),
+    ]
+    relations = [
+        SimpleNamespace(source_item_id="ilc-1", target_item_id="pr-1"),
+        SimpleNamespace(source_item_id="ilc-2", target_item_id="pr-2"),
+    ]
 
-    item = _save_line(landed, order_item)
+    ratios = _receipt_net_ratios(relations, receipt_items)
 
-    assert item.rate == Decimal("80.00000000")
-    assert item.amount == Decimal("800.00000000")
-
-
-def test_expediente_prorratea_descuento_fijo_por_unidad(entorno_contable_aislado):
-    """Un descuento fijo de 50 sobre 10 unidades deja la unidad en 95."""
-    del entorno_contable_aislado
-    landed, order_item = _order_line(discount_amount=Decimal("50"))
-
-    item = _save_line(landed, order_item)
-
-    assert item.rate == Decimal("95.00000000")
-    assert item.amount == Decimal("950.00000000")
-
-
-def test_expediente_acepta_bonificacion_total(entorno_contable_aislado):
-    """Una línea bonificada al 100 % conserva tarifa cero en el expediente."""
-    del entorno_contable_aislado
-    landed, order_item = _order_line(discount_percentage=Decimal("100"))
-
-    item = _save_line(landed, order_item)
-
-    assert item.rate == Decimal("0.00000000")
-    assert item.amount == Decimal("0.00000000")
-
-
-def test_recepcion_hidratada_desde_expediente_usa_el_neto(entorno_contable_aislado):
-    """La grilla de recepción recibe la tarifa neta y el importe ya descontado."""
-    del entorno_contable_aislado
-    landed, order_item = _order_line(discount_percentage=Decimal("20"))
-    item = _save_line(landed, order_item)
-
-    payload = project_source_line("import_landed_cost", str(landed.id), item, "purchase_receipt")
-
-    assert Decimal(payload["rate"]) == Decimal("80")
-    assert Decimal(payload["amount"]) == Decimal("800")
+    assert ratios == {"ilc-1": Decimal("0.8"), "ilc-2": Decimal("0")}
