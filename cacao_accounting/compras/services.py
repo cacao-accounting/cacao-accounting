@@ -5834,6 +5834,7 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
             "supplier_id",
             "support_reference",
             "target_item_id",
+            "allocation_method",
         ],
     )
     total = Decimal("0")
@@ -5871,6 +5872,11 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     exchange_rate = Decimal(str(data.get("exchange_rate") or registro.exchange_rate or "1"))
     if exchange_rate <= 0:
         raise ValueError(_("La tasa de cambio del cargo debe ser mayor que cero."))
+    allocation_method = str(data.get("allocation_method") or "").strip() or None
+    if allocation_method:
+        from cacao_accounting.accounting_engine.landed_cost.engine import validate_allocation_method
+
+        allocation_method = validate_allocation_method(allocation_method)
     charge = ImportLandedCostCharge(
         import_landed_cost_id=registro.id,
         concept=data["concept"].strip(),
@@ -5878,7 +5884,7 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
         amount=amount,
         base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
         exchange_rate=exchange_rate,
-        allocation_method=None,
+        allocation_method=allocation_method,
         accounting_treatment=treatment,
         account_id=account_id,
         supplier_id=supplier_id,

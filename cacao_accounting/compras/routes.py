@@ -4194,6 +4194,7 @@ _CHARGE_DRAFT_INPUTS = {
     "accounting_treatment": "charge_accounting_treatment_{index}",
     "account_id": "charge_account_id_{index}",
     "target_item_id": "charge_target_item_id_{index}",
+    "allocation_method": "charge_allocation_method_{index}",
 }
 
 
