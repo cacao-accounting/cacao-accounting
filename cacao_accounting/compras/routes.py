@@ -4096,6 +4096,8 @@ def _landed_cost_edit_charges(charges, registro: ImportLandedCost):
                 "supplier_id": charge.supplier_id or "",
                 "supplier_name": supplier.name if supplier else "",
                 "support_reference": charge.support_reference or "",
+                "exchange_rate": str(charge.exchange_rate or ""),
+                "allocation_method": charge.allocation_method or "",
                 "target_item_id": _landed_cost_charge_target_source(registro, charge),
             }
         )

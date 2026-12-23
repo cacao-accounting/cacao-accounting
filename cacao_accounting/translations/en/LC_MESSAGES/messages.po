@@ -12021,6 +12021,23 @@ msgstr "Apportionment Method"
 msgid "Por Valor"
 msgstr "By Value"
 
+#: cacao_accounting/compras/forms.py:142
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:109
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:165
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:227
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:143
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:205
+msgid "Por Valor Corriente"
+msgstr "By Current Value"
+
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:107
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:163
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:225
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:141
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:203
+msgid "Método del embarque"
+msgstr "Shipment method"
+
 #: cacao_accounting/compras/forms.py:143
 msgid "Por Cantidad"
 msgstr "By Quantity"
