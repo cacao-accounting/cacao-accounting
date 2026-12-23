@@ -2777,9 +2777,33 @@ def _prior_payment_document_net(
     for payment_id, document_allocated in document_allocations.items():
         payment_total = payment_totals.get(payment_id, Decimal("0"))
         if payment_total > 0:
+            ratio = document_allocated / payment_total
             payment_entries_net = voucher_net("payment_entry", [payment_id])
-            payments_net += payment_entries_net * (document_allocated / payment_total)
+            payments_net += payment_entries_net * ratio
+            # #2704: la liquidación de un anticipo reduce la cuenta de tercero desde
+            # un diario de neteo vinculado al pago, no desde el propio pago (cuyas
+            # líneas viven en la cuenta de anticipos). Sin incluirlo, el valor en
+            # libros ignora el neteo y el siguiente pago libera el total original en
+            # los libros secundarios, rompiendo la conciliación AR/AP-GL.
+            settlement_journal_ids = _advance_settlement_journal_ids(payment_id, company)
+            if settlement_journal_ids:
+                payments_net += voucher_net("journal_entry", settlement_journal_ids) * ratio
     return payments_net
+
+
+def _advance_settlement_journal_ids(payment_id: str, company: str) -> list[str]:
+    """Diarios de neteo de anticipo vinculados a un pago, vigentes."""
+    journal_ids = database.session.execute(
+        select(DocumentRelation.target_id).where(
+            DocumentRelation.source_type == "payment_entry",
+            DocumentRelation.source_id == payment_id,
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.relation_type == "advance_settlement",
+            DocumentRelation.status == "active",
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+        )
+    ).scalars()
+    return [str(journal_id) for journal_id in journal_ids if journal_id]
 
 
 def _cutoff_timestamp(as_of_date: date) -> datetime:
