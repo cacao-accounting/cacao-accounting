@@ -132,7 +132,7 @@ def test_import_landed_cost_allocation_methods_offered(authenticated_client):
     select = re.search(r'<select[^>]*name="allocation_method"[^>]*>(.*?)</select>', html, re.S)
     assert select is not None
     values = re.findall(r'<option[^>]*value="([^"]*)"', select.group(1))
-    assert values == ["by_value", "by_quantity", "by_weight", "by_volume", "equal"]
+    assert values == ["by_value", "by_current_value", "by_quantity", "by_weight", "by_volume", "equal"]
 
 
 CONTRASENA = "costo-importado-2026"

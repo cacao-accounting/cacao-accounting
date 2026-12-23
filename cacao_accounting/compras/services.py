@@ -5872,11 +5872,7 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     exchange_rate = Decimal(str(data.get("exchange_rate") or registro.exchange_rate or "1"))
     if exchange_rate <= 0:
         raise ValueError(_("La tasa de cambio del cargo debe ser mayor que cero."))
-    allocation_method = str(data.get("allocation_method") or "").strip() or None
-    if allocation_method:
-        from cacao_accounting.accounting_engine.landed_cost.engine import validate_allocation_method
-
-        allocation_method = validate_allocation_method(allocation_method)
+    allocation_method = _resolve_charge_allocation_method(data.get("allocation_method"))
     charge = ImportLandedCostCharge(
         import_landed_cost_id=registro.id,
         concept=data["concept"].strip(),
@@ -5900,6 +5896,16 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
             )
         )
     return amount
+
+
+def _resolve_charge_allocation_method(value: Any) -> str | None:
+    """Validate the optional per-charge allocation method."""
+    allocation_method = str(value or "").strip() or None
+    if not allocation_method:
+        return None
+    from cacao_accounting.accounting_engine.landed_cost.engine import validate_allocation_method
+
+    return validate_allocation_method(allocation_method)
 
 
 def _resolve_landed_cost_charge_target(registro: ImportLandedCost, source_item_id: Any) -> str | None:
