@@ -133,6 +133,17 @@ def test_expediente_prorratea_descuento_fijo_por_unidad(entorno_contable_aislado
     assert item.amount == Decimal("950.00000000")
 
 
+def test_expediente_acepta_bonificacion_total(entorno_contable_aislado):
+    """Una línea bonificada al 100 % conserva tarifa cero en el expediente."""
+    del entorno_contable_aislado
+    landed, order_item = _order_line(discount_percentage=Decimal("100"))
+
+    item = _save_line(landed, order_item)
+
+    assert item.rate == Decimal("0.00000000")
+    assert item.amount == Decimal("0.00000000")
+
+
 def test_recepcion_hidratada_desde_expediente_usa_el_neto(entorno_contable_aislado):
     """La grilla de recepción recibe la tarifa neta y el importe ya descontado."""
     del entorno_contable_aislado

@@ -5698,8 +5698,9 @@ def _net_landed_cost_rate(data: dict[str, Any], rate: Decimal) -> Decimal:
         return rate
     source_qty = Decimal(str(getattr(source_item, "qty", 0) or 0))
     source_amount = Decimal(str(getattr(source_item, "amount", 0) or 0))
-    if source_qty <= 0 or source_amount <= 0:
+    if source_qty <= 0:
         return rate
+    # Un importe origen cero es válido (bonificación al 100 %): la línea no vale nada.
     return quantize_scale(source_amount / source_qty, 8)
 
 
