@@ -790,12 +790,11 @@ def _purchase_quotation_selected_company(choices: list[tuple[str, str]]) -> str 
     return request.values.get("company") or (choices[0][0] if choices else None)
 
 
-def _supplier_quotation_catalogs() -> tuple[list[dict[str, str | None]], list[dict[str, str]]]:
+def _supplier_quotation_catalogs() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Carga catálogos reutilizados por la cotización de proveedor."""
-    items_disponibles = [
-        {"code": item[0].code, "name": item[0].name, "uom": item[0].default_uom}
-        for item in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [
         {"code": uom[0].code, "name": uom[0].name} for uom in database.session.execute(database.select(UOM)).all()
     ]
@@ -2049,12 +2048,11 @@ def _purchase_order_selected_company(default_company: str | None) -> str | None:
     return request.values.get("company") or default_company
 
 
-def _purchase_order_catalogs() -> tuple[list[dict[str, str | None]], list[dict[str, str]]]:
+def _purchase_order_catalogs() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Carga catálogos reutilizados por órdenes de compra."""
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     return items_disponibles, uoms_disponibles
 
@@ -2747,12 +2745,11 @@ def _purchase_quotation_origin_id() -> str | None:
     return request.args.get("from_request") or request.form.get("from_request")
 
 
-def _purchase_quotation_catalogs() -> tuple[list[dict[str, str | None]], list[dict[str, str]]]:
+def _purchase_quotation_catalogs() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Carga los catálogos de ítems y unidades usados en solicitudes de cotización."""
-    items = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items = transaction_form_item_catalog()
     uoms = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     return items, uoms
 
