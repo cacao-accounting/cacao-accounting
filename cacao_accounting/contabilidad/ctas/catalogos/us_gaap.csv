@@ -174,15 +174,15 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 520100,Direct Labor — Services,520000,0,Cost,,
 520200,Subcontractors — Services,520000,0,Cost,,
 520900,Other Direct Service Costs,520000,0,Cost,,
-600000,Operating Expenses,,1,Expense,,
-610000,Selling and Marketing Expenses,600000,1,Expense,,
+600000,Operating Expenses,,1,Expense,,expense
+610000,Selling and Marketing Expenses,600000,1,Expense,,expense
 610100,Advertising Expense,610000,0,Expense,,expense
 610200,Marketing Expense,610000,0,Expense,,expense
 610300,Sales Commissions,610000,0,Expense,,expense
 610400,Outbound Freight and Delivery,610000,0,Expense,,expense
 610500,Merchant and Payment Processing Fees,610000,0,Expense,,expense
 610600,Sales Travel,610000,0,Expense,,expense
-620000,General and Administrative Expenses,600000,1,Expense,,
+620000,General and Administrative Expenses,600000,1,Expense,,expense
 620100,Salaries and Wages,620000,0,Expense,,expense
 620200,Payroll Tax Expense,620000,0,Expense,,expense
 620300,Employee Benefits,620000,0,Expense,,expense
@@ -208,10 +208,10 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 622300,Operating Lease Expense,620000,0,Expense,,expense
 622400,Stock-Based Compensation Expense,620000,0,Expense,,expense
 622900,Other General and Administrative Expense,620000,0,Expense,,expense
-629000,System and Miscellaneous Operating Expenses,600000,1,Expense,,
+629000,System and Miscellaneous Operating Expenses,600000,1,Expense,,expense
 629100,Bank Reconciliation Differences,629000,0,Expense,,bank_difference
 629200,Rounding Differences,629000,0,Expense,,rounding
-700000,Other Income and Expense,,1,Expense,,
+700000,Other Income and Expense,,1,Expense,,expense
 710000,Other Income,700000,1,Income,,
 710100,Interest Income,710000,0,Income,,
 710200,Dividend Income,710000,0,Income,,
@@ -219,14 +219,14 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 710400,Realized Foreign Exchange Gain,710000,0,Income,,exchange_gain
 710500,Unrealized Foreign Exchange Gain,710000,0,Income,,unrealized_exchange_gain
 710900,Other Nonoperating Income,710000,0,Income,,
-720000,Other Expenses,700000,1,Expense,,
-720100,Interest Expense,720000,0,Expense,,
-720200,Loss on Disposal of Assets,720000,0,Expense,,
+720000,Other Expenses,700000,1,Expense,,expense
+720100,Interest Expense,720000,0,Expense,,expense
+720200,Loss on Disposal of Assets,720000,0,Expense,,expense
 720300,Realized Foreign Exchange Loss,720000,0,Expense,,exchange_loss
 720400,Unrealized Foreign Exchange Loss,720000,0,Expense,,unrealized_exchange_loss
 720500,Purchase Settlement Variances,720000,0,Expense,,purchase_settlement_variance
-720900,Other Nonoperating Expense,720000,0,Expense,,
-800000,Income Tax Expense,,1,Expense,,
-810000,Income Tax Expense (Benefit),800000,1,Expense,,
-810100,Current Income Tax Expense,810000,0,Expense,,
-810200,Deferred Income Tax Expense (Benefit),810000,0,Expense,,
+720900,Other Nonoperating Expense,720000,0,Expense,,expense
+800000,Income Tax Expense,,1,Expense,,expense
+810000,Income Tax Expense (Benefit),800000,1,Expense,,expense
+810100,Current Income Tax Expense,810000,0,Expense,,expense
+810200,Deferred Income Tax Expense (Benefit),810000,0,Expense,,expense

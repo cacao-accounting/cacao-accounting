@@ -3,7 +3,7 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 2,Liabilities,,1,Liability,,
 3,Equity,,1,Equity,,
 4,Income,,1,Income,,
-5,Costs and Expenses,,1,Expense,,
+5,Costs and Expenses,,1,Expense,,expense
 11,Current Assets,1,1,Asset,,
 11.01,Cash and Banks,11,1,Asset,,
 11.01.001,Cash,11.01,1,Asset,,
@@ -120,100 +120,100 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 42.02,Other Income,42,0,Income,,
 42.03,Unrealized Foreign Exchange Gain,42,0,Income,,unrealized_exchange_gain
 42.04,Purchase Discounts,42,0,Income,,payment_discount
-51,Cost of Sales,5,1,Expense,,
+51,Cost of Sales,5,1,Expense,,expense
 51.01,Cost of Goods Sold,51,0,Cost,,cost_of_goods_sold
-51.02,Expenses Included in Asset Valuation,51,0,Expense,,
+51.02,Expenses Included in Asset Valuation,51,0,Expense,,expense
 51.03,Inventory Adjustments,51,0,Expense,,inventory_adjustment
-52,Operating Expenses,5,1,Expense,,
-52.01,Selling Expenses,52,1,Expense,,
-52.01.001,Customer Service,52.01,0,Expense,,
-52.01.002,Complaint and Claims Handling,52.01,0,Expense,,
-52.01.003,Customer Acquisition,52.01,0,Expense,,
-52.01.004,Commercial Commissions,52.01,0,Expense,,
-52.01.005,Packaging,52.01,0,Expense,,
-52.01.006,Warranties Granted,52.01,0,Expense,,
-52.01.007,International Freight Handling,52.01,0,Expense,,
-52.01.008,Marketing,52.01,0,Expense,,
-52.01.009,Free Samples,52.01,0,Expense,,
-52.01.010,Promotions,52.01,0,Expense,,
-52.01.011,Advertising,52.01,0,Expense,,
-52.01.012,Discounts and Allowances,52.01,0,Expense,,
-52.02,Administrative Expenses,52,1,Expense,,
-52.02.001,Lawyers and Legal Advisors,52.02,0,Expense,,
-52.02.002,Potable Water,52.02,0,Expense,,
-52.02.003,Meals,52.02,0,Expense,,
-52.02.004,Rent,52.02,0,Expense,,
-52.02.005,Cleaning and Janitorial,52.02,0,Expense,,
-52.02.006,External Advisors,52.02,0,Expense,,
-52.02.007,Employee Services,52.02,0,Expense,,
-52.02.008,Employee Assistance,52.02,0,Expense,,
-52.02.009,Bonuses,52.02,0,Expense,,
-52.02.010,Cafeteria,52.02,0,Expense,,
-52.02.011,Staff Training,52.02,0,Expense,,
-52.02.012,Mobile Phone,52.02,0,Expense,,
-52.02.013,Fuels and Lubricants,52.02,0,Expense,,
-52.02.014,Labor Commissions,52.02,0,Expense,,
-52.02.015,Purchase of Minor Assets,52.02,0,Expense,,
-52.02.016,Accountants and Auditors,52.02,0,Expense,,
-52.02.017,Bad Debts,52.02,0,Expense,,
-52.02.018,Depreciation Recognized to Workers,52.02,0,Expense,,
-52.02.019,Depreciation and Amortization,52.02,0,Expense,,
-52.02.020,Board Meeting Allowances,52.02,0,Expense,,
-52.02.021,Donations,52.02,0,Expense,,
-52.02.022,Electricity,52.02,0,Expense,,
-52.02.023,Freight and Mail,52.02,0,Expense,,
-52.02.024,Miscellaneous Expenses,52.02,0,Expense,,
-52.02.025,Other Administrative Expenses,52.02,0,Expense,,
-52.02.026,Lodging,52.02,0,Expense,,
-52.02.027,Municipal Taxes,52.02,0,Expense,,
-52.02.028,INATEC,52.02,0,Expense,,
-52.02.029,Labor Severance,52.02,0,Expense,,
-52.02.030,Employer Social Security,52.02,0,Expense,,
-52.02.031,Internet,52.02,0,Expense,,
-52.02.032,Property Tax,52.02,0,Expense,,
-52.02.033,Licenses,52.02,0,Expense,,
-52.02.034,Maintenance and Repairs,52.02,0,Expense,,
-52.02.035,Municipal Registration,52.02,0,Expense,,
-52.02.036,Other Employee Benefits,52.02,0,Expense,,
+52,Operating Expenses,5,1,Expense,,expense
+52.01,Selling Expenses,52,1,Expense,,expense
+52.01.001,Customer Service,52.01,0,Expense,,expense
+52.01.002,Complaint and Claims Handling,52.01,0,Expense,,expense
+52.01.003,Customer Acquisition,52.01,0,Expense,,expense
+52.01.004,Commercial Commissions,52.01,0,Expense,,expense
+52.01.005,Packaging,52.01,0,Expense,,expense
+52.01.006,Warranties Granted,52.01,0,Expense,,expense
+52.01.007,International Freight Handling,52.01,0,Expense,,expense
+52.01.008,Marketing,52.01,0,Expense,,expense
+52.01.009,Free Samples,52.01,0,Expense,,expense
+52.01.010,Promotions,52.01,0,Expense,,expense
+52.01.011,Advertising,52.01,0,Expense,,expense
+52.01.012,Discounts and Allowances,52.01,0,Expense,,expense
+52.02,Administrative Expenses,52,1,Expense,,expense
+52.02.001,Lawyers and Legal Advisors,52.02,0,Expense,,expense
+52.02.002,Potable Water,52.02,0,Expense,,expense
+52.02.003,Meals,52.02,0,Expense,,expense
+52.02.004,Rent,52.02,0,Expense,,expense
+52.02.005,Cleaning and Janitorial,52.02,0,Expense,,expense
+52.02.006,External Advisors,52.02,0,Expense,,expense
+52.02.007,Employee Services,52.02,0,Expense,,expense
+52.02.008,Employee Assistance,52.02,0,Expense,,expense
+52.02.009,Bonuses,52.02,0,Expense,,expense
+52.02.010,Cafeteria,52.02,0,Expense,,expense
+52.02.011,Staff Training,52.02,0,Expense,,expense
+52.02.012,Mobile Phone,52.02,0,Expense,,expense
+52.02.013,Fuels and Lubricants,52.02,0,Expense,,expense
+52.02.014,Labor Commissions,52.02,0,Expense,,expense
+52.02.015,Purchase of Minor Assets,52.02,0,Expense,,expense
+52.02.016,Accountants and Auditors,52.02,0,Expense,,expense
+52.02.017,Bad Debts,52.02,0,Expense,,expense
+52.02.018,Depreciation Recognized to Workers,52.02,0,Expense,,expense
+52.02.019,Depreciation and Amortization,52.02,0,Expense,,expense
+52.02.020,Board Meeting Allowances,52.02,0,Expense,,expense
+52.02.021,Donations,52.02,0,Expense,,expense
+52.02.022,Electricity,52.02,0,Expense,,expense
+52.02.023,Freight and Mail,52.02,0,Expense,,expense
+52.02.024,Miscellaneous Expenses,52.02,0,Expense,,expense
+52.02.025,Other Administrative Expenses,52.02,0,Expense,,expense
+52.02.026,Lodging,52.02,0,Expense,,expense
+52.02.027,Municipal Taxes,52.02,0,Expense,,expense
+52.02.028,INATEC,52.02,0,Expense,,expense
+52.02.029,Labor Severance,52.02,0,Expense,,expense
+52.02.030,Employer Social Security,52.02,0,Expense,,expense
+52.02.031,Internet,52.02,0,Expense,,expense
+52.02.032,Property Tax,52.02,0,Expense,,expense
+52.02.033,Licenses,52.02,0,Expense,,expense
+52.02.034,Maintenance and Repairs,52.02,0,Expense,,expense
+52.02.035,Municipal Registration,52.02,0,Expense,,expense
+52.02.036,Other Employee Benefits,52.02,0,Expense,,expense
 52.02.037,Other Expenses,52.02,0,Expense,,expense
-52.02.038,Other Taxes,52.02,0,Expense,,
-52.02.039,Office Supplies,52.02,0,Expense,,
-52.02.040,Internships,52.02,0,Expense,,
-52.02.041,Waste Collection,52.02,0,Expense,,
-52.02.042,Extraordinary Salary,52.02,0,Expense,,
-52.02.043,Ordinary Salary,52.02,0,Expense,,
-52.02.044,Insurance,52.02,0,Expense,,
-52.02.045,Legal Services,52.02,0,Expense,,
-52.02.046,Professional and Technical Services,52.02,0,Expense,,
-52.02.047,Claims,52.02,0,Expense,,
-52.02.048,Subsidies,52.02,0,Expense,,
-52.02.049,Landline Telephone,52.02,0,Expense,,
-52.02.050,Thirteenth Month,52.02,0,Expense,,
-52.02.051,Uniforms,52.02,0,Expense,,
-52.02.052,Vacation,52.02,0,Expense,,
-52.02.053,Travel Expenses,52.02,0,Expense,,
-52.02.054,Security and Surveillance,52.02,0,Expense,,
-52.03,Other Expenses,52,1,Expense,,
-52.03.001,Non-transferred Taxes,52.03,0,Expense,,
-52.03.002,"Fines, Late Fees and Value Maintenance",52.03,0,Expense,,
+52.02.038,Other Taxes,52.02,0,Expense,,expense
+52.02.039,Office Supplies,52.02,0,Expense,,expense
+52.02.040,Internships,52.02,0,Expense,,expense
+52.02.041,Waste Collection,52.02,0,Expense,,expense
+52.02.042,Extraordinary Salary,52.02,0,Expense,,expense
+52.02.043,Ordinary Salary,52.02,0,Expense,,expense
+52.02.044,Insurance,52.02,0,Expense,,expense
+52.02.045,Legal Services,52.02,0,Expense,,expense
+52.02.046,Professional and Technical Services,52.02,0,Expense,,expense
+52.02.047,Claims,52.02,0,Expense,,expense
+52.02.048,Subsidies,52.02,0,Expense,,expense
+52.02.049,Landline Telephone,52.02,0,Expense,,expense
+52.02.050,Thirteenth Month,52.02,0,Expense,,expense
+52.02.051,Uniforms,52.02,0,Expense,,expense
+52.02.052,Vacation,52.02,0,Expense,,expense
+52.02.053,Travel Expenses,52.02,0,Expense,,expense
+52.02.054,Security and Surveillance,52.02,0,Expense,,expense
+52.03,Other Expenses,52,1,Expense,,expense
+52.03.001,Non-transferred Taxes,52.03,0,Expense,,expense
+52.03.002,"Fines, Late Fees and Value Maintenance",52.03,0,Expense,,expense
 52.03.003,Foreign Exchange Loss,52.03,0,Expense,,exchange_loss
-52.03.004,Loss on Disposal of Assets,52.03,0,Expense,,
-52.03.005,Bad Debt Losses,52.03,0,Expense,,
-52.03.006,Inventory Obsolescence Losses,52.03,0,Expense,,
-52.03.007,Provision for Doubtful Accounts,52.03,0,Expense,,
-52.03.008,Provision for Inventory Obsolescence,52.03,0,Expense,,
+52.03.004,Loss on Disposal of Assets,52.03,0,Expense,,expense
+52.03.005,Bad Debt Losses,52.03,0,Expense,,expense
+52.03.006,Inventory Obsolescence Losses,52.03,0,Expense,,expense
+52.03.007,Provision for Doubtful Accounts,52.03,0,Expense,,expense
+52.03.008,Provision for Inventory Obsolescence,52.03,0,Expense,,expense
 52.03.009,Rounding,52.03,0,Expense,,rounding
-52.03.010,Withholdings Assumed,52.03,0,Expense,,
+52.03.010,Withholdings Assumed,52.03,0,Expense,,expense
 52.03.011,Unrealized Foreign Exchange Loss,52.03,0,Expense,,unrealized_exchange_loss
 52.03.012,Purchase Settlement Variances,52.03,0,Expense,,purchase_settlement_variance
-52.04,Financial Expenses,52,1,Expense,,
-52.04.001,Disbursement Commission,52.04,0,Expense,,
-52.04.002,Transfer Expenses,52.04,0,Expense,,
-52.04.003,Late Interest,52.04,0,Expense,,
-52.04.004,Current Interest,52.04,0,Expense,,
-52.04.005,Other Financial Expenses,52.04,0,Expense,,
+52.04,Financial Expenses,52,1,Expense,,expense
+52.04.001,Disbursement Commission,52.04,0,Expense,,expense
+52.04.002,Transfer Expenses,52.04,0,Expense,,expense
+52.04.003,Late Interest,52.04,0,Expense,,expense
+52.04.004,Current Interest,52.04,0,Expense,,expense
+52.04.005,Other Financial Expenses,52.04,0,Expense,,expense
 52.04.006,Bank Differences,52.04,0,Expense,,bank_difference
 52.04.007,Early Payment Discounts,52.04,0,Expense,,payment_discount
-52.05,Income Tax,52,1,Expense,,
-52.05.001,Current Income Tax,52.05,0,Expense,,
-52.05.002,Deferred Income Tax,52.05,0,Expense,,
+52.05,Income Tax,52,1,Expense,,expense
+52.05.001,Current Income Tax,52.05,0,Expense,,expense
+52.05.002,Deferred Income Tax,52.05,0,Expense,,expense

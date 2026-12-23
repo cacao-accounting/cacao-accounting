@@ -260,57 +260,57 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 52.01.02,Subcontratistas — Servicios,52,0,Cost,,
 52.01.03,Materiales y Suministros Directos — Servicios,52,0,Cost,,
 52.01.09,Otros Costos Directos de Servicios,52,0,Cost,,
-6,Gastos Operativos,,1,Expense,,
-61,Gastos de Venta y Distribución,6,1,Expense,,
+6,Gastos Operativos,,1,Expense,,expense
+61,Gastos de Venta y Distribución,6,1,Expense,,expense
 61.01.01,Gastos de Publicidad y Mercadeo,61,0,Expense,,expense
-61.02.01,Comisiones sobre Ventas,61,0,Expense,,
-61.03.01,Fletes y Entregas a Clientes,61,0,Expense,,
-61.04.01,Salarios y Beneficios del Personal de Ventas,61,0,Expense,,
-61.05.01,Viajes y Representación de Ventas,61,0,Expense,,
-61.09.01,Otros Gastos de Venta y Distribución,61,0,Expense,,
-62,Gastos de Administración,6,1,Expense,,
-62.01.01,Sueldos y Salarios — Administración,62,0,Expense,,
-62.02.01,Beneficios a los Empleados — Administración,62,0,Expense,,
-62.03.01,Gastos de Alquiler y Arrendamientos Operativos,62,0,Expense,,
-62.04.01,Servicios Públicos,62,0,Expense,,
-62.05.01,Gastos de Seguros,62,0,Expense,,
-62.06.01,Honorarios Profesionales,62,0,Expense,,
-62.07.01,"Tecnología, Software y Suscripciones",62,0,Expense,,
-62.08.01,Suministros de Oficina,62,0,Expense,,
-62.09.01,Reparaciones y Mantenimiento,62,0,Expense,,
-62.10.01,Gastos de Viaje,62,0,Expense,,
-62.11.01,Gastos de Capacitación,62,0,Expense,,
-62.12.01,Licencias y Permisos,62,0,Expense,,
-62.13.01,Comisiones y Gastos Bancarios,62,0,Expense,,
-62.14.01,Gastos por Pagos Basados en Acciones,62,0,Expense,,
+61.02.01,Comisiones sobre Ventas,61,0,Expense,,expense
+61.03.01,Fletes y Entregas a Clientes,61,0,Expense,,expense
+61.04.01,Salarios y Beneficios del Personal de Ventas,61,0,Expense,,expense
+61.05.01,Viajes y Representación de Ventas,61,0,Expense,,expense
+61.09.01,Otros Gastos de Venta y Distribución,61,0,Expense,,expense
+62,Gastos de Administración,6,1,Expense,,expense
+62.01.01,Sueldos y Salarios — Administración,62,0,Expense,,expense
+62.02.01,Beneficios a los Empleados — Administración,62,0,Expense,,expense
+62.03.01,Gastos de Alquiler y Arrendamientos Operativos,62,0,Expense,,expense
+62.04.01,Servicios Públicos,62,0,Expense,,expense
+62.05.01,Gastos de Seguros,62,0,Expense,,expense
+62.06.01,Honorarios Profesionales,62,0,Expense,,expense
+62.07.01,"Tecnología, Software y Suscripciones",62,0,Expense,,expense
+62.08.01,Suministros de Oficina,62,0,Expense,,expense
+62.09.01,Reparaciones y Mantenimiento,62,0,Expense,,expense
+62.10.01,Gastos de Viaje,62,0,Expense,,expense
+62.11.01,Gastos de Capacitación,62,0,Expense,,expense
+62.12.01,Licencias y Permisos,62,0,Expense,,expense
+62.13.01,Comisiones y Gastos Bancarios,62,0,Expense,,expense
+62.14.01,Gastos por Pagos Basados en Acciones,62,0,Expense,,expense
 62.19.01,Otros Gastos de Administración,62,0,Expense,,expense
-63,Depreciación y Amortización,6,1,Expense,,
-63.01.01,"Depreciación — Propiedades, Planta y Equipo",63,0,Expense,,
-63.02.01,Depreciación — Propiedades de Inversión,63,0,Expense,,
-63.03.01,Amortización — Activos Intangibles,63,0,Expense,,
-63.04.01,Amortización — Plusvalía,63,0,Expense,,
-63.05.01,Amortización — Costos de Cumplimiento de Contratos,63,0,Expense,,
-63.06.01,Depreciación — Activos Biológicos,63,0,Expense,,
-64,Gastos por Deterioro y Provisiones,6,1,Expense,,
-64.01.01,Pérdida por Deterioro — Cuentas por Cobrar y Activos Financieros,64,0,Expense,,
-64.02.01,"Pérdida por Deterioro — Propiedades, Planta y Equipo",64,0,Expense,,
-64.03.01,Pérdida por Deterioro — Activos Intangibles,64,0,Expense,,
-64.04.01,Pérdida por Deterioro — Plusvalía,64,0,Expense,,
-64.05.01,Pérdida por Deterioro — Propiedades de Inversión,64,0,Expense,,
-64.06.01,Pérdida por Deterioro — Activos Biológicos,64,0,Expense,,
-64.07.01,Gasto por Provisión de Garantías,64,0,Expense,,
-64.08.01,Gasto por Provisión de Contratos Onerosos,64,0,Expense,,
-64.09.01,Gasto por Provisión de Reestructuración,64,0,Expense,,
-64.10.01,Gasto por Provisión de Litigios,64,0,Expense,,
-64.11.01,Gasto por Provisión de Desmantelamiento y Restauración,64,0,Expense,,
-65,"Gastos de Investigación, Desarrollo e Inicio",6,1,Expense,,
-65.01.01,Gastos de Investigación y Desarrollo,65,0,Expense,,
-65.02.01,Gastos de Inicio y Preapertura,65,0,Expense,,
-65.03.01,Gastos de Reubicación y Reorganización,65,0,Expense,,
-69,Gastos Operativos de Sistema y Misceláneos,6,1,Expense,,
+63,Depreciación y Amortización,6,1,Expense,,expense
+63.01.01,"Depreciación — Propiedades, Planta y Equipo",63,0,Expense,,expense
+63.02.01,Depreciación — Propiedades de Inversión,63,0,Expense,,expense
+63.03.01,Amortización — Activos Intangibles,63,0,Expense,,expense
+63.04.01,Amortización — Plusvalía,63,0,Expense,,expense
+63.05.01,Amortización — Costos de Cumplimiento de Contratos,63,0,Expense,,expense
+63.06.01,Depreciación — Activos Biológicos,63,0,Expense,,expense
+64,Gastos por Deterioro y Provisiones,6,1,Expense,,expense
+64.01.01,Pérdida por Deterioro — Cuentas por Cobrar y Activos Financieros,64,0,Expense,,expense
+64.02.01,"Pérdida por Deterioro — Propiedades, Planta y Equipo",64,0,Expense,,expense
+64.03.01,Pérdida por Deterioro — Activos Intangibles,64,0,Expense,,expense
+64.04.01,Pérdida por Deterioro — Plusvalía,64,0,Expense,,expense
+64.05.01,Pérdida por Deterioro — Propiedades de Inversión,64,0,Expense,,expense
+64.06.01,Pérdida por Deterioro — Activos Biológicos,64,0,Expense,,expense
+64.07.01,Gasto por Provisión de Garantías,64,0,Expense,,expense
+64.08.01,Gasto por Provisión de Contratos Onerosos,64,0,Expense,,expense
+64.09.01,Gasto por Provisión de Reestructuración,64,0,Expense,,expense
+64.10.01,Gasto por Provisión de Litigios,64,0,Expense,,expense
+64.11.01,Gasto por Provisión de Desmantelamiento y Restauración,64,0,Expense,,expense
+65,"Gastos de Investigación, Desarrollo e Inicio",6,1,Expense,,expense
+65.01.01,Gastos de Investigación y Desarrollo,65,0,Expense,,expense
+65.02.01,Gastos de Inicio y Preapertura,65,0,Expense,,expense
+65.03.01,Gastos de Reubicación y Reorganización,65,0,Expense,,expense
+69,Gastos Operativos de Sistema y Misceláneos,6,1,Expense,,expense
 69.01.01,Diferencias de Conciliación Bancaria,69,0,Expense,,bank_difference
 69.02.01,Diferencias de Redondeo,69,0,Expense,,rounding
-69.09.01,Otros Gastos Operativos Misceláneos,69,0,Expense,,
+69.09.01,Otros Gastos Operativos Misceláneos,69,0,Expense,,expense
 7,Otros Ingresos y Ganancias,,1,Income,,
 71,Ingresos Financieros y de Inversiones,7,1,Income,,
 71.01.01,Ingresos por Intereses,71,0,Income,,
@@ -330,28 +330,28 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 73.08.01,Ganancia por Reversión de Deterioro,73,0,Income,,
 73.09.01,Ingresos por Subvenciones del Gobierno,73,0,Income,,
 73.19.01,Otras Ganancias,73,0,Income,,
-8,Costos Financieros y Otros Gastos,,1,Expense,,
-81,Costos Financieros,8,1,Expense,,
-81.01.01,Gastos por Intereses — Préstamos,81,0,Expense,,
-81.02.01,Cargos Financieros — Arrendamientos Financieros,81,0,Expense,,
-81.03.01,Interés Efectivo y Costos de Financiación,81,0,Expense,,
-81.04.01,Diferencias Cambiarias Tratadas como Costos por Préstamos,81,0,Expense,,
-81.09.01,Otros Costos Financieros,81,0,Expense,,
-82,Participación en Pérdidas de Asociadas y Entidades Controladas Conjuntamente,8,1,Expense,,
-82.01.01,Participación en Pérdidas — Asociadas,82,0,Expense,,
-82.02.01,Participación en Pérdidas — Entidades Controladas Conjuntamente,82,0,Expense,,
-83,Otras Pérdidas,8,1,Expense,,
+8,Costos Financieros y Otros Gastos,,1,Expense,,expense
+81,Costos Financieros,8,1,Expense,,expense
+81.01.01,Gastos por Intereses — Préstamos,81,0,Expense,,expense
+81.02.01,Cargos Financieros — Arrendamientos Financieros,81,0,Expense,,expense
+81.03.01,Interés Efectivo y Costos de Financiación,81,0,Expense,,expense
+81.04.01,Diferencias Cambiarias Tratadas como Costos por Préstamos,81,0,Expense,,expense
+81.09.01,Otros Costos Financieros,81,0,Expense,,expense
+82,Participación en Pérdidas de Asociadas y Entidades Controladas Conjuntamente,8,1,Expense,,expense
+82.01.01,Participación en Pérdidas — Asociadas,82,0,Expense,,expense
+82.02.01,Participación en Pérdidas — Entidades Controladas Conjuntamente,82,0,Expense,,expense
+83,Otras Pérdidas,8,1,Expense,,expense
 83.01.01,Pérdida Cambiaria Realizada,83,0,Expense,,exchange_loss
 83.02.01,Pérdida Cambiaria No Realizada,83,0,Expense,,unrealized_exchange_loss
-83.03.01,Pérdida por Disposición de Activos No Corrientes,83,0,Expense,,
-83.04.01,Pérdida por Valor Razonable — Propiedades de Inversión,83,0,Expense,,
-83.05.01,Pérdida por Valor Razonable — Instrumentos Financieros,83,0,Expense,,
-83.06.01,Pérdida por Valor Razonable — Activos Biológicos,83,0,Expense,,
-83.09.01,Otras Pérdidas,83,0,Expense,,
+83.03.01,Pérdida por Disposición de Activos No Corrientes,83,0,Expense,,expense
+83.04.01,Pérdida por Valor Razonable — Propiedades de Inversión,83,0,Expense,,expense
+83.05.01,Pérdida por Valor Razonable — Instrumentos Financieros,83,0,Expense,,expense
+83.06.01,Pérdida por Valor Razonable — Activos Biológicos,83,0,Expense,,expense
+83.09.01,Otras Pérdidas,83,0,Expense,,expense
 83.09.02,Variaciones de liquidación de compras,83,0,Expense,,purchase_settlement_variance
-9,Gasto por Impuesto a las Ganancias,,1,Expense,,
-91,Gasto por Impuesto Corriente,9,1,Expense,,
-91.01.01,Gasto por Impuesto Corriente sobre las Ganancias,91,0,Expense,,
-91.02.01,Ajustes de Impuesto Corriente de Periodos Anteriores,91,0,Expense,,
-92,Gasto por Impuesto Diferido,9,1,Expense,,
-92.01.01,Gasto o Beneficio por Impuesto Diferido,92,0,Expense,,
+9,Gasto por Impuesto a las Ganancias,,1,Expense,,expense
+91,Gasto por Impuesto Corriente,9,1,Expense,,expense
+91.01.01,Gasto por Impuesto Corriente sobre las Ganancias,91,0,Expense,,expense
+91.02.01,Ajustes de Impuesto Corriente de Periodos Anteriores,91,0,Expense,,expense
+92,Gasto por Impuesto Diferido,9,1,Expense,,expense
+92.01.01,Gasto o Beneficio por Impuesto Diferido,92,0,Expense,,expense
