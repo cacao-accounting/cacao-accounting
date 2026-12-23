@@ -91,6 +91,7 @@
             <th scope="col">{{ _("Referencia de respaldo") }}</th>
             <th scope="col">{{ _("Tratamiento contable") }}</th>
             <th scope="col">{{ _("Cuenta") }}</th>
+            <th scope="col">{{ _("Método") }}</th>
             <th scope="col">{{ _("Asignación") }}</th>
             <th scope="col"></th>
           </tr>
@@ -134,6 +135,17 @@
                   filter_sources=["#company"],
                   required_filters=["company"]
               ) }}
+            </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_allocation_method_{{ idx }}">
+                <option value="" {% if not row.allocation_method %}selected{% endif %}>{{ _('Método del embarque') }}</option>
+                <option value="by_value" {% if row.allocation_method == 'by_value' %}selected{% endif %}>{{ _('Por Valor') }}</option>
+                <option value="by_current_value" {% if row.allocation_method == 'by_current_value' %}selected{% endif %}>{{ _('Por Valor Corriente') }}</option>
+                <option value="by_quantity" {% if row.allocation_method == 'by_quantity' %}selected{% endif %}>{{ _('Por Cantidad') }}</option>
+                <option value="by_weight" {% if row.allocation_method == 'by_weight' %}selected{% endif %}>{{ _('Por Peso') }}</option>
+                <option value="by_volume" {% if row.allocation_method == 'by_volume' %}selected{% endif %}>{{ _('Por Volumen') }}</option>
+                <option value="equal" {% if row.allocation_method == 'equal' %}selected{% endif %}>{{ _('Equitativo') }}</option>
+              </select>
             </td>
             <td>
               <select class="form-select form-select-sm" name="charge_target_item_id_{{ idx }}">
@@ -186,6 +198,16 @@ document.addEventListener('DOMContentLoaded', function() {
       <option value="">{{ _('General del embarque') }}</option>
       ${chargeTargetOptions}
     </select>`;
+  const allocationMethodTemplate = `
+    <select class="form-select form-select-sm" name="charge_allocation_method___INDEX__">
+      <option value="">{{ _('Método del embarque') }}</option>
+      <option value="by_value">{{ _('Por Valor') }}</option>
+      <option value="by_current_value">{{ _('Por Valor Corriente') }}</option>
+      <option value="by_quantity">{{ _('Por Cantidad') }}</option>
+      <option value="by_weight">{{ _('Por Peso') }}</option>
+      <option value="by_volume">{{ _('Por Volumen') }}</option>
+      <option value="equal">{{ _('Equitativo') }}</option>
+    </select>`;
   document.getElementById('add-charge-row').addEventListener('click', function() {
     const tbody = document.getElementById('charges-body');
     const tr = document.createElement('tr');
@@ -203,6 +225,7 @@ document.addEventListener('DOMContentLoaded', function() {
       <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
       <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><label class="visually-hidden">{{ _('Cuenta') }}</label>${accountSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
+      <td>${allocationMethodTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td>${chargeTargetTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
     `;
