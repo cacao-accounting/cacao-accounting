@@ -393,10 +393,9 @@ def compras_solicitud_compra_nueva():
         formulario.company.choices[0][0] if formulario.company.choices else None
     )
     formulario.naming_series.choices = _series_choices("purchase_request", selected_company)
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     titulo = _("Nueva Solicitud de Compra") + " - " + APPNAME
     transaction_config = {
@@ -545,10 +544,9 @@ def compras_solicitud_compra_editar(request_id: str):
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
     formulario.naming_series.choices = _series_choices("purchase_request", selected_company)
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
@@ -2031,10 +2029,9 @@ def compras_orden_compra_nuevo():
         formulario.company.choices[0][0] if formulario.company.choices else None
     )
     formulario.naming_series.choices = _series_choices("purchase_order", selected_company)
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
     from_request_id = request.args.get("from_request") or request.form.get("from_request")
     from_rfq_id = request.args.get("from_rfq") or request.form.get("from_rfq")
@@ -2401,10 +2398,9 @@ def compras_solicitud_cotizacion_editar(quotation_id: str):
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
     selected_company = request.values.get("company") or registro.company
     formulario.naming_series.choices = _series_choices("purchase_quotation", selected_company)
-    items_disponibles = [
-        {"code": i[0].code, "name": i[0].name, "uom": i[0].default_uom}
-        for i in database.session.execute(database.select(Item)).all()
-    ]
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
+
+    items_disponibles = transaction_form_item_catalog()
     uoms_disponibles = [{"code": u[0].code, "name": u[0].name} for u in database.session.execute(database.select(UOM)).all()]
 
     if request.method == "POST":
