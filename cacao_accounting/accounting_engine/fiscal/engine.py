@@ -130,26 +130,36 @@ def _rule_sort_key(rule: TaxRuleContext) -> tuple[int, int, int, str]:
     return (-own_company, -level_rank, int(getattr(rule, "order", 0) or 0), str(rule.rule_id))
 
 
+def _is_manual_rule(rule: TaxRuleContext) -> bool:
+    """Identifica líneas manuales explícitas que no participan de la precedencia."""
+    return bool(getattr(rule, "is_manual", False)) or str(rule.rule_id).startswith("MANUAL-")
+
+
 def resolve_tax_rules(rules: list[TaxRuleContext]) -> list[TaxRuleContext]:
     """Resuelve precedencia y acumulación antes de calcular impuestos.
 
     ``override`` y ``exclude`` conservan únicamente la regla más específica de
     cada ámbito; ``append`` mantiene todas las reglas del ámbito; y una regla
-    ``replace_group`` de máxima prioridad descarta las de menor prioridad.
+    ``replace_group`` de máxima prioridad descarta las de menor prioridad. Las
+    líneas manuales del documento son evidencia explícita y siempre se
+    conservan, una por línea capturada (#2811).
     """
     if not rules:
         return []
     ordered = sorted(rules, key=_rule_sort_key)
-    top_priority = _rule_priority(ordered[0])
-    top_rules = [rule for rule in ordered if _rule_priority(rule) == top_priority]
-    if any(str(getattr(rule, "merge_strategy", "override")).lower() == "replace_group" for rule in top_rules):
-        ordered = top_rules
+    manual_rules = [rule for rule in ordered if _is_manual_rule(rule)]
+    configured = [rule for rule in ordered if not _is_manual_rule(rule)]
+    if configured:
+        top_priority = _rule_priority(configured[0])
+        top_rules = [rule for rule in configured if _rule_priority(rule) == top_priority]
+        if any(str(getattr(rule, "merge_strategy", "override")).lower() == "replace_group" for rule in top_rules):
+            configured = top_rules
 
     grouped: dict[tuple[Any, ...], list[TaxRuleContext]] = {}
-    for rule in ordered:
+    for rule in configured:
         grouped.setdefault(_rule_scope_key(rule), []).append(rule)
 
-    survivors: list[TaxRuleContext] = []
+    survivors: list[TaxRuleContext] = list(manual_rules)
     for group in grouped.values():
         top = group[0]
         strategy = str(getattr(top, "merge_strategy", "override")).lower()
@@ -173,13 +183,12 @@ class FiscalEngine:
 
         transaction_country = _normalized_country(getattr(context.references, "country", None))
         tax_rules = [rule for rule in context.tax_rules if _rule_matches_country(rule, transaction_country)]
-        tax_rules = resolve_tax_rules(tax_rules)
-
         duplicate_rule_id = find_duplicate_rule_id(rule.rule_id for rule in tax_rules)
         if duplicate_rule_id is not None:
             return FiscalResult(
                 errors=[_("Las líneas fiscales no pueden repetir el identificador '%(rule)s'.") % {"rule": duplicate_rule_id}]
             )
+        tax_rules = resolve_tax_rules(tax_rules)
 
         restricted_errors = _restricted_rule_errors(tax_rules)
         if restricted_errors:

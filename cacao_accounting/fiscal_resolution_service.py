@@ -85,6 +85,21 @@ def _document_currency(document: Any, company: str | None) -> str | None:
     return company_currency(company)
 
 
+def fiscal_rounding_policy(currency: str | None) -> dict[str, Any]:
+    """Resuelve la política de redondeo fiscal según la moneda del documento.
+
+    La precisión final de cada línea monetaria es la de la moneda configurada;
+    el motor cuantiza cada línea con esta política antes de sumar el total.
+    Una moneda vacía conserva el redondeo por defecto del motor.
+    """
+    code = str(currency or "").strip()
+    if not code:
+        return {}
+    from cacao_accounting.currency_precision import currency_decimals
+
+    return {"precision": currency_decimals(code)}
+
+
 def document_type_of(document: Any) -> str:
     """Resuelve el tipo documental estable de un modelo o payload."""
     return str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
@@ -547,7 +562,7 @@ def calculate_document_fiscal_result(
         company_currency=str(getattr(document, "base_currency", None) or currency),
         items=item_contexts,
         tax_rules=rules,
-        rounding_policy=rounding_policy or {},
+        rounding_policy=rounding_policy if rounding_policy is not None else fiscal_rounding_policy(currency),
         references=AccountingReferences(country=company_country(company_code)),
     )
     return FiscalEngine().calculate(context)
@@ -587,6 +602,8 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
         affects_document_total=bool(raw_line.get("affects_document_total", True)),
         affects_settlement=bool(raw_line.get("affects_settlement")),
         included_in_price=bool(raw_line.get("included_in_price")),
+        merge_strategy="append",
+        is_manual=True,
         allocation_method=str(raw_line.get("allocation_method") or "") or None,
         account_id=raw_line.get("account_id"),
     )

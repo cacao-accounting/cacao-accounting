@@ -336,9 +336,14 @@ def _snapshot_calculation_context(
 ) -> Any:
     """Construye el contexto mínimo que consume el motor fiscal."""
     from cacao_accounting.accounting_engine.common.context import AccountingReferences, CalculationContext
-    from cacao_accounting.fiscal_resolution_service import company_country, normalize_applies_to
+    from cacao_accounting.fiscal_resolution_service import (
+        company_country,
+        fiscal_rounding_policy,
+        normalize_applies_to,
+    )
 
     posting_date = getattr(document, "posting_date", None) or _snapshot_posting_date()
+    effective_currency = currency or _snapshot_company_currency(company)
     return CalculationContext(
         company_id=company,
         document_type=effective_type,
@@ -348,10 +353,11 @@ def _snapshot_calculation_context(
         posting_date=posting_date,
         party_type=_snapshot_party_type(document, direction),
         party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or ""),
-        currency=currency or _snapshot_company_currency(company),
+        currency=effective_currency,
         company_currency=_snapshot_company_currency(company),
         items=_snapshot_item_contexts(subtotal, category_subtotals, rules),
         tax_rules=rules,
+        rounding_policy=fiscal_rounding_policy(effective_currency),
         references=AccountingReferences(country=company_country(company)),
     )
 
