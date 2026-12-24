@@ -1900,6 +1900,29 @@ def _validate_receipt_warehouse(warehouse_code: str | None, item_code: str | Non
         )
 
 
+def _line_landed_cost_charge_id(
+    invoice: PurchaseInvoice | None,
+    index: int,
+    form: Mapping[str, Any],
+    item_code: str,
+) -> str | None:
+    """Inherit the landed-cost charge reference from the source invoice line."""
+    if invoice is None or invoice.document_type not in (PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE):
+        return None
+    if form.get(f"source_type_{index}") != "purchase_invoice":
+        return None
+    source_item_id = form.get(f"source_item_id_{index}")
+    if not source_item_id:
+        return None
+    source_item = database.session.get(PurchaseInvoiceItem, source_item_id)
+    if source_item is None or source_item.item_code != item_code:
+        return None
+    source_invoice_id = form.get(f"source_id_{index}")
+    if source_invoice_id and source_item.purchase_invoice_id != source_invoice_id:
+        return None
+    return source_item.import_landed_cost_charge_id
+
+
 def _save_purchase_invoice_items(
     invoice_id: str,
     values: Mapping[str, Any] | None = None,
@@ -1948,6 +1971,7 @@ def _save_purchase_invoice_items(
                 warehouse=_purchase_invoice_line_warehouse(i, item_code, form),
                 batch_id=form.get(f"batch_id_{i}") or None,
                 serial_no=form.get(f"serial_no_{i}") or None,
+                import_landed_cost_charge_id=_line_landed_cost_charge_id(invoice, i, form, item_code),
             )
             linea.qty_in_base_uom = _relation_qty_in_base_uom(linea, qty, uom)
             linea.amount = amount
@@ -4813,6 +4837,13 @@ def _purchase_invoice_source_context(values: Mapping[str, Any] | None = None) ->
     }
 
 
+def _note_landed_cost_id(document_type: str | None, source: Any) -> str | None:
+    """Return the landed-cost id inherited by a purchase note."""
+    if document_type not in (PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE):
+        return None
+    return getattr(source, "import_landed_cost_id", None)
+
+
 def _purchase_invoice_creation_context(values: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Validate source, supplier and reversal data for a purchase invoice."""
     form = _purchase_form(values)
@@ -4848,6 +4879,7 @@ def _purchase_invoice_creation_context(values: Mapping[str, Any] | None = None) 
         context["from_order"],
         context["from_receipt"],
         context["document_type"],
+        import_landed_cost_id=_note_landed_cost_id(context["document_type"], source),
     )
     _validate_duplicate_supplier_invoice(supplier_id, form.get("supplier_invoice_no"))
     reversal_of = context["from_invoice"] if context["document_type"] in (PURCHASE_CREDIT_NOTE, PURCHASE_DEBIT_NOTE) else None
@@ -4883,6 +4915,7 @@ def _build_purchase_invoice(context: dict[str, Any], values: Mapping[str, Any] |
         document_type=context["document_type"],
         purchase_order_id=context["from_order"],
         purchase_receipt_id=context["from_receipt"],
+        import_landed_cost_id=_note_landed_cost_id(context["document_type"], context["source"]),
         tax_template_id=context["tax_template_id"],
         is_return=context["document_type"] == PURCHASE_CREDIT_NOTE,
         credit_note_type=context["credit_note_type"],
@@ -4990,6 +5023,9 @@ def _create_purchase_invoice_from_request():
 
 def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCost):
     """Create a regular supplier invoice linked to the confirmed shipment charges."""
+    from cacao_accounting.compras.landed_cost_closure import assert_shipment_allows_new_invoice
+
+    assert_shipment_allows_new_invoice(str(landed_cost.id))
     supplier_id = request.form.get("supplier_id", "").strip()
     supplier_invoice_no = request.form.get("supplier_invoice_no", "").strip()
     posting_date = _parse_date(request.form.get("posting_date"))

@@ -2994,6 +2994,38 @@ class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[na
         return "import_landed_cost"
 
 
+class ImportLandedCostAdministrativeClosure(database.Model, DocBase):  # type: ignore[name-defined]
+    """Auditable administrative closure of an import landed-cost shipment."""
+
+    __tablename__ = "import_landed_cost_administrative_closure"
+    __table_args__ = (
+        database.UniqueConstraint(
+            "import_landed_cost_id",
+            name="uq_ilc_admin_closure_shipment",
+        ),
+        database.CheckConstraint(
+            "docstatus IN (0, 1, 2)",
+            name="ck_import_landed_cost_administrative_closure_docstatus_vocab",
+        ),
+    )
+    import_landed_cost_id = database.Column(
+        database.String(26),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    reason = database.Column(database.Text(), nullable=False)
+    confirmed_no_obligation = database.Column(database.Boolean(), nullable=False, default=False)
+    obligations_snapshot = database.Column(database.Text(), nullable=False)
+    approved_by = database.Column(database.String(26), nullable=True)
+    closure_ids = database.Column(database.Text(), nullable=True)
+
+    @property
+    def document_type(self) -> str:
+        """The administrative closure has its own audit document type."""
+        return "import_landed_cost_administrative_closure"
+
+
 # <---------------------------------------------------------------------------------------------> #
 # Sales — Ventas y Cuentas por Cobrar.
 # <---------------------------------------------------------------------------------------------> #

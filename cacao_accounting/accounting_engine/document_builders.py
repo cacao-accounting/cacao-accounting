@@ -2532,12 +2532,63 @@ def _purchase_invoice_item_specs(
     return specs
 
 
+def _is_commercial_purchase_credit_note(document: PurchaseInvoice) -> bool:
+    """Return whether the document is a commercial supplier credit note."""
+    if not _is_purchase_credit_note(document):
+        return False
+    credit_note_type = getattr(document, "credit_note_type", None)
+    if credit_note_type is None and getattr(document, "document_type", None) == "purchase_credit_note":
+        credit_note_type = "commercial_adjustment"
+    return credit_note_type != "physical_return"
+
+
+def _purchase_credit_note_landed_cost_account_lines(
+    document: PurchaseInvoice,
+    invoice_items: list[PurchaseInvoiceItem],
+    company: str,
+) -> list[AccountLineSpec]:
+    """Credit the service expense account for a landed-cost supplier credit note.
+
+    The capitalized inventory valuation is deliberately left untouched: the
+    difference between the capitalized amount and the supplier credit is a
+    result adjustment (the AP balance is settled by the engine).
+    """
+    del document
+    lines: list[AccountLineSpec] = []
+    for item in invoice_items:
+        amount = _line_amount(item)
+        if amount <= 0:
+            continue
+        account_id = _require_account_id(
+            _item_account_for_line(item, company, "expense"),
+            _("Falta la cuenta de gasto del artículo de servicio para la nota de crédito del cargo de importación."),
+        )
+        lines.append(
+            AccountLineSpec(
+                account_id=account_id,
+                amount=amount,
+                side="credit",
+                description=getattr(item, "description", None) or getattr(item, "item_name", None) or item.item_code,
+            )
+        )
+    return lines
+
+
 def _purchase_invoice_account_lines(
     document: PurchaseInvoice,
     items: list[PurchaseInvoiceItem],
     company: str,
 ) -> list[AccountLineSpec]:
     """Resolve the non-tax lines for purchase invoices and credit notes."""
+    if _is_commercial_purchase_credit_note(document):
+        source_invoice = (
+            database.session.get(PurchaseInvoice, document.reversal_of) if getattr(document, "reversal_of", None) else None
+        )
+        landed_cost_id = getattr(document, "import_landed_cost_id", None) or getattr(
+            source_invoice, "import_landed_cost_id", None
+        )
+        if landed_cost_id:
+            return _purchase_credit_note_landed_cost_account_lines(document, items, company)
     if getattr(document, "import_landed_cost_id", None):
         return _landed_cost_purchase_invoice_account_lines(document, items, company)
     flags = _resolve_purchase_invoice_line_flags(document, company)

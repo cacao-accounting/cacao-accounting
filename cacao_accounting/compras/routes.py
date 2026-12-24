@@ -66,6 +66,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     ImportLandedCost,
+    ImportLandedCostAdministrativeClosure,
     ImportLandedCostCharge,
     ImportLandedCostChargeClosure,
     ImportLandedCostChargeTarget,
@@ -1667,7 +1668,9 @@ def compras_factura_compra_nota_credito_lista():
 @login_required
 def compras_factura_compra_nota_debito_nueva():
     """Alias explicito para crear nota de débito de compra."""
-    return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, document_type=PURCHASE_DEBIT_NOTE))
+    params = request.args.to_dict()
+    params["document_type"] = PURCHASE_DEBIT_NOTE
+    return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, **params))
 
 
 @compras.route("/purchase-invoice/credit-note/new", methods=["GET", "POST"])
@@ -1675,7 +1678,9 @@ def compras_factura_compra_nota_debito_nueva():
 @login_required
 def compras_factura_compra_nota_credito_nueva():
     """Alias explicito para crear nota de crédito de compra."""
-    return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, document_type=PURCHASE_CREDIT_NOTE))
+    params = request.args.to_dict()
+    params["document_type"] = PURCHASE_CREDIT_NOTE
+    return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, **params))
 
 
 @compras.route("/supplier/list")
@@ -4127,6 +4132,13 @@ def _closure_audit_snapshot(closure) -> dict[str, object]:
     return payload
 
 
+def _administrative_closure_audit_snapshot(closure) -> dict[str, object]:
+    """Serialize an administrative closure with its own audit document type."""
+    payload = {column.name: getattr(closure, column.name) for column in closure.__table__.columns}
+    payload["document_type"] = "import_landed_cost_administrative_closure"
+    return payload
+
+
 def _closed_invoice_ids(closures) -> set[str]:
     """Collect the invoices already included in a posted charge closure."""
     closed: set[str] = set()
@@ -4440,6 +4452,27 @@ def compras_import_landed_cost(landed_cost_id: str):
     closures_by_charge: dict[str, list] = {}
     for closure in closures:
         closures_by_charge.setdefault(str(closure.charge_id), []).append(closure)
+    from cacao_accounting.compras.landed_cost_closure import inspect_administrative_closure
+    from cacao_accounting.database import User
+
+    administrative_inspection = inspect_administrative_closure(registro, date.today())
+    administrative_closure = administrative_inspection["administrative_closure"]
+    administrative_actor_ids = {
+        str(actor_id)
+        for actor_id in (
+            getattr(administrative_closure, "created_by", None),
+            getattr(administrative_closure, "approved_by", None),
+        )
+        if actor_id
+    }
+    administrative_actors = (
+        {
+            str(user.id): (user.name or user.user or str(user.id))
+            for user in database.session.execute(database.select(User).where(User.id.in_(administrative_actor_ids))).scalars()
+        }
+        if administrative_actor_ids
+        else {}
+    )
     titulo = _("Costo de Importacion") + f" {registro.document_no or registro.id} - " + APPNAME
     audit_timeline = format_document_timeline("import_landed_cost", registro.id)
     return render_template(
@@ -4454,6 +4487,9 @@ def compras_import_landed_cost(landed_cost_id: str):
         applied_summary=applied_summary,
         confirmed_by=confirmed_by,
         closures_by_charge=closures_by_charge,
+        administrative_closure=administrative_closure,
+        administrative_inspection=administrative_inspection,
+        administrative_actors=administrative_actors,
         today=date.today(),
         titulo=titulo,
         document_type_label=IMPORT_LANDED_COST_LABEL,
@@ -4556,6 +4592,92 @@ def compras_import_landed_cost_closure_cancel(landed_cost_id: str, closure_id: s
         database.session.commit()
         flash(_("Cierre de facturación anulado correctamente."), "success")
     except ValueError as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route(
+    "/import-landed-cost/<landed_cost_id>/administrative-closure",
+    methods=["POST"],
+)
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "autorizar")
+def compras_import_landed_cost_administrative_closure(landed_cost_id: str):
+    """Prepara y, si no exige cuatro ojos, contabiliza el cierre administrativo."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.compras.landed_cost_closure import (
+        post_administrative_closure,
+        prepare_administrative_closure,
+    )
+    from cacao_accounting.internal_control_service import audit_actor
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    if registro is None:
+        abort(404)
+    _require_purchase_document_access(registro, "autorizar")
+    posting_date = _parse_date(request.form.get("posting_date")) or date.today()
+    reason = (request.form.get("reason") or "").strip()
+    confirmed = (request.form.get("confirm_no_obligation") or "").strip().lower() in {"1", "true", "yes", "on"}
+    actor_id = getattr(current_user, "id", None)
+    actor_name = getattr(current_user, "name", None) or getattr(current_user, "user", None)
+    try:
+        closure, created = prepare_administrative_closure(
+            landed_cost_id,
+            posting_date=posting_date,
+            reason=reason,
+            confirmed_no_obligation=confirmed,
+            actor_user_id=actor_id,
+        )
+        with audit_actor(actor_id, actor_name):
+            if created:
+                log_create(_administrative_closure_audit_snapshot(closure), comment=reason)
+            if not ApprovalEngine.requires_different_approver(registro.company):
+                post_administrative_closure(closure, actor_user_id=actor_id)
+                log_approve(_administrative_closure_audit_snapshot(closure))
+        database.session.commit()
+        if closure.docstatus == 1:
+            flash(_("Cierre administrativo contabilizado correctamente."), "success")
+        else:
+            flash(_("Cierre administrativo preparado; requiere aprobación de un usuario distinto."), "info")
+    except (ValueError, PostingError) as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))
+
+
+@compras.route(
+    "/import-landed-cost/<landed_cost_id>/administrative-closure/<closure_id>/approve",
+    methods=["POST"],
+)
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "autorizar")
+def compras_import_landed_cost_administrative_closure_approve(landed_cost_id: str, closure_id: str):
+    """Aprueba y contabiliza un cierre administrativo preparado."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.compras.landed_cost_closure import post_administrative_closure
+    from cacao_accounting.internal_control_service import audit_actor
+
+    registro = database.session.get(ImportLandedCost, landed_cost_id)
+    closure = database.session.get(ImportLandedCostAdministrativeClosure, closure_id)
+    if registro is None or closure is None or closure.import_landed_cost_id != registro.id:
+        abort(404)
+    _require_purchase_document_access(registro, "autorizar")
+    actor_id = getattr(current_user, "id", None)
+    actor_name = getattr(current_user, "name", None) or getattr(current_user, "user", None)
+    try:
+        if closure.docstatus != 0:
+            raise ValueError(_("Solo se puede aprobar un cierre administrativo en borrador."))
+        if ApprovalEngine.requires_different_approver(registro.company) and str(closure.created_by) == str(actor_id):
+            raise ValueError(_("El cierre administrativo debe ser aprobado por un usuario distinto de quien lo preparó."))
+        with audit_actor(actor_id, actor_name):
+            post_administrative_closure(closure, actor_user_id=actor_id)
+            log_approve(_administrative_closure_audit_snapshot(closure))
+        database.session.commit()
+        flash(_("Cierre administrativo contabilizado correctamente."), "success")
+    except (ValueError, PostingError) as exc:
         database.session.rollback()
         flash_error(exc)
     return redirect(url_for(COMPRAS_IMPORT_LANDED_COST_ENDPOINT, landed_cost_id=registro.id))

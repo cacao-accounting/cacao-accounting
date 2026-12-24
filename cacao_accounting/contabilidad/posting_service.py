@@ -1544,6 +1544,13 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar una factura de compra aprobada."))
+    if getattr(document, "import_landed_cost_id", None) and getattr(document, "document_type", None) != "purchase_credit_note":
+        from cacao_accounting.compras.landed_cost_closure import shipment_is_administratively_closed
+
+        if shipment_is_administratively_closed(str(document.import_landed_cost_id)):
+            raise PostingError(
+                _("El expediente está cerrado administrativamente; no se pueden agregar nuevas facturas de cargos.")
+            )
 
     company = _company_for(document)
     payable_account_id = _require_account(

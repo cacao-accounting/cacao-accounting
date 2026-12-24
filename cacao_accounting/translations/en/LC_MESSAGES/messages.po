@@ -30552,61 +30552,113 @@ msgstr "The end date cannot be earlier than the start date."
 msgid "Las condiciones de pago seleccionadas no están activas."
 msgstr "The selected payment terms are not active."
 
-msgid "La forma de pago seleccionada no es válida."
-msgstr "The selected payment method is invalid."
+msgid "Existe una factura en borrador del cargo; apruébela o cancélela antes de preparar el cierre o utilice el cierre administrativo."
+msgstr "A draft invoice exists for the charge; approve or cancel it before preparing the closure or use the administrative closure."
 
-msgid "Seleccione una chequera activa para emitir el cheque de caja chica."
-msgstr "Select an active checkbook to issue the petty cash check."
+msgid "El cierre está obsoleto; existe una factura en borrador del cargo. Apruébela o cancélela, o utilice el cierre administrativo."
+msgstr "The closure is stale; a draft invoice exists for the charge. Approve or cancel it, or use the administrative closure."
 
-msgid "Predeterminada de la cuenta"
-msgstr "Account default"
+msgid "Falta la cuenta de gasto del artículo de servicio para registrar la diferencia de facturación."
+msgstr "The service item's expense account is missing to record the billing difference."
 
-msgid "Definido por la chequera"
-msgstr "Defined by the checkbook"
-msgid "Editar gasto"
-msgstr "Edit expense"
+msgid "Diferencia de factura final"
+msgstr "Final invoice difference"
 
-msgid "Editar gasto de caja chica"
-msgstr "Edit petty cash expense"
+msgid "El expediente está cerrado administrativamente; no se pueden agregar nuevas facturas de cargos."
+msgstr "The shipment file is administratively closed; new charge invoices cannot be added."
 
-msgid "Editar Gasto de Caja Chica"
-msgstr "Edit Petty Cash Expense"
+msgid "El cierre administrativo requiere la moneda funcional de la compañía."
+msgstr "The administrative closure requires the company's functional currency."
 
-msgid "Al contabilizar, este documento generará un asiento contable: Cargo a cuenta de gasto (Deudora) / Abono a la cuenta de Caja Chica (Acreedora). Mientras permanezca en borrador no afecta la caja ni el libro contable."
-msgstr "When posted, this document will generate an accounting entry: Debit to the expense account / Credit to the Petty Cash account. While it remains a draft it does not affect cash or the accounting ledger."
+msgid "El cierre administrativo requiere un expediente de importación aprobado."
+msgstr "The administrative closure requires an approved import shipment file."
 
-msgid "La rendición multilínea se registra desde la rendición del vale."
-msgstr "The multi-line rendition is recorded from the voucher rendition."
+msgid "El cierre administrativo requiere un motivo."
+msgstr "The administrative closure requires a reason."
 
-msgid "Las observaciones del gasto usan un prefijo reservado."
-msgstr "The expense remarks use a reserved prefix."
+msgid "El expediente ya está cerrado administrativamente."
+msgstr "The shipment file is already administratively closed."
 
-msgid "Solo se puede editar un gasto en estado borrador."
-msgstr "Only an expense in draft status can be edited."
+msgid "Existen obligaciones o cargos pendientes en el expediente; confirme expresamente que no habrá factura u obligación para cerrarlo administrativamente."
+msgstr "There are pending obligations or charges in the shipment file; expressly confirm that there will be no invoice or obligation to close it administratively."
 
-msgid "El borrador de rendición se edita desde la rendición del vale."
-msgstr "The rendition draft is edited from the voucher rendition."
+msgid "El cierre administrativo no pertenece a un expediente de importación válido."
+msgstr "The administrative closure does not belong to a valid import shipment file."
 
-msgid "El borrador ya tiene un comprobante contable asociado."
-msgstr "The draft already has an associated accounting entry."
+msgid "Solo se puede contabilizar un cierre administrativo en borrador."
+msgstr "Only a draft administrative closure can be posted."
 
-msgid "No se puede cambiar la compañía del gasto."
-msgstr "The expense company cannot be changed."
+msgid "El cierre administrativo debe pertenecer a un expediente aprobado de la misma compañía."
+msgstr "The administrative closure must belong to an approved shipment file of the same company."
 
-msgid "Solo se puede contabilizar un gasto en borrador."
-msgstr "Only a draft expense can be posted."
+msgid "El cierre administrativo está obsoleto; prepárelo nuevamente con el estado actual del expediente."
+msgstr "The administrative closure is stale; prepare it again with the current shipment file state."
 
-msgid "El borrador de rendición se contabiliza desde la rendición del vale."
-msgstr "The rendition draft is posted from the voucher rendition."
+msgid "Falta la cuenta de gasto del artículo de servicio para la nota de crédito del cargo de importación."
+msgstr "The service item's expense account is missing for the import charge credit note."
 
-msgid "La fecha de la rendición no es válida."
-msgstr "The rendition date is not valid."
+msgid "Cierre administrativo contabilizado correctamente."
+msgstr "Administrative closure posted successfully."
 
-msgid "La fecha del gasto no es válida."
-msgstr "The expense date is not valid."
+msgid "Cierre administrativo preparado; requiere aprobación de un usuario distinto."
+msgstr "Administrative closure prepared; it requires approval by a different user."
 
-msgid "Solo se pueden editar gastos en estado borrador."
-msgstr "Only expenses in draft status can be edited."
+msgid "Solo se puede aprobar un cierre administrativo en borrador."
+msgstr "Only a draft administrative closure can be approved."
 
-msgid "Gasto de caja chica guardado como borrador."
-msgstr "Petty cash expense saved as draft."
+msgid "El cierre administrativo debe ser aprobado por un usuario distinto de quien lo preparó."
+msgstr "The administrative closure must be approved by a user other than the one who prepared it."
+
+msgid "Cierre administrativo del expediente"
+msgstr "Shipment file administrative closure"
+
+msgid "Expediente cerrado administrativamente el"
+msgstr "Shipment file administratively closed on"
+
+msgid "Responsable:"
+msgstr "Responsible:"
+
+msgid "Aprobado por:"
+msgstr "Approved by:"
+
+msgid "Motivo:"
+msgstr "Reason:"
+
+msgid "Se confirmó expresamente que no habrá factura u obligación."
+msgstr "It was expressly confirmed that there will be no invoice or obligation."
+
+msgid "Aprobar cierre administrativo"
+msgstr "Approve administrative closure"
+
+msgid "El cierre administrativo es explícito y auditable. No asume que una factura pendiente tenga importe definitivo cero: requerirá confirmar expresamente que no habrá factura u obligación cuando existan cargos o borradores pendientes."
+msgstr "The administrative closure is explicit and auditable. It does not assume a pending invoice has a final zero amount: it will require expressly confirming that there will be no invoice or obligation when charges or drafts are pending."
+
+msgid "Obligaciones y cargos identificados:"
+msgstr "Identified obligations and charges:"
+
+msgid "Reconocido:"
+msgstr "Recognized:"
+
+msgid "Facturado:"
+msgstr "Invoiced:"
+
+msgid "Ajuste pendiente:"
+msgstr "Pending adjustment:"
+
+msgid "Factura en borrador"
+msgstr "Draft invoice"
+
+msgid "Facturas en borrador:"
+msgstr "Draft invoices:"
+
+msgid "Fecha de cierre"
+msgstr "Closure date"
+
+msgid "Motivo del cierre administrativo"
+msgstr "Administrative closure reason"
+
+msgid "Confirmo expresamente que no habrá factura u obligación pendiente para este expediente."
+msgstr "I expressly confirm that there will be no pending invoice or obligation for this shipment file."
+
+msgid "Cerrar administrativamente"
+msgstr "Close administratively"

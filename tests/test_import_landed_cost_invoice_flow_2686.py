@@ -1421,6 +1421,9 @@ def test_cierre_rechaza_expediente_con_recepcion_parcial(entorno_contable_aislad
     env = entorno_contable_aislado
     ids = _crear_flujo(env, con_recepcion=True)
     with env.app.app_context():
+        invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
+        invoice.docstatus = 1
+        database.session.flush()
         closure = prepare_charge_closure(ids["charge_id"], FECHA)
         with pytest.raises(ValueError, match="totalidad de la mercancía"):
             post_charge_closure(closure)
@@ -2331,7 +2334,7 @@ def test_detalle_distingue_prorrateo_original_y_ajuste_posterior(entorno_contabl
 
 
 def test_cierre_reduce_costo_cuando_la_factura_es_menor(entorno_contable_aislado):
-    """A lower final invoice credits stock and clears the pending debit."""
+    """A lower final invoice credits the service expense and preserves stock value."""
     from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
 
     env = entorno_contable_aislado
@@ -2345,35 +2348,38 @@ def test_cierre_reduce_costo_cuando_la_factura_es_menor(entorno_contable_aislado
         stock = database.session.execute(
             select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
         ).scalar_one()
-        assert Decimal(str(stock.stock_value)) == Decimal("160")
+        assert Decimal(str(stock.stock_value)) == Decimal("200")
+        expense_entries = (
+            database.session.execute(select(GLEntry).filter_by(voucher_id=closure.id, account_id=ids["expense_account_id"]))
+            .scalars()
+            .all()
+        )
+        assert expense_entries
+        assert all(entry.credit == Decimal("40") for entry in expense_entries)
 
 
-def test_cierre_de_cargo_confirmado_sin_factura_retira_el_costo(entorno_contable_aislado):
-    """Documenta el invariante acordado en #2686 para una factura aún pendiente.
-
-    El cierre solo lee facturas contabilizadas. Mientras la factura del cargo siga en
-    borrador se trata como no facturada y se retira el costo reconocido. La decisión de
-    producto fue mantener y documentar este comportamiento, no bloquear el cierre ni
-    inventar una marca de «no se facturará». La prueba hace visible el borrador para
-    que un cambio involuntario del invariante rompa el caso.
-    """
-    from cacao_accounting.compras.landed_cost_closure import post_charge_closure, prepare_charge_closure
+def test_cierre_de_cargo_con_factura_en_borrador_exige_cierre_administrativo(entorno_contable_aislado):
+    """A draft charge invoice is never silently treated as a final zero amount."""
+    from cacao_accounting.compras.landed_cost_closure import prepare_charge_closure
 
     env = entorno_contable_aislado
     ids = _flujo_cierre_contabilizado(env, post_invoice=False)
     with env.app.app_context():
         pending_invoice = database.session.get(PurchaseInvoice, ids["invoice_id"])
         assert pending_invoice.docstatus == 0
-        closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
-        assert closure.invoiced_base_amount == Decimal("0")
-        assert closure.adjustment_base_amount == Decimal("-100")
-        post_charge_closure(closure)
-        database.session.commit()
-        assert _pending_net(ids["pending_account_id"]) == Decimal("0")
+        with pytest.raises(ValueError, match="factura en borrador"):
+            prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        database.session.rollback()
+        assert (
+            database.session.execute(select(ImportLandedCostChargeClosure).filter_by(charge_id=ids["charge_id"]))
+            .scalars()
+            .all()
+            == []
+        )
         stock = database.session.execute(
             select(StockBin).filter_by(company="cacao", item_code=ids["item_code"], warehouse=ids["warehouse_code"])
         ).scalar_one()
-        assert Decimal(str(stock.stock_value)) == Decimal("100")
+        assert Decimal(str(stock.stock_value)) == Decimal("200")
 
 
 def test_aprobar_cierre_exige_autorizacion(entorno_contable_aislado):
@@ -2654,6 +2660,7 @@ def test_cierre_obsoleto_por_factura_nueva_se_rechaza_sin_efectos(entorno_contab
         actor = database.session.get(User, ids["actor_id"])
         stale = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
         assert stale.adjustment_base_amount == Decimal("50")
+        database.session.commit()
 
         client = env.app.test_client()
         with client.session_transaction() as session:
@@ -2702,6 +2709,7 @@ def test_cierre_preparado_antes_de_otro_posteado_se_rechaza(entorno_contable_ais
     with env.app.app_context():
         actor = database.session.get(User, ids["actor_id"])
         older = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
+        database.session.commit()
 
         client = env.app.test_client()
         with client.session_transaction() as session:

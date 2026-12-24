@@ -143,7 +143,7 @@
           </form>
           {% endif %}
           {% endfor %}
-          {% if registro.docstatus == 1 and cargo.supplier_id %}
+          {% if registro.docstatus == 1 and cargo.supplier_id and not (administrative_closure and administrative_closure.docstatus == 1) %}
           <form method="post" action="{{ url_for('compras.compras_import_landed_cost_closure_prepare', landed_cost_id=registro.id, charge_id=cargo.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="date" class="form-control form-control-sm" name="posting_date" value="{{ today }}">
@@ -155,6 +155,92 @@
       {%- endfor %}
     </tbody>
   </table>
+</div>
+
+<h5 class="mt-4 mb-2">{{ _('Cierre administrativo del expediente') }}</h5>
+<div id="administrative-closure">
+{% if administrative_closure and administrative_closure.docstatus == 1 %}
+  <div class="alert alert-success" role="status">
+    <div>
+      {{ _('Expediente cerrado administrativamente el') }} {{ administrative_closure.posting_date }}.
+    </div>
+    <div>
+      {{ _('Responsable:') }}
+      {{ administrative_actors.get(administrative_closure.created_by|string, administrative_closure.created_by) }}
+      {% if administrative_closure.approved_by %}
+      · {{ _('Aprobado por:') }}
+      {{ administrative_actors.get(administrative_closure.approved_by|string, administrative_closure.approved_by) }}
+      {% endif %}
+    </div>
+    <div>{{ _('Motivo:') }} {{ administrative_closure.reason }}</div>
+    {% if administrative_closure.confirmed_no_obligation %}
+    <div>{{ _('Se confirmó expresamente que no habrá factura u obligación.') }}</div>
+    {% endif %}
+  </div>
+{% elif administrative_closure and administrative_closure.docstatus == 0 %}
+  <div class="alert alert-warning" role="status">
+    <div>{{ _('Cierre administrativo preparado; requiere aprobación de un usuario distinto.') }}</div>
+    <div>{{ _('Motivo:') }} {{ administrative_closure.reason }}</div>
+    {% if registro.docstatus == 1 %}
+    <form method="post" action="{{ url_for('compras.compras_import_landed_cost_administrative_closure_approve', landed_cost_id=registro.id, closure_id=administrative_closure.id) }}" class="mt-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-sm btn-outline-success">{{ _('Aprobar cierre administrativo') }}</button>
+    </form>
+    {% endif %}
+  </div>
+{% elif registro.docstatus == 1 %}
+  <div class="ca-card p-3 mb-3">
+    <p class="text-muted small mb-2">
+      {{ _('El cierre administrativo es explícito y auditable. No asume que una factura pendiente tenga importe definitivo cero: requerirá confirmar expresamente que no habrá factura u obligación cuando existan cargos o borradores pendientes.') }}
+    </p>
+    {% if administrative_inspection.error %}
+    <div class="alert alert-danger" role="alert">{{ administrative_inspection.error }}</div>
+    {% else %}
+    <div class="mb-2">
+      <strong>{{ _('Obligaciones y cargos identificados:') }}</strong>
+      <ul class="mb-2">
+        {% for charge in administrative_inspection.obligations.charges %}
+        <li>
+          {{ charge.concept }} —
+          {{ _('Reconocido:') }} {{ charge.recognized_base_amount }} ·
+          {{ _('Facturado:') }} {{ charge.invoiced_base_amount }} ·
+          {{ _('Ajuste pendiente:') }} {{ charge.adjustment_base_amount }}
+          {% if charge.draft_invoice_ids %} · {{ _('Factura en borrador') }}{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <div>
+        {{ _('Facturas en borrador:') }} {{ administrative_inspection.obligations.draft_invoices|length }}
+        {% if administrative_inspection.obligations.draft_invoices %}
+        <span>
+          ({% for invoice in administrative_inspection.obligations.draft_invoices %}{{ invoice.document_no }}{% if not loop.last %}, {% endif %}{% endfor %})
+        </span>
+        {% endif %}
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('compras.compras_import_landed_cost_administrative_closure', landed_cost_id=registro.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label class="form-label" for="administrative_closure_posting_date">{{ _('Fecha de cierre') }}</label>
+          <input type="date" class="form-control form-control-sm" id="administrative_closure_posting_date" name="posting_date" value="{{ today }}">
+        </div>
+        <div class="col-md-9">
+          <label class="form-label" for="administrative_closure_reason">{{ _('Motivo del cierre administrativo') }}</label>
+          <input type="text" class="form-control form-control-sm" id="administrative_closure_reason" name="reason" required>
+        </div>
+      </div>
+      <div class="form-check mt-2">
+        <input class="form-check-input" type="checkbox" id="confirm_no_obligation" name="confirm_no_obligation" value="1">
+        <label class="form-check-label" for="confirm_no_obligation">
+          {{ _('Confirmo expresamente que no habrá factura u obligación pendiente para este expediente.') }}
+        </label>
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-dark mt-2">{{ _('Cerrar administrativamente') }}</button>
+    </form>
+    {% endif %}
+  </div>
+{% endif %}
 </div>
 
 <h5 class="mt-4 mb-2">{{ _('Facturas del cargo') }} ({{ invoice_view|length }})</h5>
