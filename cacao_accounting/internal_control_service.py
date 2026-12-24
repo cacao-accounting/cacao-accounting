@@ -299,6 +299,7 @@ def _is_authorized_landed_cost_estimate_discard(target: Any, changed: set[str]) 
     )
 
 
+@contextmanager
 def ledger_cancellation_scope(*voucher_keys: tuple[str, str]) -> Iterator[None]:
     """Authorize cancellation of the exact ledger vouchers in this audited scope.
 

@@ -4383,6 +4383,26 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
 @compras.route("/import-landed-cost/<landed_cost_id>")
 @modulo_activo("purchases")
 @login_required
+def _charge_traceability_and_totals(registro, cargos, items) -> tuple[dict[str, dict[str, object]], Decimal, Decimal]:
+    """Build per-charge conversion traceability and common-currency totals."""
+    from cacao_accounting.compras.services import effective_charge_currency
+
+    traceability: dict[str, dict[str, object]] = {}
+    for cargo in cargos:
+        traceability[str(cargo.id)] = {
+            "currency": effective_charge_currency(cargo, registro),
+            "pair": cargo.exchange_rate_pair or "",
+            "rate_date": cargo.exchange_rate_date or registro.posting_date,
+            "source": cargo.exchange_rate_source or "",
+            "base_amount": cargo.base_amount,
+        }
+    charges_total = sum((Decimal(str(cargo.base_amount or "0")) for cargo in cargos), Decimal("0"))
+    items_total = sum((Decimal(str(item.base_amount or "0")) for item in items), Decimal("0"))
+    if not items or any(getattr(item, "base_amount", None) is None for item in items):
+        items_total = registro.total_base_amount
+    return traceability, charges_total, items_total
+
+
 def compras_import_landed_cost(landed_cost_id: str):
     """Detalle de un costo de importacion."""
     from cacao_accounting.compras.services import (
@@ -4448,21 +4468,9 @@ def compras_import_landed_cost(landed_cost_id: str):
         for item, invoice, charge in invoice_rows
     ]
     applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
-    from cacao_accounting.compras.services import effective_charge_currency
-
-    charge_traceability: dict[str, dict[str, object]] = {}
-    for cargo in cargos:
-        charge_traceability[str(cargo.id)] = {
-            "currency": effective_charge_currency(cargo, registro),
-            "pair": cargo.exchange_rate_pair or "",
-            "rate_date": cargo.exchange_rate_date or registro.posting_date,
-            "source": cargo.exchange_rate_source or "",
-            "base_amount": cargo.base_amount,
-        }
-    total_charges_base_amount = sum((Decimal(str(cargo.base_amount or "0")) for cargo in cargos), Decimal("0"))
-    total_base_amount = sum((Decimal(str(item.base_amount or "0")) for item in items), Decimal("0"))
-    if not items or any(getattr(item, "base_amount", None) is None for item in items):
-        total_base_amount = registro.total_base_amount
+    charge_traceability, total_charges_base_amount, total_base_amount = _charge_traceability_and_totals(
+        registro, cargos, items
+    )
     from cacao_accounting.database import AuditTrail
 
     approval_event = database.session.execute(
