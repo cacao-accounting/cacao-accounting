@@ -77,6 +77,9 @@ _PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
 _PAYMENT_EXTERNAL_REFERENCE_INSERT: ContextVar[frozenset[tuple[int, str]]] = ContextVar(
     "icfr_payment_external_reference_insert", default=frozenset()
 )
+_LANDED_COST_ESTIMATE_DISCARD: ContextVar[frozenset[str]] = ContextVar(
+    "icfr_landed_cost_estimate_discard", default=frozenset()
+)
 _SOURCING_LINK_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_transition", default=frozenset())
 _SOURCING_LINK_COMPANIES: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_companies", default=frozenset())
 _SALES_DELIVERY_LINK_TRANSITION: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
@@ -270,6 +273,31 @@ def audit_actor(user_id: str | None, name: str) -> Iterator[None]:
 
 
 @contextmanager
+def landed_cost_estimate_discard_scope(order_id: str) -> Iterator[None]:
+    """Authorize discarding an informational estimate on a posted purchase order.
+
+    The scope allows only the estimates JSON column on the exact order, so the
+    general immutability guard keeps protecting all posted financial fields
+    (#2801).
+    """
+    token = _LANDED_COST_ESTIMATE_DISCARD.set(_LANDED_COST_ESTIMATE_DISCARD.get() | {str(order_id)})
+    try:
+        yield
+    finally:
+        _LANDED_COST_ESTIMATE_DISCARD.reset(token)
+
+
+def _is_authorized_landed_cost_estimate_discard(target: Any, changed: set[str]) -> bool:
+    """Check whether an estimate discard belongs to the audited service scope."""
+    from cacao_accounting.database import PurchaseOrder
+
+    return (
+        isinstance(target, PurchaseOrder)
+        and changed == {"landed_cost_estimates_json"}
+        and str(target.id) in _LANDED_COST_ESTIMATE_DISCARD.get()
+    )
+
+
 def ledger_cancellation_scope(*voucher_keys: tuple[str, str]) -> Iterator[None]:
     """Authorize cancellation of the exact ledger vouchers in this audited scope.
 
@@ -1174,6 +1202,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and not (target not in session.deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
+            and not (target not in session.deleted and _is_authorized_landed_cost_estimate_discard(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -1194,6 +1223,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and not (not deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
+            and not (not deleted and _is_authorized_landed_cost_estimate_discard(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)

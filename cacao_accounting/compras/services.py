@@ -368,12 +368,15 @@ def discard_landed_cost_estimate(order: PurchaseOrder, index: int, reason: str) 
     before = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
     rows[index]["discarded"] = True
     rows[index]["discard_reason"] = reason
-    order.landed_cost_estimates_json = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-    log_update(
-        order,
-        before={"landed_cost_estimates_json": before},
-        after={"landed_cost_estimates_json": order.landed_cost_estimates_json},
-    )
+    from cacao_accounting.internal_control_service import landed_cost_estimate_discard_scope
+
+    with landed_cost_estimate_discard_scope(str(order.id)):
+        order.landed_cost_estimates_json = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+        log_update(
+            order,
+            before={"landed_cost_estimates_json": before},
+            after={"landed_cost_estimates_json": order.landed_cost_estimates_json},
+        )
 
 
 def _landed_cost_allocation_details(allocation: LandedCostAllocation) -> list[dict[str, Any]]:

@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     Entity,
+    GlEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostItem,
@@ -578,3 +579,36 @@ def test_descartar_estimado_conserva_original_y_motivo(landed_cost_edit_scenario
     html = _client(application).get(f"/buying/purchase-order/{ids['order']}").get_data(as_text=True)
     assert "Descartado" in html
     assert "No se incurrió" in html
+
+
+def test_descartar_estimado_en_orden_aprobada_sin_romper_inmutabilidad(landed_cost_edit_scenario):
+    """#2801: el descarte informativo tras aprobar no genera asientos ni abre edición financiera."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        order.docstatus = 1
+        order.landed_cost_estimates_json = '[{"concept":"Seguro","amount":"40","currency":"NIO"}]'
+        database.session.commit()
+
+    response = _client(application).post(
+        f"/buying/purchase-order/{ids['order']}/landed-cost-estimate/0/discard",
+        data={"reason": "Póliza no contratada"},
+    )
+
+    assert response.status_code == 302
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        assert json.loads(order.landed_cost_estimates_json) == [
+            {
+                "concept": "Seguro",
+                "amount": "40",
+                "currency": "NIO",
+                "discarded": True,
+                "discard_reason": "Póliza no contratada",
+            }
+        ]
+        assert database.session.execute(database.select(GlEntry)).all() == []
+        order.transaction_currency = "USD"
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.flush()
+        database.session.rollback()
