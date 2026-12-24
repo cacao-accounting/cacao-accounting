@@ -311,3 +311,9 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Se aplicó `20261224_0001` a PostgreSQL. La tabla `import_landed_cost_administrative_closure` quedó creada con 31 columnas y sus índices.
 - Se eliminó la migración del árbol de Git según la decisión Pre-Alpha; la base conserva la tabla y el stamp quedó en el único baseline publicado `20260809_0001`.
 - `verificar_esquema_base_datos(permitir_migrar=False)` informó `current`; Waitress inició con `DATABASE_URL` cargada desde `env` y `/` respondió HTTP 200 en el puerto 8080.
+
+## Preparaci?n PR #2830 (2026-12-24)
+- Se conserva CAPITALIZED_INVENTORY_REFERENCE al crear reversas GL para permitir la cancelaci?n de facturas con cargos capitalizados.
+- El hallazgo de fecha de rendici?n ya estaba corregido en HEAD: la fecha persistida coincide con la usada para el diario; la prueba dirigida lo verifica.
+- SonarCloud report? Quality Gate Passed y 8 issues de mantenibilidad abiertos. No se encontr? par?metro ledger_code sin uso en posting_service.py; todos los par?metros de ese nombre se usan en sus funciones.
+- Verificaci?n dirigida: tests/test_cancel_purchase_invoice_own_landed_cost.py y tests/test_petty_cash_expense_draft_2825.py, 11 passed. Flake8, Ruff, pydocstyle, mypy, Black, complexipy y Bandit pasaron.

@@ -70,7 +70,11 @@ from cacao_accounting.warehouse_accounting import (
     warehouse_inventory_account_id,
 )
 
-from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
+from cacao_accounting.contabilidad.default_accounts import (
+    CAPITALIZED_INVENTORY_REFERENCE,
+    DefaultAccountError,
+    validate_gl_account_usage,
+)
 from cacao_accounting.contabilidad.journal_constants import JOURNAL_REVERSAL_RETRY_PREFIX
 
 from cacao_accounting.contabilidad.cancellation_service import (
@@ -6414,7 +6418,11 @@ def _create_gl_reversals(
                 is_reversal=True,
                 reversal_of=entry.id,
                 is_fiscal_year_closing=entry.is_fiscal_year_closing,
-                reference_type=entry.reference_type if entry.reference_type == ROUNDING_REFERENCE else None,
+                reference_type=(
+                    entry.reference_type
+                    if entry.reference_type in {ROUNDING_REFERENCE, CAPITALIZED_INVENTORY_REFERENCE}
+                    else None
+                ),
             ),
         )
         reversals.append(reversal)
