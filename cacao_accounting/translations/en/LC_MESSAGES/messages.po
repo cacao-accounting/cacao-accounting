@@ -30563,3 +30563,50 @@ msgstr "Account default"
 
 msgid "Definido por la chequera"
 msgstr "Defined by the checkbook"
+msgid "Editar gasto"
+msgstr "Edit expense"
+
+msgid "Editar gasto de caja chica"
+msgstr "Edit petty cash expense"
+
+msgid "Editar Gasto de Caja Chica"
+msgstr "Edit Petty Cash Expense"
+
+msgid "Al contabilizar, este documento generará un asiento contable: Cargo a cuenta de gasto (Deudora) / Abono a la cuenta de Caja Chica (Acreedora). Mientras permanezca en borrador no afecta la caja ni el libro contable."
+msgstr "When posted, this document will generate an accounting entry: Debit to the expense account / Credit to the Petty Cash account. While it remains a draft it does not affect cash or the accounting ledger."
+
+msgid "La rendición multilínea se registra desde la rendición del vale."
+msgstr "The multi-line rendition is recorded from the voucher rendition."
+
+msgid "Las observaciones del gasto usan un prefijo reservado."
+msgstr "The expense remarks use a reserved prefix."
+
+msgid "Solo se puede editar un gasto en estado borrador."
+msgstr "Only an expense in draft status can be edited."
+
+msgid "El borrador de rendición se edita desde la rendición del vale."
+msgstr "The rendition draft is edited from the voucher rendition."
+
+msgid "El borrador ya tiene un comprobante contable asociado."
+msgstr "The draft already has an associated accounting entry."
+
+msgid "No se puede cambiar la compañía del gasto."
+msgstr "The expense company cannot be changed."
+
+msgid "Solo se puede contabilizar un gasto en borrador."
+msgstr "Only a draft expense can be posted."
+
+msgid "El borrador de rendición se contabiliza desde la rendición del vale."
+msgstr "The rendition draft is posted from the voucher rendition."
+
+msgid "La fecha de la rendición no es válida."
+msgstr "The rendition date is not valid."
+
+msgid "La fecha del gasto no es válida."
+msgstr "The expense date is not valid."
+
+msgid "Solo se pueden editar gastos en estado borrador."
+msgstr "Only expenses in draft status can be edited."
+
+msgid "Gasto de caja chica guardado como borrador."
+msgstr "Petty cash expense saved as draft."

@@ -25,8 +25,7 @@
     </a>
     {% endif %}
   </div>
-  {{ macros.list_filters(show_status=True, placeholder=_("Buscar por documento, beneficiario, concepto o cuenta..."), extra_params=consulta.period_extra_params) }}
-  {{ macros.period_list_filters(consulta) }}
+  {{ macros.combined_list_filters(consulta, show_status=True, placeholder=_("Buscar por documento, beneficiario, concepto o cuenta...")) }}
   <table class="ca-table">
     <caption style="display: none;">{{ _('Listado de gastos de caja chica.') }}</caption>
     <thead>
@@ -66,6 +65,15 @@
           {% endif %}
         </td>
         <td>
+          {% if item.docstatus == 0 and acceso.editar and acceso.tiene_acceso_compania(item.company) %}
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('bancos.caja_chica_gasto_editar', e_id=item.id) }}">{{ _('Editar') }}</a>
+          {% endif %}
+          {% if item.docstatus == 0 and acceso.crear and acceso.tiene_acceso_compania(item.company) and not (item.remarks or '').startswith('petty-cash-rendition:') %}
+          <form method="post" action="{{ url_for('bancos.caja_chica_gasto_contabilizar', e_id=item.id) }}" class="d-inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-outline-success btn-sm" type="submit">{{ _('Contabilizar') }}</button>
+          </form>
+          {% endif %}
           {% if item.docstatus == 1 and acceso.anular and acceso.tiene_acceso_compania(item.company) %}
           <form method="post" action="{{ url_for('bancos.caja_chica_gasto_anular', e_id=item.id) }}" class="d-inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
