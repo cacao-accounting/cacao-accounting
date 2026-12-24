@@ -326,16 +326,20 @@ def _closure_consumed_ratio(
 
     layer = database.session.get(StockValuationLayer, allocation.stock_valuation_layer_id) if allocation else None
     if layer is None or _decimal_value(layer.stock_value_difference) <= 0:
-        return _receipt_item_consumed_quantity_ratio(receipt, receipt_item), {}
+        return _receipt_item_consumed_quantity_ratio(receipt, receipt_item, posting_date), {}
     if _decimal_value(layer.qty) > 0:
         basis = _receipt_amount_in_functional_currency(receipt, _decimal_value(allocation.allocated_amount), currency)
-        remaining_by_warehouse = _remaining_receipt_landed_costs(layer, posting_date)
-        remaining = sum(remaining_by_warehouse.values(), Decimal("0"))
-        ratio = min(max(Decimal("1") - remaining / basis, Decimal("0")), Decimal("1")) if basis > 0 else Decimal("0")
-        return ratio, remaining_by_warehouse
+        if basis > 0:
+            remaining_by_warehouse = _remaining_receipt_landed_costs(layer, posting_date)
+            remaining = sum(remaining_by_warehouse.values(), Decimal("0"))
+            ratio = min(max(Decimal("1") - remaining / basis, Decimal("0")), Decimal("1"))
+            return ratio, remaining_by_warehouse
+        return _receipt_item_consumed_quantity_ratio(receipt, receipt_item, posting_date), {}
     consumed, _consumers = _landed_cost_consumption(layer)
     basis = _decimal_value(layer.stock_value_difference)
-    return (min(max(consumed / basis, Decimal("0")), Decimal("1")) if basis > 0 else Decimal("0")), {}
+    if consumed > 0 and basis > 0:
+        return min(max(consumed / basis, Decimal("0")), Decimal("1")), {}
+    return _receipt_item_consumed_quantity_ratio(receipt, receipt_item, posting_date), {}
 
 
 def _closure_adjustment_lines(
@@ -348,9 +352,9 @@ def _closure_adjustment_lines(
     """Split the incremental billing difference between stock and cost of sales."""
     from cacao_accounting.accounting_engine.document_builders import (
         _append_landed_cost_warehouse_adjustments,
-        _item_account_for_line,
         _landed_cost_receipt_rows,
     )
+    from cacao_accounting.contabilidad.posting_service import _account_id_for_item
 
     rows = _landed_cost_receipt_rows(shipment, closure.posting_date)
     _require_full_receipt(shipment, rows)
@@ -400,11 +404,11 @@ def _closure_adjustment_lines(
                 stock_adjustments,
             )
         if consumed:
-            expense_account_id = _item_account_for_line(receipt_item, str(closure.company), "expense")
-            if not expense_account_id:
+            cogs_account_id = _account_id_for_item(receipt_item, str(closure.company), "cogs")
+            if not cogs_account_id:
                 raise ValueError(_("Falta la cuenta de costo del artículo para ajustar unidades ya consumidas."))
             side = "debit" if consumed > 0 else "credit"
-            key = (str(expense_account_id), side, f"{receipt_item.item_code} - {charge.concept}")
+            key = (str(cogs_account_id), side, f"{receipt_item.item_code} - {charge.concept}")
             adjustments[key] = adjustments.get(key, Decimal("0")) + abs(consumed)
         offset_side = "credit" if share > 0 else "debit"
         key = (

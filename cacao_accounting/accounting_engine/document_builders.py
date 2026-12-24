@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, cast
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from cacao_accounting.accounting_engine.common.context import (
@@ -1592,11 +1592,22 @@ def _append_landed_cost_warehouse_adjustments(
         )
 
 
-def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item: PurchaseReceiptItem) -> Decimal:
-    """Estimate sold quantity share when no positive landed-cost layer was created."""
+def _receipt_item_consumed_quantity_ratio(
+    receipt: PurchaseReceipt,
+    receipt_item: PurchaseReceiptItem,
+    posting_date: date | None = None,
+) -> Decimal:
+    """Estimate the consumed share of a receipt item without landed-cost layers.
+
+    The valuation queue is replayed across every warehouse so transferred
+    units remain inventory (#2748) and moving-average outflows, which do not
+    persist per-layer references, are still measured as consumption.
+    """
+    from cacao_accounting.contabilidad.posting_service import _valuation_queue
+
     source = (
         database.session.execute(
-            select(StockValuationLayer).where(
+            select(StockValuationLayer.id).where(
                 StockValuationLayer.company == receipt.company,
                 StockValuationLayer.item_code == receipt_item.item_code,
                 StockValuationLayer.warehouse == receipt_item.warehouse,
@@ -1608,32 +1619,49 @@ def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item
         .scalars()
         .first()
     )
-    if source is None or _decimal_value(source.qty) <= 0:
+    if source is None:
         return Decimal("0")
-    source_id = str(source.id)
-    later = database.session.execute(
-        select(StockValuationLayer).where(
-            StockValuationLayer.company == receipt.company,
-            StockValuationLayer.item_code == receipt_item.item_code,
-            StockValuationLayer.warehouse == receipt_item.warehouse,
-            StockValuationLayer.qty < 0,
-            StockValuationLayer.posting_date >= receipt.posting_date,
+    as_of_date = posting_date or receipt.posting_date
+    received_qty = _decimal_value(
+        database.session.execute(
+            select(func.coalesce(func.sum(StockValuationLayer.qty), 0)).where(
+                StockValuationLayer.company == receipt.company,
+                StockValuationLayer.item_code == receipt_item.item_code,
+                StockValuationLayer.voucher_type == "purchase_receipt",
+                StockValuationLayer.qty > 0,
+                StockValuationLayer.posting_date <= as_of_date,
+            )
+        ).scalar_one()
+    )
+    if received_qty <= 0:
+        return Decimal("0")
+    warehouses = (
+        database.session.execute(
+            select(StockValuationLayer.warehouse)
+            .where(
+                StockValuationLayer.company == receipt.company,
+                StockValuationLayer.item_code == receipt_item.item_code,
+            )
+            .distinct()
         )
-    ).scalars()
-    consumed_qty = Decimal("0")
-    for layer in later:
-        if str(layer.source_layer_id or "") == source_id:
-            consumed_qty += abs(_decimal_value(layer.qty))
-            continue
-        try:
-            details = json.loads(layer.consumed_layers or "[]")
-        except (TypeError, json.JSONDecodeError):
-            continue
-        consumed_qty += sum(
-            (_decimal_value(detail.get("qty")) for detail in details if str(detail.get("layer_id") or "") == source_id),
-            Decimal("0"),
-        )
-    return min(max(consumed_qty / _decimal_value(source.qty), Decimal("0")), Decimal("1"))
+        .scalars()
+        .all()
+    )
+    remaining_qty = sum(
+        (
+            _decimal_value(entry[1])
+            for warehouse in warehouses
+            for entry in _valuation_queue(
+                receipt.company,
+                receipt_item.item_code,
+                str(warehouse),
+                as_of_date=as_of_date,
+            )
+        ),
+        Decimal("0"),
+    )
+    remaining_ratio = min(max(remaining_qty / received_qty, Decimal("0")), Decimal("1"))
+    return Decimal("1") - remaining_ratio
 
 
 def _already_capitalized_component_ids(document: PurchaseInvoice, company: str) -> set[str]:

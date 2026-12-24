@@ -6167,7 +6167,7 @@ def _cancel_document(
 
     from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE
 
-    token = _LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))
+    token = _LEDGER_CANCELLATION_ACTIVE.set(frozenset({(voucher_type, voucher_id)}))
     try:
         with database.session.begin_nested():
             _record_cancellation_transition(document, cancellation_context)
@@ -6276,7 +6276,7 @@ def _cancel_fiscal_year_closing_document(
 
     from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE
 
-    token = _LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))
+    token = _LEDGER_CANCELLATION_ACTIVE.set(frozenset({(voucher_type, voucher_id)}))
     try:
         with database.session.begin_nested():
             document.docstatus = 2
@@ -6572,7 +6572,10 @@ def _cancel_import_landed_cost_invoice_adjustments(
         for allocation in allocations
     ]
     _validate_landed_cost_invoice_reversal_bins(prepared, company)
-    reversal_entries = _append_landed_cost_invoice_adjustment_reversals(document, prepared, cancellation_date)
+    from cacao_accounting.internal_control_service import ledger_cancellation_scope
+
+    with ledger_cancellation_scope((custom_type, str(document.id))):
+        reversal_entries = _append_landed_cost_invoice_adjustment_reversals(document, prepared, cancellation_date)
     stock_reversals = [entry for entry in reversal_entries if isinstance(entry, StockLedgerEntry)]
     gl_entries = [entry for entry in reversal_entries if isinstance(entry, GLEntry)]
     if stock_reversals:
@@ -6803,6 +6806,7 @@ def _append_landed_cost_invoice_stock_reversal(
         is_reversal=True,
         reversal_of=source_movement.id,
     )
+    source_movement.is_cancelled = True
     database.session.add(reversal)
     database.session.flush()
     return reversal

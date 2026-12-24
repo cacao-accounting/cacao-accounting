@@ -142,6 +142,16 @@ def _crear_flujo(
         expense = Accounts(
             entity="cacao",
             code=f"LCX{suffix}",
+            name="Gastos operativos",
+            classification="expense",
+            account_type="expense",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        cogs = Accounts(
+            entity="cacao",
+            code=f"LCC{suffix}",
             name="Costo de venta",
             classification="expense",
             account_type="expense",
@@ -159,11 +169,12 @@ def _crear_flujo(
             enabled=True,
             group=False,
         )
-        database.session.add_all([pending, goods_bridge, expense, inventory])
+        database.session.add_all([pending, goods_bridge, expense, cogs, inventory])
         database.session.flush()
         defaults.landed_cost_pending_account_id = pending.id
         defaults.bridge_account_id = goods_bridge.id
         defaults.default_expense = expense.id
+        defaults.default_cogs = cogs.id
 
         unit = database.session.execute(select(UOM).filter_by(code="UND")).scalar_one()
         warehouse = database.session.execute(select(Warehouse).filter_by(company="cacao")).scalars().first()
@@ -450,6 +461,7 @@ def _crear_flujo(
             "goods_bridge_account_id": str(goods_bridge.id),
             "inventory_account_id": str(warehouse_mapping.inventory_account_id),
             "expense_account_id": str(expense.id),
+            "cogs_account_id": str(cogs.id),
             "receipt_id": receipt_id,
             "warehouse_code": warehouse.code,
             "service_code": service.code,
@@ -1242,7 +1254,7 @@ def test_ajuste_real_reparte_costo_entre_stock_y_venta(entorno_contable_aislado,
             totals = by_book.setdefault(str(entry.ledger_id), {"inventory": Decimal("0"), "expense": Decimal("0")})
             if entry.account_id == ids["inventory_account_id"]:
                 totals["inventory"] += Decimal(str(entry.debit or "0")) - Decimal(str(entry.credit or "0"))
-            if entry.account_id == ids["expense_account_id"]:
+            if entry.account_id == ids["cogs_account_id"]:
                 totals["expense"] += Decimal(str(entry.debit or "0")) - Decimal(str(entry.credit or "0"))
 
         expected_gl = (
@@ -1937,11 +1949,11 @@ def test_anular_cierre_con_costo_consumido(entorno_contable_aislado):
     ids = _flujo_cierre_contabilizado(env, sold_qty=Decimal("4"))
     with env.app.app_context():
         actor = database.session.get(User, ids["actor_id"])
-        expense_before = _netted_by_book(ids["expense_account_id"])
+        expense_before = _netted_by_book(ids["cogs_account_id"])
         closure = prepare_charge_closure(ids["charge_id"], date(2026, 5, 25))
         post_charge_closure(closure)
         database.session.commit()
-        expense_after = _netted_by_book(ids["expense_account_id"])
+        expense_after = _netted_by_book(ids["cogs_account_id"])
 
         with audit_actor(actor.id, actor.name):
             cancel_charge_closure(
@@ -1951,7 +1963,7 @@ def test_anular_cierre_con_costo_consumido(entorno_contable_aislado):
                 actor_user_id=actor.id,
             )
         database.session.commit()
-        expense_restored = _netted_by_book(ids["expense_account_id"])
+        expense_restored = _netted_by_book(ids["cogs_account_id"])
 
     assert {book: amount - expense_before.get(book, Decimal("0")) for book, amount in expense_after.items()} == {
         book: Decimal("20") for book in expense_after

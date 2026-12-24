@@ -136,6 +136,7 @@ def test_cierre_rechaza_consumido_sin_cuenta_de_costo(entorno_contable_aislado):
     with env.app.app_context():
         closure = prepare_charge_closure(ids["charge_id"], CIERRE)
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.default_cogs = None
         defaults.default_expense = None
         database.session.commit()
         with pytest.raises(ValueError, match="cuenta de costo"):

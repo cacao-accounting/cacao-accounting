@@ -86,7 +86,9 @@ _CONFIG_VALUE_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_config_v
 _AUDIT_TRAIL_INSERT_ACTIVE: ContextVar[bool] = ContextVar("icfr_audit_trail_insert_active", default=False)
 _SUPPRESSED_CREATED_EVENTS: ContextVar[frozenset[int]] = ContextVar("icfr_suppressed_created_events", default=frozenset())
 _ORM_FLUSH_ACTIVE: ContextVar[bool] = ContextVar("icfr_orm_flush_active", default=False)
-_LEDGER_CANCELLATION_ACTIVE: ContextVar[tuple[str, str] | None] = ContextVar("icfr_ledger_cancellation_active", default=None)
+_LEDGER_CANCELLATION_ACTIVE: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
+    "icfr_ledger_cancellation_active", default=frozenset()
+)
 _BALANCE_CONFIRMATION_RESPONSE_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
     "icfr_balance_confirmation_response_transition", default=frozenset()
 )
@@ -267,12 +269,28 @@ def audit_actor(user_id: str | None, name: str) -> Iterator[None]:
         _ACTOR.reset(token)
 
 
+@contextmanager
+def ledger_cancellation_scope(*voucher_keys: tuple[str, str]) -> Iterator[None]:
+    """Authorize cancellation of the exact ledger vouchers in this audited scope.
+
+    Composite documents may append inventory or GL counterlines under a related
+    technical voucher type while cancelling the source document; the scope keeps
+    the allow-list limited to those explicit ``(voucher_type, voucher_id)`` keys.
+    """
+    normalized = frozenset((str(voucher_type), str(voucher_id)) for voucher_type, voucher_id in voucher_keys)
+    token = _LEDGER_CANCELLATION_ACTIVE.set(_LEDGER_CANCELLATION_ACTIVE.get() | normalized)
+    try:
+        yield
+    finally:
+        _LEDGER_CANCELLATION_ACTIVE.reset(token)
+
+
 def _ledger_cancellation_is_authorized(target: Any) -> bool:
     """Check whether the private cancellation scope matches this exact ledger row."""
-    return _LEDGER_CANCELLATION_ACTIVE.get() == (
+    return (
         str(getattr(target, "voucher_type", "")),
         str(getattr(target, "voucher_id", "")),
-    )
+    ) in _LEDGER_CANCELLATION_ACTIVE.get()
 
 
 @contextmanager
