@@ -305,3 +305,9 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Los tres fallos de CI usaban `_LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))`, que guarda dos strings en vez de un conjunto de pares autorizado.
 - Las pruebas ahora usan `ledger_cancellation_scope()` junto con `authorized_posting()`; no se cambio el servicio productivo.
 - Verificacion local: 13 pruebas de reversa pasaron; Ruff, Black, Flake8 y pydocstyle pasaron. GitHub CI queda pendiente del push autorizado por la tarea.
+
+## Cierre administrativo de landed cost en la base real (2026-12-24)
+- Se generó y verificó un respaldo lógico JSON desde `env` fuera del repositorio: 180 tablas, 4,563 filas, SHA-256 `9a33d0cedfb8c80d5beb6e89080da10fab3f9a835628c03fd990684da011e555`.
+- Se aplicó `20261224_0001` a PostgreSQL. La tabla `import_landed_cost_administrative_closure` quedó creada con 31 columnas y sus índices.
+- Se eliminó la migración del árbol de Git según la decisión Pre-Alpha; la base conserva la tabla y el stamp quedó en el único baseline publicado `20260809_0001`.
+- `verificar_esquema_base_datos(permitir_migrar=False)` informó `current`; Waitress inició con `DATABASE_URL` cargada desde `env` y `/` respondió HTTP 200 en el puerto 8080.
