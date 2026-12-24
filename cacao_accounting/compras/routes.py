@@ -4198,9 +4198,7 @@ def _landed_cost_source_api_url(source_type: str | None, source_id: str | None, 
 def _active_currencies_for_charges():
     """Devuelve las monedas activas disponibles para los cargos del embarque."""
     return list(
-        database.session.execute(
-            database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)
-        )
+        database.session.execute(database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code))
         .scalars()
         .all()
     )
@@ -4743,9 +4741,7 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
     supplier_charges = [charge for charge in pending_charges if str(charge.supplier_id) == selected_supplier_id]
     from cacao_accounting.compras.services import effective_charge_currency
 
-    charge_currencies = {
-        str(charge.id): effective_charge_currency(charge, landed_cost) for charge in supplier_charges
-    }
+    charge_currencies = {str(charge.id): effective_charge_currency(charge, landed_cost) for charge in supplier_charges}
     supplier_currency_set = set(charge_currencies.values())
     charge_currency = supplier_currency_set.pop() if len(supplier_currency_set) == 1 else ""
     service_items = (
