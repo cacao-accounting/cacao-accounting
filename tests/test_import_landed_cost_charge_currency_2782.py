@@ -24,6 +24,7 @@ from cacao_accounting.compras.services import (
 from cacao_accounting.contabilidad.posting_service import post_purchase_receipt
 from cacao_accounting.database import (
     Accounts,
+    Book,
     CompanyDefaultAccount,
     CompanyParty,
     Currency,
@@ -229,9 +230,9 @@ def _orden_y_expediente(sufijo: str, *, post_date: date = FECHA_ILC):
     return supplier, order, order_item, landed, landed_item
 
 
-def _charge_form(sufijo: str, supplier, **extra: str) -> dict[str, str]:
-    """Datos de formulario de un cargo capitalizable con proveedor y respaldo."""
-    return {
+def _charge_form(sufijo: str, supplier, *, idx: int = 0, **extra: str) -> dict[str, str]:
+    """Datos de formulario de una fila de cargo capitalizable, con prefijo de grilla."""
+    fields = {
         "concept": "Flete marítimo EUR",
         "currency": "EUR",
         "amount": "500",
@@ -241,6 +242,7 @@ def _charge_form(sufijo: str, supplier, **extra: str) -> dict[str, str]:
         "support_reference": f"BL-{sufijo}",
         **extra,
     }
+    return {f"charge_{key}_{idx}": value for key, value in fields.items()}
 
 
 def _charges_of(landed_id: str) -> list[ImportLandedCostCharge]:
@@ -265,6 +267,7 @@ def test_cargo_eur_en_expediente_usd_resuelve_tasa_por_fecha(entorno_contable_ai
         landed.total_charges_amount = _landed_cost_charge_total(landed)
         landed.total_inventory_value = Decimal("10000") + _capitalizable_landed_cost_charge_total(landed)
         landed.grand_total = Decimal("10000") + landed.total_charges_amount
+        landed.total_base_amount = Decimal("10000") * Decimal("36.90")
         database.session.commit()
 
         charge = _charges_of(landed.id)[0]
@@ -282,11 +285,8 @@ def test_cargo_eur_en_expediente_usd_resuelve_tasa_por_fecha(entorno_contable_ai
         assert landed.grand_total == Decimal("10548.78")
 
         client = app.test_client()
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        with client.session_transaction() as session:
-            session["_user_id"] = str(admin.id)
-            session["_auth_version"] = admin.auth_version
-            session["_fresh"] = True
+        login = client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+        assert login.status_code == 200
         html = client.get(f"/buying/import-landed-cost/{landed.id}").get_data(as_text=True)
         assert "EUR 500.00" in html
         assert "NIO 20,250.00" in html
@@ -302,27 +302,19 @@ def test_varios_cargos_en_monedas_distintas_se_convierten_a_base_comun(entorno_c
         _sembrar_cuentas_y_servicio("A2")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A2")
         datos = {
-            **{
-                f"{key}_0": value
-                for key, value in _charge_form("A2", supplier, concept="Flete EUR", amount="500").items()
-            },
-            **{
-                f"{key}_1": value
-                for key, value in _charge_form(
-                    "A2", supplier, concept="Seguro USD", currency="USD", amount="100", support_reference="POL-A2"
-                ).items()
-            },
-            **{
-                f"{key}_2": value
-                for key, value in _charge_form(
-                    "A2",
-                    supplier,
-                    concept="Aduana EUR manual",
-                    amount="200",
-                    exchange_rate="41",
-                    support_reference="ADU-A2",
-                ).items()
-            },
+            **_charge_form("A2", supplier, idx=0, concept="Flete EUR", amount="500"),
+            **_charge_form(
+                "A2", supplier, idx=1, concept="Seguro USD", currency="USD", amount="100", support_reference="POL-A2"
+            ),
+            **_charge_form(
+                "A2",
+                supplier,
+                idx=2,
+                concept="Aduana EUR manual",
+                amount="200",
+                exchange_rate="41",
+                support_reference="ADU-A2",
+            ),
         }
         with app.test_request_context("/", method="POST", data=datos):
             _save_import_landed_cost_charges(landed)
@@ -354,9 +346,7 @@ def test_ausencia_de_tasa_bloquea_el_cargo_sin_efectos(entorno_contable_aislado)
     with app.app_context():
         _sembrar_cuentas_y_servicio("A3")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A3", post_date=date(2026, 5, 11))
-        datos = {
-            **{f"{key}_0": value for key, value in _charge_form("A3", supplier).items()},
-        }
+        datos = _charge_form("A3", supplier, idx=0)
         with app.test_request_context("/", method="POST", data=datos):
             with pytest.raises(ValueError, match="No existe tipo de cambio"):
                 _save_import_landed_cost_charges(landed)
@@ -483,9 +473,11 @@ def test_prorrateo_valoracion_y_puente_con_cargo_eur(entorno_contable_aislado):
         assert abs(Decimal(str(bin_row.stock_value)) - Decimal("389250.00")) <= Decimal("0.05")
 
         defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        primary_book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
         bridge_credit = database.session.execute(
             select(func.coalesce(func.sum(GLEntry.credit), 0)).where(
                 GLEntry.voucher_id == receipt.id,
+                GLEntry.ledger_id == primary_book.id,
                 GLEntry.account_id == defaults.landed_cost_pending_account_id,
             )
         ).scalar_one()
@@ -507,11 +499,8 @@ def test_factura_cargo_eur_se_emite_en_eur_y_no_acepta_otra_moneda(entorno_conta
         charge = _charges_of(landed.id)[0]
 
         client = entorno.app.test_client()
-        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
-        with client.session_transaction() as session:
-            session["_user_id"] = str(admin.id)
-            session["_auth_version"] = admin.auth_version
-            session["_fresh"] = True
+        login = client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+        assert login.status_code == 200
 
         form_page = client.get(f"/buying/import-landed-cost/{landed.id}/invoice?supplier_id={supplier.id}")
         assert form_page.status_code == 200

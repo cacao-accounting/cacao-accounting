@@ -4380,9 +4380,6 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
     )
 
 
-@compras.route("/import-landed-cost/<landed_cost_id>")
-@modulo_activo("purchases")
-@login_required
 def _charge_traceability_and_totals(registro, cargos, items) -> tuple[dict[str, dict[str, object]], Decimal, Decimal]:
     """Build per-charge conversion traceability and common-currency totals."""
     from cacao_accounting.compras.services import effective_charge_currency
@@ -4403,6 +4400,9 @@ def _charge_traceability_and_totals(registro, cargos, items) -> tuple[dict[str, 
     return traceability, charges_total, items_total
 
 
+@compras.route("/import-landed-cost/<landed_cost_id>")
+@modulo_activo("purchases")
+@login_required
 def compras_import_landed_cost(landed_cost_id: str):
     """Detalle de un costo de importacion."""
     from cacao_accounting.compras.services import (

@@ -912,7 +912,8 @@ def _allocate_receipt_shipment_charges(
         )
         for item in received_landed_items
     ]
-    actual_invoice_amounts = _posted_landed_cost_charge_amounts(landed_cost, charges, document)
+    # La recepción prorratea el cargo confirmado, no el importe facturado: la
+    # diferencia de facturación se resuelve en el cierre del cargo (#2801).
     target_by_charge = {
         str(row.charge_id): str(row.import_landed_cost_item_id)
         for row in database.session.execute(
@@ -926,11 +927,7 @@ def _allocate_receipt_shipment_charges(
         {
             "source_rule_id": str(charge.id),
             "concept": charge.concept,
-            "amount": _charge_amount_at_rate(
-                charge,
-                receipt_rate,
-                actual_invoice_amounts.get(str(charge.id)),
-            ),
+            "amount": _charge_amount_at_rate(charge, receipt_rate),
             "tax_type": charge.charge_type,
             "allocation_method": charge.allocation_method or landed_cost.allocation_method,
         }
@@ -940,11 +937,7 @@ def _allocate_receipt_shipment_charges(
     targeted_allocations = [
         {
             "item_line_id": target_by_charge[str(charge.id)],
-            "amount": _charge_amount_at_rate(
-                charge,
-                receipt_rate,
-                actual_invoice_amounts.get(str(charge.id)),
-            ),
+            "amount": _charge_amount_at_rate(charge, receipt_rate),
             "concept": charge.concept,
             "source_rule_id": str(charge.id),
         }
