@@ -22,7 +22,7 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
-from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE, authorized_posting
+from cacao_accounting.internal_control_service import authorized_posting, ledger_cancellation_scope
 
 
 def test_cancelacion_transferencia_serializada_restablece_bodega_origen(app):
@@ -131,12 +131,8 @@ def test_cancelacion_transferencia_serializada_restablece_bodega_origen(app):
         )
         database.session.commit()
 
-        token = _LEDGER_CANCELLATION_ACTIVE.set(("Stock Entry", entry.id))
-        try:
-            with authorized_posting():
-                _cancel_stock_movements_if_needed(entry, "cacao", "Stock Entry", entry.id, date(2026, 5, 20))
-        finally:
-            _LEDGER_CANCELLATION_ACTIVE.reset(token)
+        with ledger_cancellation_scope(("Stock Entry", entry.id)), authorized_posting():
+            _cancel_stock_movements_if_needed(entry, "cacao", "Stock Entry", entry.id, date(2026, 5, 20))
         database.session.commit()
         database.session.expire_all()
 
@@ -243,12 +239,8 @@ def test_reversa_mantiene_bin_igual_suma_sle(app):
         )
         database.session.commit()
 
-        token = _LEDGER_CANCELLATION_ACTIVE.set(("Stock Entry", se.id))
-        try:
-            with authorized_posting():
-                _cancel_stock_movements_if_needed(se, "cacao", "Stock Entry", se.id, sle.posting_date)
-        finally:
-            _LEDGER_CANCELLATION_ACTIVE.reset(token)
+        with ledger_cancellation_scope(("Stock Entry", se.id)), authorized_posting():
+            _cancel_stock_movements_if_needed(se, "cacao", "Stock Entry", se.id, sle.posting_date)
         database.session.commit()
 
         bin_row = database.session.execute(
@@ -319,14 +311,10 @@ def test_reversa_revalida_bin_refrescado_bajo_lock(app):
         import pytest
         from cacao_accounting.contabilidad.posting_service import PostingError
 
-        token = _LEDGER_CANCELLATION_ACTIVE.set(("Stock Entry", se.id))
-        try:
+        with ledger_cancellation_scope(("Stock Entry", se.id)), authorized_posting():
             with pytest.raises(PostingError, match="stock negativo"):
-                with authorized_posting():
-                    _cancel_stock_movements_if_needed(se, "cacao", "Stock Entry", se.id, sle.posting_date)
+                _cancel_stock_movements_if_needed(se, "cacao", "Stock Entry", se.id, sle.posting_date)
             database.session.rollback()
-        finally:
-            _LEDGER_CANCELLATION_ACTIVE.reset(token)
 
         bin_row = database.session.execute(
             database.select(StockBin).filter_by(company="cacao", item_code="ART-1868R", warehouse="BOD-1868R")

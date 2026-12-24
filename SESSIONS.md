@@ -301,3 +301,7 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Se retiraron las pruebas que dependian de la cadena eliminada o del estado de migraciones. La prueba estatica de traducciones paso (3 casos); el smoke de bootstrap SQLite reporto `bootstrap_incomplete` como esperado.
 - La aplicacion inicio y fue accesible en el puerto 8080 con la base configurada en `env`.
 - Ruff, Black, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. La suite pytest de bootstrap no se completo localmente por restricciones de acceso del directorio temporal de Windows; la CI de GitHub queda pendiente.
+## Tests de reversa de stock (2026-12-23)
+- Los tres fallos de CI usaban `_LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))`, que guarda dos strings en vez de un conjunto de pares autorizado.
+- Las pruebas ahora usan `ledger_cancellation_scope()` junto con `authorized_posting()`; no se cambio el servicio productivo.
+- Verificacion local: 13 pruebas de reversa pasaron; Ruff, Black, Flake8 y pydocstyle pasaron. GitHub CI queda pendiente del push autorizado por la tarea.
