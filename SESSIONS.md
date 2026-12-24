@@ -294,3 +294,10 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Tras aplicar la cadena completa el estado de dogfooding es `current`; el deployment puede arrancar.
 - Pendiente de plataforma: crear en Northflank el Job de migración (Custom process → `release`) y
   colocarlo en el workflow antes del despliegue, con backup previo; CD deshabilitado por el operador.
+
+## Simplificacion del estado Alembic en Pre-Alpha (2026-12-23)
+- Se conserva solo `20260809_0001_baseline.py`; la revision de la unica base en `env` se verifico como `20260809_0001` y no se ejecuto DDL.
+- El estado de migracion depende del stamp Alembic. Se retiro la inspeccion completa de columnas, indices y restricciones; se conserva el estado de bootstrap para decidir si se muestra el setup inicial.
+- Se retiraron las pruebas que dependian de la cadena eliminada o del estado de migraciones. La prueba estatica de traducciones paso (3 casos); el smoke de bootstrap SQLite reporto `bootstrap_incomplete` como esperado.
+- La aplicacion inicio y fue accesible en el puerto 8080 con la base configurada en `env`.
+- Ruff, Black, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. La suite pytest de bootstrap no se completo localmente por restricciones de acceso del directorio temporal de Windows; la CI de GitHub queda pendiente.
