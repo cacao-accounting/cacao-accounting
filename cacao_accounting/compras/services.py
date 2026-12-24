@@ -377,6 +377,11 @@ def discard_landed_cost_estimate(order: PurchaseOrder, index: int, reason: str) 
             before={"landed_cost_estimates_json": before},
             after={"landed_cost_estimates_json": order.landed_cost_estimates_json},
         )
+        # El guardia se evalúa en before_flush y la historia del atributo
+        # persiste hasta expirarlo: el alcance cubre el flush y se limpia la
+        # historia antes de que la ruta confirme la transacción.
+        database.session.flush()
+        database.session.expire(order, ["landed_cost_estimates_json"])
 
 
 def _landed_cost_allocation_details(allocation: LandedCostAllocation) -> list[dict[str, Any]]:
@@ -6019,9 +6024,7 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     if registro.purchase_order_id and (not supplier_id or not support_reference):
         raise ValueError(_("Los cargos de una importación requieren proveedor y referencia de respaldo."))
 
-    exchange_rate, rate_date, rate_source = _resolve_charge_exchange_rate(
-        registro, charge_currency, data.get("exchange_rate")
-    )
+    exchange_rate, rate_date, rate_source = _resolve_charge_exchange_rate(registro, charge_currency, data.get("exchange_rate"))
     base_currency = str(registro.base_currency or company_currency(registro.company) or "")
     allocation_method = _resolve_charge_allocation_method(data.get("allocation_method"))
     charge = ImportLandedCostCharge(

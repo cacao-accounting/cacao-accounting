@@ -293,7 +293,8 @@ def _is_authorized_landed_cost_estimate_discard(target: Any, changed: set[str]) 
 
     return (
         isinstance(target, PurchaseOrder)
-        and changed == {"landed_cost_estimates_json"}
+        and "landed_cost_estimates_json" in changed
+        and changed.issubset({"landed_cost_estimates_json", "version", "modified", "modified_by"})
         and str(target.id) in _LANDED_COST_ESTIMATE_DISCARD.get()
     )
 

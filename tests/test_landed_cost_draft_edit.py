@@ -25,7 +25,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     Entity,
-    GlEntry,
+    GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostItem,
@@ -584,11 +584,14 @@ def test_descartar_estimado_conserva_original_y_motivo(landed_cost_edit_scenario
 def test_descartar_estimado_en_orden_aprobada_sin_romper_inmutabilidad(landed_cost_edit_scenario):
     """#2801: el descarte informativo tras aprobar no genera asientos ni abre edición financiera."""
     application, ids = landed_cost_edit_scenario
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    from cacao_accounting.internal_control_service import landed_cost_estimate_discard_scope
+
     with application.app_context():
         order = database.session.get(PurchaseOrder, ids["order"])
-        order.docstatus = 1
-        order.landed_cost_estimates_json = '[{"concept":"Seguro","amount":"40","currency":"NIO"}]'
-        database.session.commit()
+        with landed_cost_estimate_discard_scope(str(order.id)):
+            order.landed_cost_estimates_json = '[{"concept":"Seguro","amount":"40","currency":"NIO"}]'
+            database.session.commit()
 
     response = _client(application).post(
         f"/buying/purchase-order/{ids['order']}/landed-cost-estimate/0/discard",
@@ -607,8 +610,8 @@ def test_descartar_estimado_en_orden_aprobada_sin_romper_inmutabilidad(landed_co
                 "discard_reason": "Póliza no contratada",
             }
         ]
-        assert database.session.execute(database.select(GlEntry)).all() == []
-        order.transaction_currency = "USD"
+        assert database.session.execute(database.select(GLEntry)).all() == []
+        order.grand_total = Decimal("999")
         with pytest.raises(ValueError, match="inmutables"):
             database.session.flush()
         database.session.rollback()
