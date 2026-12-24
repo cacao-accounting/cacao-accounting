@@ -868,7 +868,7 @@ def _tax_rule_snapshot(tax_rule: TaxRule) -> dict[str, Any]:
         "sequence": int(tax_rule.sequence or 0),
         "accounting_treatment": tax_rule.accounting_treatment,
         "recognition_event": tax_rule.recognition_event,
-        "affects_inventory": bool(tax_rule.affects_inventory or tax_rule.affects_cost),
+        "affects_inventory": bool(tax_rule.affects_inventory),
         "affects_document_total": bool(tax_rule.affects_document_total),
         "affects_settlement": bool(tax_rule.affects_settlement),
         "included_in_price": bool(getattr(tax_rule, "included_in_price", False)),
