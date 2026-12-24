@@ -48,7 +48,7 @@
         <tr>
           {% if rows %}
             {% for key in rows[0].values.keys() %}
-            <th scope="col">{{ column_labels.get(key, key) }}</th>
+            <th scope="col">{{ _(column_labels[key]) if key in column_labels else key }}</th>
             {% endfor %}
           {% else %}
             <th scope="col">{{ _("Sin datos") }}</th>

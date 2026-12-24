@@ -1180,7 +1180,7 @@
 	        newTaxLine() {
 	          return {
 	            line_id: createUid(),
-	            source_rule_id: `MANUAL-${createUid()}`,
+	            source_rule_id: `MANUAL-${createUid().replace(/[^a-zA-Z0-9]/g, "").slice(0, 18)}`,
 	            manual: true,
 	            concept: i18n.manualTaxConcept || 'Cargo manual',
 	            type: 'charge',

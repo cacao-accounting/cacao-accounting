@@ -37,6 +37,40 @@ from cacao_accounting.i18n import _
 
 FECHA_DE_CREACION = "Fecha de creación"
 
+# Etiquetas base en español para los totales y resúmenes de reportes: las
+# plantillas las marcan con _() en vez de traducir claves técnicas en inglés.
+REPORT_SUMMARY_LABELS_ES: dict[str, str] = {
+    "assets": "Activos",
+    "liabilities": "Pasivos",
+    "equity": "Patrimonio",
+    "period_profit": "Utilidad del período",
+    "income": "Ingresos",
+    "cost": "Costos",
+    "expense": "Gastos",
+    "gross_profit": "Utilidad bruta",
+    "net_profit": "Utilidad neta",
+    "opening_balance": "Saldo inicial",
+    "debit": "Débito",
+    "credit": "Crédito",
+    "ending_balance": "Saldo final",
+    "difference": "Diferencia",
+    "operating": "Operación",
+    "operating_adjustments": "Ajustes de operación",
+    "investing": "Inversión",
+    "financing": "Financiación",
+    "net_change_cash": "Cambio neto de efectivo",
+    "cash_opening": "Efectivo inicial",
+    "cash_closing": "Efectivo final",
+    "company": "Compañía",
+    "ledger": "Libro",
+    "period": "Período",
+    "status": "Estado",
+    "records": "Registros",
+    "party_type": "Tipo de tercero",
+    "as_of_date": "Fecha clave",
+    "transaction_currency": "Moneda de transacción",
+}
+
 reportes = Blueprint("reportes", __name__, template_folder="templates")
 
 REPORT_TABLE_HTML = "reportes/report_table.html"
@@ -1565,6 +1599,7 @@ def _render_financial_report(
         all_column_headers=all_column_headers,
         display_rows=grouped_rows,
         totals=display_totals,
+        summary_labels=REPORT_SUMMARY_LABELS_ES,
         total_rows=report.total_rows,
         page=report.page,
         page_size=report.page_size,
@@ -1683,6 +1718,7 @@ def _render_operational_framework(
         display_rows=display_rows,
         drill_down_urls=drill_down_urls,
         totals=totals,
+        summary_labels=REPORT_SUMMARY_LABELS_ES,
         page=page,
         total_pages=total_pages,
         total_rows=total_rows,

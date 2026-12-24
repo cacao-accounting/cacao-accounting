@@ -253,7 +253,7 @@ class ImportService:
         batch = database.session.execute(
             database.select(ImportBatch)
             .where(ImportBatch.id == batch_id)
-            .with_for_update()
+            .with_for_update(of=ImportBatch)
             .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         has_checkpoints = bool(self._load_checkpoints(batch_id))

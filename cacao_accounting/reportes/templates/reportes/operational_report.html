@@ -88,7 +88,7 @@
     </div>
     <div class="ca-report-context">
       {% for key, value in context_summary.items() %}
-      <div><strong>{{ _(key.replace("_", " ").title()) }}:</strong> {{ value }}</div>
+      <div><strong>{{ _(summary_labels.get(key, key.replace("_", " ").title())) }}:</strong> {{ value }}</div>
       {% endfor %}
     </div>
     <div class="ca-report-table-wrapper">

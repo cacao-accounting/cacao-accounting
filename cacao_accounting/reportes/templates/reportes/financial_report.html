@@ -241,7 +241,7 @@
     <div class="ca-report-totals-sticky">
       {% for key, value in totals.items() %}
       <div class="ca-total-item">
-        <span class="ca-total-label">{{ _(key.replace("_", " ").title()) }}</span>
+        <span class="ca-total-label">{{ _(summary_labels.get(key, key.replace("_", " ").title())) }}</span>
         <strong class="ca-total-value">{{ value }}</strong>
       </div>
       {% endfor %}

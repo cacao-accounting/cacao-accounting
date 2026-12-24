@@ -4245,7 +4245,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
             values={
                 "section": "equity",
                 "account_code": None,
-                "account_name": "period_profit_summary",
+                "account_name": _("Utilidad del período"),
                 "amount": period_profit,
             }
         )

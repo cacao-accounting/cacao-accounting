@@ -751,7 +751,9 @@ def _document_tax_context_from_row(
 
 
 def _document_tax_line_rule_id(line_payload: dict[str, Any]) -> str | None:
-    return str(line_payload.get("source_rule_id") or line_payload.get("rule_id") or "").strip() or None
+    """Respeta la longitud de `DocumentTaxLine.rule_id` (String(26)) en PostgreSQL."""
+    rule_id = str(line_payload.get("source_rule_id") or line_payload.get("rule_id") or "").strip()
+    return rule_id[:26] or None
 
 
 def document_item_category_subtotals(items: Iterable[Any]) -> dict[str, Decimal]:

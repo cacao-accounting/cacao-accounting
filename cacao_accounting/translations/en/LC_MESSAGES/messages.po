@@ -30711,3 +30711,52 @@ msgstr "The invoice currency must match the currency of the selected charges."
 msgid "No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(at_date)s."
 msgstr "No exchange rate is recorded for %(origin)s -> %(destination)s on %(at_date)s."
 
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Activos"
+msgstr "Assets"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Pasivos"
+msgstr "Liabilities"
+
+#: cacao_accounting/reportes/helpers.py
+#: cacao_accounting/reportes/services.py
+msgid "Utilidad del período"
+msgstr "Period Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Costos"
+msgstr "Costs"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Utilidad bruta"
+msgstr "Gross Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Utilidad neta"
+msgstr "Net Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Ajustes de operación"
+msgstr "Operating Adjustments"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Financiación"
+msgstr "Financing"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Cambio neto de efectivo"
+msgstr "Net Change Cash"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Efectivo inicial"
+msgstr "Cash Opening"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Efectivo final"
+msgstr "Cash Closing"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Moneda de transacción"
+msgstr "Transaction Currency"
