@@ -539,3 +539,67 @@ def test_factura_cargo_eur_se_emite_en_eur_y_no_acepta_otra_moneda(entorno_conta
         ).scalar_one()
         assert invoice_item.amount == Decimal("500.00")
         assert invoice_item.base_amount == Decimal("20250.00")
+
+
+def test_edicion_borrador_conserva_tasa_lookup_si_no_se_sobrescribe(entorno_contable_aislado_o_postgresql):
+    """Editar un borrador sin tasa manual mantiene la fuente lookup y su conversión."""
+    entorno = entorno_contable_aislado_o_postgresql
+    with entorno.app.app_context():
+        _sembrar_cuentas_y_servicio("A6")
+        supplier, order, order_item, landed, landed_item = _orden_y_expediente("A6")
+        with entorno.app.test_request_context("/", method="POST", data=_charge_form("A6", supplier)):
+            _save_import_landed_cost_charges(landed)
+        landed.total_charges_amount = _landed_cost_charge_total(landed)
+        landed.total_inventory_value = Decimal("10000") + _capitalizable_landed_cost_charge_total(landed)
+        landed.grand_total = Decimal("10000") + landed.total_charges_amount
+        landed_id = str(landed.id)
+        database.session.commit()
+
+        client = entorno.app.test_client()
+        login = client.post("/login", data={"usuario": "admin", "acceso": "AdminPass!123"}, follow_redirects=True)
+        assert login.status_code == 200
+        page = client.get(f"/buying/import-landed-cost/{landed_id}/edit")
+        assert page.status_code == 200
+        html = page.get_data(as_text=True)
+        assert 'name="charge_exchange_rate_0" step="0.000000001" min="0" value=""' in html
+
+        response = client.post(
+            f"/buying/import-landed-cost/{landed_id}/edit",
+            data={
+                "version": str(landed.version),
+                "company": "cacao",
+                "posting_date": FECHA_ILC.isoformat(),
+                "allocation_method": "by_value",
+                "remarks": "Edición sin tocar la tasa del catálogo",
+                "item_item_code_0": landed_item.item_code,
+                "item_item_name_0": landed_item.item_name or landed_item.item_code,
+                "item_qty_0": str(landed_item.qty),
+                "item_uom_0": landed_item.uom or "UND",
+                "item_rate_0": str(landed_item.rate),
+                "item_amount_0": str(landed_item.amount),
+                "item_source_type_0": "purchase_order",
+                "item_source_id_0": str(order.id),
+                "item_source_item_id_0": str(order_item.id),
+                "charge_concept_0": "Flete marítimo EUR",
+                "charge_currency_0": "EUR",
+                "charge_amount_0": "500",
+                "charge_exchange_rate_0": "",
+                "charge_charge_type_0": "charge",
+                "charge_supplier_id_0": str(supplier.id),
+                "charge_support_reference_0": "BL-A6",
+                "charge_accounting_treatment_0": "capitalizable_inventory_cost",
+                "charge_account_id_0": "",
+                "charge_allocation_method_0": "",
+                "charge_target_item_id_0": "",
+            },
+        )
+        assert response.status_code == 302
+        charge = database.session.execute(
+            select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_id)
+        ).scalar_one()
+        assert charge.currency == "EUR"
+        assert charge.exchange_rate == Decimal("40.500000000")
+        assert charge.exchange_rate_source == "lookup"
+        assert charge.exchange_rate_pair == "EUR/NIO"
+        assert charge.exchange_rate_date == FECHA_ILC
+        assert charge.base_amount == Decimal("20250.00")
