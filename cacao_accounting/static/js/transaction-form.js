@@ -1340,6 +1340,9 @@
             if (config.sourcePricingFromApi === true && typeof data.pricing_redacted === 'boolean') {
               this.updateSourcePricingVisibility(this.searchCriteria.source_type, data.pricing_redacted);
             }
+            if (data.header && typeof data.header === 'object') {
+              this.applySourceHeader(data.header);
+            }
             this.sourceItems = this.mapSourceItems(data.items);
             return true;
           } catch (err) {
@@ -1460,6 +1463,7 @@
           const params = new URLSearchParams();
           params.append('target_type', context.target_type);
           params.append('company', context.company);
+          if (context.source_type) params.append('source_type', context.source_type);
           params.append('party_type', context.party_type);
           params.append('party_id', context.party_id);
 
@@ -1494,8 +1498,22 @@
           return result;
         },
 
+        resolveSelectionSourceType() {
+          if (this.searchCriteria.source_type) return this.searchCriteria.source_type;
+          const selectedTypes = [
+            ...new Set(
+              this.sourceDocuments.filter(isItemSelected).map((doc) => doc.source_type).filter(Boolean)
+            ),
+          ];
+          if (selectedTypes.length === 1) {
+            this.searchCriteria.source_type = selectedTypes[0];
+          }
+          return this.searchCriteria.source_type || '';
+        },
+
         async fetchSourceItems() {
           const selectedIds = this.selectedSourceIds();
+          this.resolveSelectionSourceType();
           const requestId = this.beginSourceRequest();
           const context = this.sourceLookupContext();
           const requestSignature = this.sourceLookupSignature(selectedIds);

@@ -251,7 +251,7 @@
 </div>
 {% endmacro %}
 
-{% macro transaction_grid(source_api_url=None, title=None, include_line_account=true, include_line_unit=true, include_taxes=true) %}
+{% macro transaction_grid(source_api_url=None, title=None, include_line_account=true, include_line_unit=true, include_taxes=true, source_selector=false) %}
 {% set title = title if title is not none else _('Líneas de detalle') %}
 <section class="border rounded-2 p-3 mt-3"
          {% if source_api_url %}x-init='loadSourceFromUrl({{ source_api_url | tojson }}).then((loaded) => { if (loaded) applySource(); })'{% endif %}>
@@ -262,7 +262,7 @@
       <button class="btn btn-sm btn-outline-secondary" type="button"
               x-show="availableSourceTypes.length > 0"
               data-bs-toggle="modal" data-bs-target="#modalAutofill"
-              @click='fetchSource({{ (source_api_url or "") | tojson }})'>
+              @click='fetchSource({{ ((none if source_selector else source_api_url) or "") | tojson }})'>
         <i class="bi bi-arrow-repeat"></i> {{ _('Actualizar Elementos') }}
       </button>
       <button class="btn btn-sm btn-outline-secondary" type="button" @click="addMultipleRows(5)">

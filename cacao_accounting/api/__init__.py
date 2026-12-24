@@ -1535,6 +1535,7 @@ def api_document_flow_source_documents():
     company = request.args.get("company") or request.args.get("company_id")
     party_type = request.args.get("party_type")
     party_id = request.args.get("party_id") or request.args.get("party")
+    source_type = request.args.get("source_type") or request.args.get("source_document_type")
     if not target_type or not company:
         abort(400)
     module = _module_for_document_type(normalize_doctype(target_type))
@@ -1546,6 +1547,7 @@ def api_document_flow_source_documents():
             company=company,
             party_type=party_type,
             party_id=party_id,
+            source_type=source_type,
         )
     except (DocumentFlowError, KeyError):
         abort(400)

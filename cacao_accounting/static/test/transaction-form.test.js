@@ -1571,6 +1571,130 @@ describe('transaction-form', function () {
     assert.strictEqual(component.loadingSource, false);
   });
 
+  it('filters source documents by the selected source type', async function () {
+    const requests = [];
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          source_documents: [{ source_type: 'delivery_note', source_id: 'DN-A', document_no: 'DN-A' }],
+        }),
+      };
+    };
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.searchCriteria.source_type = 'delivery_note';
+
+    await component.fetchSourceDocuments();
+
+    assert.match(requests[0], /target_type=sales_invoice/);
+    assert.match(requests[0], /source_type=delivery_note/);
+    assert.deepStrictEqual(component.sourceDocuments.map((doc) => doc.source_id), ['DN-A']);
+  });
+
+  it('loads the same item from multiple selected delivery notes', async function () {
+    const requests = [];
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          header: { warehouse: 'BOD01' },
+          conflicts: [],
+          items: [
+            {
+              source_type: 'delivery_note',
+              source_id: 'DN-A',
+              source_item_id: 'ROW-A',
+              item_code: 'ART01',
+              item_name: 'Cacao',
+              qty: '3',
+              rate: '100',
+              warehouse: 'BOD01',
+            },
+            {
+              source_type: 'delivery_note',
+              source_id: 'DN-B',
+              source_item_id: 'ROW-B',
+              item_code: 'ART01',
+              item_name: 'Cacao',
+              qty: '2',
+              rate: '100',
+              warehouse: 'BOD01',
+            },
+          ],
+        }),
+      };
+    };
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.lines = [];
+    component.sourceDocuments = [
+      { source_type: 'delivery_note', source_id: 'DN-A', selected: true },
+      { source_type: 'delivery_note', source_id: 'DN-B', selected: true },
+    ];
+
+    await component.fetchSourceItems();
+
+    const params = new URL(requests[0], 'http://localhost').searchParams;
+    assert.strictEqual(params.get('source_type'), 'delivery_note');
+    assert.deepStrictEqual(params.getAll('source_id'), ['DN-A', 'DN-B']);
+    assert.strictEqual(component.header.warehouse, 'BOD01');
+    component.applySource();
+    assert.deepStrictEqual(component.lines.map((line) => line.item_code), ['ART01', 'ART01']);
+    assert.deepStrictEqual(component.lines.map((line) => line.source_id), ['DN-A', 'DN-B']);
+    assert.deepStrictEqual(component.lines.map((line) => line.qty), ['3', '2']);
+  });
+
+  it('applies the warehouse returned during URL source hydration', async function () {
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        header: { warehouse: 'BOD01' },
+        items: [
+          {
+            source_type: 'delivery_note',
+            source_id: 'DN-A',
+            source_item_id: 'ROW-A',
+            item_code: 'ART01',
+            item_name: 'Cacao',
+            qty: '3',
+            rate: '100',
+          },
+        ],
+      }),
+    });
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+
+    const loaded = await component.loadSourceFromUrl('/api/document-flow/pending-lines?source_type=delivery_note');
+
+    assert.strictEqual(loaded, true);
+    assert.strictEqual(component.header.warehouse, 'BOD01');
+  });
+
   it('invalidates loaded source documents and lines when the party context changes', function () {
     const create = loadTransactionForm();
     const component = create({

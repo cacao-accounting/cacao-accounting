@@ -67,6 +67,7 @@ from cacao_accounting.document_flow import (
 )
 
 from cacao_accounting.document_flow.context import company_currency, effective_currency, validate_immutable_header
+from cacao_accounting.document_flow.registry import normalize_doctype
 from cacao_accounting.document_flow.validation import validate_sales_invoice_document_type
 
 from cacao_accounting.document_flow.repository import consumed_qty_for_source, next_relation_revision
@@ -1499,20 +1500,33 @@ def _save_delivery_note_items(note_id: str, values: Mapping[str, Any] | None = N
 
 
 def _save_sales_invoice_items(invoice_id: str, values: Mapping[str, Any] | None = None) -> tuple[Decimal, Decimal]:
-    """Guarda las líneas de una factura de venta desde el formulario."""
+    """Guarda las líneas de una factura de venta desde el formulario.
+
+    El mismo artículo puede aparecer en varias líneas cuando cada una proviene
+    de una remisión distinta: la relación documental es por línea y la
+    consolidación multi-remisión debe conservar ambos vínculos. Se sigue
+    rechazando la repetición de la misma línea de origen (o del mismo artículo
+    sin origen).
+    """
     invoice = database.session.get(SalesInvoice, invoice_id)
     if invoice is None:
         raise ValueError(_("La factura de venta no existe."))
     total_qty = Decimal("0")
     total = Decimal("0")
     line_count = 0
-    seen_item_codes: set[str] = set()
+    seen_line_keys: set[tuple[str, str, str, str]] = set()
     form = values if values is not None else request.form
     for i, item_code in form_line_items(form, "item_code"):
         if item_code.strip():
-            if item_code in seen_item_codes:
+            line_key = (
+                item_code,
+                str(form.get(f"source_type_{i}") or ""),
+                str(form.get(f"source_id_{i}") or ""),
+                str(form.get(f"source_item_id_{i}") or ""),
+            )
+            if line_key in seen_line_keys:
                 raise DocumentFlowError(_msg_item_repetido(item_code), 400)
-            seen_item_codes.add(item_code)
+            seen_line_keys.add(line_key)
             qty = _form_decimal(f"qty_{i}", "1", form)
             _require_positive_qty(item_code, qty)
             _require_sale_item(item_code)
@@ -2871,11 +2885,40 @@ def _validate_sales_invoice_source_links(invoice: SalesInvoice, items: Sequence[
     return order or delivery
 
 
+def _active_delivery_source_ids(invoice_id: str) -> set[str]:
+    """Devuelve las notas de entrega vinculadas por línea a una factura."""
+    return {
+        str(delivery_id)
+        for delivery_id in database.session.execute(
+            database.select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "delivery_note",
+                DocumentRelation.target_type == "sales_invoice",
+                DocumentRelation.target_id == invoice_id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if delivery_id
+    }
+
+
+def _validate_delivery_source_orders(invoice: SalesInvoice) -> bool:
+    """Valida las órdenes subyacentes de las entregas consolidadas por línea."""
+    delivery_ids = _active_delivery_source_ids(invoice.id)
+    if not delivery_ids:
+        return False
+    for delivery_id in sorted(delivery_ids):
+        delivery = database.session.get(DeliveryNote, delivery_id)
+        if delivery is None or not delivery.sales_order_id:
+            return False
+        _validate_sales_source_link(invoice, "sales_order", delivery.sales_order_id)
+    return True
+
+
 def _validate_3way_delivery_requirement(invoice: SalesInvoice, config: SalesMatchingConfig | None) -> None:
     """Exige y valida la nota de entrega en la modalidad 3-way (#1813)."""
     if not config or config.matching_type != "3-way":
         return
-    if not invoice.delivery_note_id:
+    if not invoice.delivery_note_id and not _active_delivery_source_ids(invoice.id):
         raise ValueError(_("La modalidad 3-way exige una Nota de Entrega vinculada a la factura."))
 
 
@@ -2888,6 +2931,39 @@ def _validate_3way_order_source(invoice: SalesInvoice, source: Any) -> None:
         _validate_sales_source_link(invoice, "sales_order", derived_order_id)
 
 
+def _validate_3way_sales_requirement(
+    invoice: SalesInvoice,
+    items: Sequence[Any] | None,
+    config: SalesMatchingConfig,
+) -> None:
+    """Valida los vínculos de orden y entrega en la modalidad 3-way."""
+    if not invoice.sales_order_id and not invoice.delivery_note_id:
+        if not _validate_delivery_source_orders(invoice):
+            raise ValueError(_("La modalidad 3-way exige una Orden de Venta y una Nota de Entrega vinculadas a la factura."))
+    else:
+        source = _validate_sales_invoice_source_links(invoice, items)
+        _validate_3way_order_source(invoice, source)
+    if not invoice.delivery_note_id and not _active_delivery_source_ids(invoice.id):
+        raise ValueError(_("La modalidad 3-way exige una Nota de Entrega vinculada a la factura."))
+    _validate_3way_delivery_requirement(invoice, config)
+
+
+def _has_direct_sales_order_relation(invoice_id: str) -> bool:
+    """Indica si la factura se relaciona explícitamente con una orden de venta."""
+    linked_order = database.session.execute(
+        database.select(DocumentRelation.id)
+        .where(
+            DocumentRelation.source_type == "sales_order",
+            DocumentRelation.source_id.is_not(None),
+            DocumentRelation.target_type == "sales_invoice",
+            DocumentRelation.target_id == invoice_id,
+            DocumentRelation.status == "active",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return linked_order is not None
+
+
 def _validate_sales_order_requirement(invoice: SalesInvoice, items: Sequence[Any] | None = None) -> None:
     """Rechaza facturas sin orden de venta o nota de entrega según la modalidad."""
     if invoice.document_type in {"sales_credit_note", "sales_debit_note", "sales_return"} or invoice.is_return:
@@ -2896,13 +2972,7 @@ def _validate_sales_order_requirement(invoice: SalesInvoice, items: Sequence[Any
         database.select(SalesMatchingConfig).filter_by(company=invoice.company)
     ).scalar_one_or_none()
     if config and config.matching_type == "3-way":
-        if not invoice.sales_order_id and not invoice.delivery_note_id:
-            raise ValueError(_("La modalidad 3-way exige una Orden de Venta y una Nota de Entrega vinculadas a la factura."))
-        source = _validate_sales_invoice_source_links(invoice, items)
-        _validate_3way_order_source(invoice, source)
-        if not invoice.delivery_note_id:
-            raise ValueError(_("La modalidad 3-way exige una Nota de Entrega vinculada a la factura."))
-        _validate_3way_delivery_requirement(invoice, config)
+        _validate_3way_sales_requirement(invoice, items, config)
         return
     if invoice.sales_order_id or invoice.delivery_note_id:
         source = _validate_sales_invoice_source_links(invoice, items)
@@ -2910,18 +2980,7 @@ def _validate_sales_order_requirement(invoice: SalesInvoice, items: Sequence[Any
             return
     if not config or not config.require_sales_order:
         return
-    linked_order = database.session.execute(
-        database.select(DocumentRelation.id)
-        .where(
-            DocumentRelation.source_type == "sales_order",
-            DocumentRelation.source_id.is_not(None),
-            DocumentRelation.target_type == "sales_invoice",
-            DocumentRelation.target_id == invoice.id,
-            DocumentRelation.status == "active",
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    if linked_order:
+    if _has_direct_sales_order_relation(invoice.id) or _validate_delivery_source_orders(invoice):
         return
     raise ValueError(_("La factura debe estar vinculada a una Orden de Venta aprobada."))
 
@@ -3835,6 +3894,40 @@ def _resolve_sales_tax_template(
     return template_id
 
 
+def _sales_invoice_line_source_pairs(form: Mapping[str, Any]) -> set[tuple[str, str]]:
+    """Devuelve los documentos origen distintos referenciados por las líneas."""
+    sources: set[tuple[str, str]] = set()
+    for index, item_code in form_line_items(form, "item_code"):
+        if not item_code.strip():
+            continue
+        source_type = str(form.get(f"source_type_{index}") or "").strip()
+        source_id = str(form.get(f"source_id_{index}") or "").strip()
+        if source_type and source_id:
+            sources.add((normalize_doctype(source_type), source_id))
+    return sources
+
+
+def _sales_invoice_header_source_links(context: dict[str, Any], form: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """Conserva vínculos de cabecera solo cuando corresponden a la única fuente.
+
+    Una factura consolidada de varias remisiones/órdenes se traza por las
+    relaciones de sus líneas; fijar en la cabecera uno de los documentos
+    haría que la validación de origen exija que todas las líneas pertenezcan
+    a ese único documento.
+    """
+    line_sources = _sales_invoice_line_source_pairs(form)
+    order_id = context["from_order_id"]
+    delivery_id = context["from_note_id"]
+    if len(line_sources) > 1:
+        return None, None
+    if line_sources:
+        if order_id and ("sales_order", str(order_id)) not in line_sources:
+            order_id = None
+        if delivery_id and ("delivery_note", str(delivery_id)) not in line_sources:
+            delivery_id = None
+    return order_id, delivery_id
+
+
 def _build_sales_invoice_from_context(context: dict[str, Any]) -> SalesInvoice:
     """Construye el documento de venta con los valores normalizados del formulario."""
     document_type = context["document_type"]
@@ -3852,14 +3945,15 @@ def _build_sales_invoice_from_context(context: dict[str, Any]) -> SalesInvoice:
         explicit_template_id=request.form.get("tax_template_id") or source_template_id,
         transaction_currency=transaction_currency,
     )
+    sales_order_id, delivery_note_id = _sales_invoice_header_source_links(context, request.form)
     return SalesInvoice(
         customer_id=customer_id,
         customer_name=customer.name if customer else None,
         company=request.form.get("company") or None,
         posting_date=context["posting_date"],
         document_type=document_type,
-        sales_order_id=context["from_order_id"],
-        delivery_note_id=context["from_note_id"],
+        sales_order_id=sales_order_id,
+        delivery_note_id=delivery_note_id,
         tax_template_id=tax_template_id,
         transaction_currency=transaction_currency,
         update_inventory=bool(request.form.get("update_inventory"))

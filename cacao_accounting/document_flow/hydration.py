@@ -571,6 +571,29 @@ def _payment_header(spec: HydrationSpec, party_header: dict[str, Any]) -> dict[s
     }
 
 
+def _source_header_warehouse(documents: Sequence[Any]) -> str | None:
+    """Resuelve la bodega de la cabecera desde el documento o sus líneas.
+
+    Los documentos derivados conservan la bodega de las líneas origen para que
+    el formulario destino no exija capturarla de nuevo al facturar una remisión
+    o una orden.
+    """
+    for document in documents:
+        warehouse = getattr(document, "warehouse", None)
+        if warehouse:
+            return str(warehouse)
+        source_key = normalize_doctype(type(document).__tablename__)
+        try:
+            items = get_document_items(source_key, str(document.id))
+        except (KeyError, ValueError):
+            continue
+        for item in items:
+            warehouse = getattr(item, "warehouse", None)
+            if warehouse:
+                return str(warehouse)
+    return None
+
+
 def _build_header(
     documents: Sequence[Any],
     spec: HydrationSpec,
@@ -608,6 +631,12 @@ def _build_header(
             value = getattr(documents[0], rule.source_attr, None)
             if value is not None:
                 header[rule.target] = value
+    if (
+        any(rule.target == "warehouse" for rule in spec.header_rules)
+        and not header.get("warehouse")
+        and (warehouse := _source_header_warehouse(documents))
+    ):
+        header["warehouse"] = warehouse
     return header
 
 
