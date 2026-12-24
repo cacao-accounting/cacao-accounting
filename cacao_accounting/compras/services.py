@@ -3071,6 +3071,20 @@ def _build_purchase_receipt_from_values(values: Mapping[str, Any]) -> PurchaseRe
     return receipt
 
 
+def _planned_relation_base_qty(relation: DocumentRelation) -> Decimal:
+    """Resolve the full planned shipment quantity of an OC→ILC relation."""
+    if relation.metadata_json:
+        try:
+            metadata = json.loads(relation.metadata_json)
+            if isinstance(metadata, dict) and metadata.get("planned_qty_in_base_uom"):
+                planned = Decimal(str(metadata["planned_qty_in_base_uom"]))
+                if planned > 0:
+                    return planned
+        except (TypeError, json.JSONDecodeError, InvalidOperation):
+            pass
+    return Decimal(str(relation.qty_in_base_uom or 0))
+
+
 def _partial_shipment_metadata(relation: DocumentRelation, planned: Decimal) -> str:
     """Preserve the planned shipment quantity on a partial receipt relation."""
     metadata: dict[str, Any] = {}
@@ -3125,7 +3139,7 @@ def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cos
         .all()
     )
     for relation in relations:
-        planned = Decimal(str(relation.qty_in_base_uom or 0))
+        planned = _planned_relation_base_qty(relation)
         received_qty = received.get(str(relation.target_item_id), Decimal("0"))
         if planned <= 0 or received_qty >= planned:
             continue

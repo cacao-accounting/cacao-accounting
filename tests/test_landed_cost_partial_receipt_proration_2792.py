@@ -8,7 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from cacao_accounting.accounting_engine.document_builders import _shipment_planned_base_qty
-from cacao_accounting.compras.services import _partial_shipment_metadata
+from cacao_accounting.compras.services import _partial_shipment_metadata, _planned_relation_base_qty
 from cacao_accounting.database import DocumentRelation
 
 
@@ -38,3 +38,6 @@ def test_metadata_de_revision_parcial_conserva_planeado_y_datos_previos():
     assert '"origen": "oc"' in encoded
     fallback = _partial_shipment_metadata(_relation("30", "bad"), Decimal("100"))
     assert _shipment_planned_base_qty(_relation("30", fallback)) == Decimal("100")
+    assert _planned_relation_base_qty(_relation("30", encoded)) == Decimal("100")
+    assert _planned_relation_base_qty(_relation("100")) == Decimal("100")
+    assert _planned_relation_base_qty(_relation("100", "bad")) == Decimal("100")
