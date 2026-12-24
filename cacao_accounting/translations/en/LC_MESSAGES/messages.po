@@ -30760,3 +30760,7 @@ msgstr "Cash Closing"
 #: cacao_accounting/reportes/helpers.py
 msgid "Moneda de transacción"
 msgstr "Transaction Currency"
+
+#: cacao_accounting/reportes/services.py
+msgid "Utilidad acumulada"
+msgstr "Retained Earnings"

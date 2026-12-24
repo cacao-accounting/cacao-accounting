@@ -4208,7 +4208,8 @@ def _process_balance_sheet_entries(
 
 def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport:
     """Balance general por clasificación Activo/Pasivo/Patrimonio."""
-    _, period_end, period_obj = _report_period_bounds(filters)
+    period_bounds = _report_period_bounds(filters)
+    period_end, period_obj = period_bounds[1], period_bounds[2]
     fiscal_year_start = _fiscal_year_start_for_period(period_obj)
     selected_ledger = _resolve_ledger(filters.company, filters.ledger)
     if selected_ledger is None:
@@ -4256,7 +4257,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
                 values={
                     "section": "equity",
                     "account_code": None,
-                    "account_name": "retained_earnings_summary",
+                    "account_name": _("Utilidad acumulada"),
                     "amount": retained_earnings,
                 }
             )
