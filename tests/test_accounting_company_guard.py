@@ -152,6 +152,29 @@ def test_recursos_contables_de_otra_compania_no_se_exponen(guard_contable, path_
     assert "Beta SA" not in response.get_data(as_text=True)
 
 
+def test_edicion_de_libro_de_otra_compania_se_rechaza(guard_contable):
+    """La ruta de edición de libros aplica el mismo aislamiento que la consulta (#2802)."""
+    application, _ids = guard_contable
+    with application.app_context():
+        book = Book(
+            code="BOOK-BETA-2802",
+            name="Libro Beta",
+            entity="beta",
+            currency="NIO",
+            status="activo",
+            is_primary=False,
+        )
+        database.session.add(book)
+        database.session.commit()
+    client = application.test_client()
+    _iniciar(client)
+
+    for path in ("/accounting/book/BOOK-BETA-2802", "/accounting/book/edit/BOOK-BETA-2802"):
+        response = client.get(path)
+        assert response.status_code == 403
+        assert "Beta SA" not in response.get_data(as_text=True)
+
+
 def test_post_de_cierre_de_otra_compania_no_escribe_checks(guard_contable):
     """A cross-company close action is rejected before it mutates the run."""
     application, ids = guard_contable
