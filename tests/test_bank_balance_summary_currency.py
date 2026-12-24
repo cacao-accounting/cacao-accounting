@@ -15,10 +15,12 @@ from sqlalchemy import and_, delete, or_, select
 from cacao_accounting.database import Accounts, Bank, BankAccount, Book, ExchangeRate, GLEntry, User, database
 from cacao_accounting.reportes.services import BankingFilters, get_bank_balance_summary
 
+pytestmark = pytest.mark.database
 
-def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado):
+
+def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado_o_postgresql):
     """Los importes GL en moneda funcional no se etiquetan como moneda bancaria."""
-    entorno_contable_aislado
+    entorno_contable_aislado_o_postgresql
     account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
     assert account is not None
     primary_book = database.session.execute(select(Book).filter_by(entity="cacao", is_primary=True)).scalar_one()
@@ -86,11 +88,11 @@ def test_resumen_muestra_saldo_gl_en_moneda_de_cuenta(entorno_contable_aislado):
     assert report.totals["functional_ending_balance"] == Decimal("3636")
 
 
-def test_resumen_http_muestra_saldo_en_moneda_bancaria_y_funcional(entorno_contable_aislado, monkeypatch):
+def test_resumen_http_muestra_saldo_en_moneda_bancaria_y_funcional(entorno_contable_aislado_o_postgresql, monkeypatch):
     """The rendered bank summary shows both amounts with their own currencies."""
     from cacao_accounting.reportes import routes
 
-    app = entorno_contable_aislado.app
+    app = entorno_contable_aislado_o_postgresql.app
     with app.app_context():
         account = database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one()
         account.currency = "USD"
@@ -147,10 +149,16 @@ def test_resumen_http_muestra_saldo_en_moneda_bancaria_y_funcional(entorno_conta
     assert "NIO 3,600.00" in body
     assert "Moneda funcional" in body
     assert "Saldo en moneda funcional" in body
+    assert "Cobros (NIO)" not in body
+    assert "Pagos (NIO)" not in body
+    totals_html = body.split('class="ca-report-totals-sticky"', maxsplit=1)[1]
+    assert "USD 100.00" in totals_html
+    assert "NIO 3,600.00" in totals_html
+    assert "NIO 100.00" not in totals_html
 
 
 @pytest.mark.parametrize("rate", [Decimal("36"), Decimal("0"), None])
-@pytest.mark.usefixtures("entorno_contable_aislado")
+@pytest.mark.usefixtures("entorno_contable_aislado_o_postgresql")
 def test_resumen_bancario_resuelve_tasa_inversa_y_falla_si_no_es_valida(rate, monkeypatch):
     """A NIO 360 GL balance converts to USD 10 only with a positive historical quote."""
     account = Accounts(

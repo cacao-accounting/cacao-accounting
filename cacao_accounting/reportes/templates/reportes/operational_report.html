@@ -135,7 +135,7 @@
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _(summary_labels.get(key, key.replace("_", " ").title())) }}</span>
         <strong class="ca-total-value">
-          {% if key in money_columns and value is number %}{{ report_money(value, display_currency) }}{% else %}{{ value }}{% endif %}
+          {% if key in money_columns and value is number %}{{ report_money(value, total_currency_by_key.get(key, display_currency)) }}{% else %}{{ value }}{% endif %}
         </strong>
       </div>
       {% endfor %}

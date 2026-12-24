@@ -57,6 +57,8 @@ FECHA_OC = date(2026, 5, 10)
 FECHA_ILC = date(2026, 5, 12)
 FECHA_RECEPCION = date(2026, 5, 15)
 
+pytestmark = pytest.mark.database
+
 
 def _sembrar_monedas_y_tasas() -> None:
     """Registra EUR y las tasas históricas del caso LC-007."""
@@ -248,16 +250,14 @@ def _charge_form(sufijo: str, supplier, *, idx: int = 0, **extra: str) -> dict[s
 def _charges_of(landed_id: str) -> list[ImportLandedCostCharge]:
     """Devuelve los cargos persistidos de un expediente."""
     return list(
-        database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_id))
-        .scalars()
-        .all()
+        database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_id)).scalars().all()
     )
 
 
-def test_cargo_eur_en_expediente_usd_resuelve_tasa_por_fecha(entorno_contable_aislado):
+def test_cargo_eur_en_expediente_usd_resuelve_tasa_por_fecha(entorno_contable_aislado_o_postgresql):
     """EUR 500 se valora con EUR→NIO del ILC y la cabecera convierte a USD sin rotular EUR como USD."""
-    app = entorno_contable_aislado.app
-    del entorno_contable_aislado
+    app = entorno_contable_aislado_o_postgresql.app
+    del entorno_contable_aislado_o_postgresql
     with app.app_context():
         _sembrar_cuentas_y_servicio("A1")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A1")
@@ -294,10 +294,10 @@ def test_cargo_eur_en_expediente_usd_resuelve_tasa_por_fecha(entorno_contable_ai
         assert "USD 500.00" not in html
 
 
-def test_varios_cargos_en_monedas_distintas_se_convierten_a_base_comun(entorno_contable_aislado):
+def test_varios_cargos_en_monedas_distintas_se_convierten_a_base_comun(entorno_contable_aislado_o_postgresql):
     """Cargos EUR y USD en un mismo expediente conservan su moneda y se suman convertidos."""
-    app = entorno_contable_aislado.app
-    del entorno_contable_aislado
+    app = entorno_contable_aislado_o_postgresql.app
+    del entorno_contable_aislado_o_postgresql
     with app.app_context():
         _sembrar_cuentas_y_servicio("A2")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A2")
@@ -339,10 +339,10 @@ def test_varios_cargos_en_monedas_distintas_se_convierten_a_base_comun(entorno_c
         assert landed.grand_total == Decimal("10871.00")
 
 
-def test_ausencia_de_tasa_bloquea_el_cargo_sin_efectos(entorno_contable_aislado):
+def test_ausencia_de_tasa_bloquea_el_cargo_sin_efectos(entorno_contable_aislado_o_postgresql):
     """Sin tasa aplicable a la fecha del ILC se rechaza la carga sin crear evidencia."""
-    app = entorno_contable_aislado.app
-    del entorno_contable_aislado
+    app = entorno_contable_aislado_o_postgresql.app
+    del entorno_contable_aislado_o_postgresql
     with app.app_context():
         _sembrar_cuentas_y_servicio("A3")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A3", post_date=date(2026, 5, 11))
@@ -356,9 +356,9 @@ def test_ausencia_de_tasa_bloquea_el_cargo_sin_efectos(entorno_contable_aislado)
         assert database.session.execute(select(GLEntry)).scalars().all() == []
 
 
-def test_cargo_legacy_sin_moneda_usa_la_del_expediente(entorno_contable_aislado):
+def test_cargo_legacy_sin_moneda_usa_la_del_expediente(entorno_contable_aislado_o_postgresql):
     """Un cargo previo sin columna de moneda conserva la interpretación histórica."""
-    entorno = entorno_contable_aislado
+    entorno = entorno_contable_aislado_o_postgresql
     with entorno.app.app_context():
         landed = ImportLandedCost(
             company="cacao",
@@ -392,9 +392,9 @@ def test_cargo_legacy_sin_moneda_usa_la_del_expediente(entorno_contable_aislado)
         assert compare_landed_cost_amounts([], [charge], [], "NIO", confirmed=True)[0]["currency"] == "NIO"
 
 
-def test_prorrateo_valoracion_y_puente_con_cargo_eur(entorno_contable_aislado):
+def test_prorrateo_valoracion_y_puente_con_cargo_eur(entorno_contable_aislado_o_postgresql):
     """El cargo EUR capitalizado por su tasa propia llega al inventario y a la cuenta puente."""
-    entorno = entorno_contable_aislado
+    entorno = entorno_contable_aislado_o_postgresql
     with entorno.app.app_context():
         _sembrar_cuentas_y_servicio("A4")
         supplier, _order, _order_item, landed, landed_item = _orden_y_expediente("A4")
@@ -484,9 +484,9 @@ def test_prorrateo_valoracion_y_puente_con_cargo_eur(entorno_contable_aislado):
         assert abs(Decimal(str(bridge_credit)) - Decimal("20250.00")) <= Decimal("0.05")
 
 
-def test_factura_cargo_eur_se_emite_en_eur_y_no_acepta_otra_moneda(entorno_contable_aislado):
+def test_factura_cargo_eur_se_emite_en_eur_y_no_acepta_otra_moneda(entorno_contable_aislado_o_postgresql):
     """La factura del cargo EUR usa EUR y genera CxP en EUR; USD se rechaza."""
-    entorno = entorno_contable_aislado
+    entorno = entorno_contable_aislado_o_postgresql
     with entorno.app.app_context():
         service, _pending, _inventory, _warehouse = _sembrar_cuentas_y_servicio("A5")
         supplier, _order, _order_item, landed, _landed_item = _orden_y_expediente("A5")
@@ -529,9 +529,7 @@ def test_factura_cargo_eur_se_emite_en_eur_y_no_acepta_otra_moneda(entorno_conta
             data={**base_data, "transaction_currency": "EUR", "supplier_invoice_no": "FLETE-EUR-OK"},
         )
         assert accepted.status_code == 302
-        invoice = database.session.execute(
-            select(PurchaseInvoice).filter_by(supplier_invoice_no="FLETE-EUR-OK")
-        ).scalar_one()
+        invoice = database.session.execute(select(PurchaseInvoice).filter_by(supplier_invoice_no="FLETE-EUR-OK")).scalar_one()
         assert invoice.transaction_currency == "EUR"
         assert invoice.exchange_rate == Decimal("40.500000000")
         assert invoice.grand_total == Decimal("500.00")

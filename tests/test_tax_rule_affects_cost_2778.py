@@ -8,11 +8,15 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from cacao_accounting.accounting_engine.common.context import CalculationContext, ItemContext
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.database import TaxRule, database
 from cacao_accounting.fiscal_persistence_service import _tax_rule_snapshot
 from cacao_accounting.tax_rule_service import _to_context, build_tax_rule_contexts
+
+pytestmark = pytest.mark.database
 
 
 def _regla(*, affects_inventory: bool, affects_cost: bool) -> TaxRule:
@@ -77,9 +81,9 @@ def _calculo_servicio(rule_uuid: str | None = None) -> CalculationContext:
     )
 
 
-def test_affects_cost_no_capitaliza_inventario_en_contexto_engine_y_snapshot(entorno_contable_aislado):
+def test_affects_cost_no_capitaliza_inventario_en_contexto_engine_y_snapshot(entorno_contable_aislado_o_postgresql):
     """Un impuesto no recuperable cargado a cuenta de gasto no exige bodega."""
-    del entorno_contable_aislado
+    del entorno_contable_aislado_o_postgresql
     rule = _regla(affects_inventory=False, affects_cost=True)
     database.session.add(rule)
     database.session.commit()
@@ -97,9 +101,9 @@ def test_affects_cost_no_capitaliza_inventario_en_contexto_engine_y_snapshot(ent
     assert result.document_tax_total == Decimal("15.00")
 
 
-def test_affects_inventory_explicito_se_conserva_sin_affects_cost(entorno_contable_aislado):
+def test_affects_inventory_explicito_se_conserva_sin_affects_cost(entorno_contable_aislado_o_postgresql):
     """El flag explicito de inventario sigue llegando al contexto y al snapshot."""
-    del entorno_contable_aislado
+    del entorno_contable_aislado_o_postgresql
     rule = _regla(affects_inventory=True, affects_cost=False)
     database.session.add(rule)
     database.session.commit()

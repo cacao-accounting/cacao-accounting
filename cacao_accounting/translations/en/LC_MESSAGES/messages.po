@@ -26697,6 +26697,12 @@ msgstr "Receipts"
 msgid "Pagos"
 msgstr "Payments"
 
+msgid "Importe del submayor"
+msgstr "Subledger Amount"
+
+msgid "Importe de control del mayor"
+msgstr "General Ledger Control Amount"
+
 msgid "Nombre del artículo"
 msgstr "Item Name"
 

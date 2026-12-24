@@ -42,12 +42,12 @@ pytestmark = pytest.mark.database
 FECHA = date(2026, 5, 15)
 
 
-def _app(tmp_path):
-    """Usa un archivo SQLite propio o la base externa dedicada de CI."""
+def _app():
+    """Usa la base PostgreSQL dedicada de CI para pruebas de carrera."""
     uri = str(configuracion["SQLALCHEMY_DATABASE_URI"])
     if uri.startswith("sqlite"):
-        uri = f"sqlite:///{tmp_path / 'credit-limit.sqlite'}"
-    elif os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        pytest.skip("Las carreras de escritura requieren PostgreSQL; SQLite Desktop es monousuario.")
+    if os.environ.get("CHECK_DATABASE", "").strip().lower() not in {"1", "true", "yes", "on"}:
         pytest.skip("Los motores externos requieren CHECK_DATABASE=true.")
     return create_app(
         {
@@ -78,9 +78,9 @@ def _cleanup_case(case: dict) -> None:
 
 
 @pytest.fixture
-def credit_app(tmp_path):
+def credit_app():
     """App dedicada; en motores externos limpia solo las filas del caso."""
-    app = _app(tmp_path)
+    app = _app()
     yield app
     case = app.config.pop("_credit_case", {})
     with app.app_context():
@@ -183,7 +183,7 @@ def _seed(app, suffix: str) -> tuple[str, str, list[str]]:
         return result
 
 
-def test_aprobaciones_diferidas_no_superan_el_limite(credit_app):
+def test_aprobaciones_diferidas_paralelas_no_superan_el_limite_postgresql(credit_app):
     """El flujo real de ApprovalEngine respeta el lock de crédito."""
     app = credit_app
     with app.app_context():
@@ -282,7 +282,7 @@ def test_aprobaciones_diferidas_no_superan_el_limite(credit_app):
         assert rechazada.docstatus == 0
 
 
-def test_dos_aprobaciones_no_superan_el_limite(credit_app):
+def test_validaciones_paralelas_no_superan_el_limite_postgresql(credit_app):
     """Dos documentos de 60 con límite 100 no pueden confirmarse ambos."""
     app = credit_app
     suffix = uuid4().hex[:6].upper()
