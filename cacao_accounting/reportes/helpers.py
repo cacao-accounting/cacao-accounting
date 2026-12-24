@@ -54,6 +54,7 @@ REPORT_SUMMARY_LABELS_ES: dict[str, str] = {
     "credit": "Crédito",
     "ending_balance": "Saldo final",
     "difference": "Diferencia",
+    "functional_ending_balance": "Saldo en moneda funcional",
     "operating": "Operación",
     "operating_adjustments": "Ajustes de operación",
     "investing": "Inversión",
@@ -69,6 +70,13 @@ REPORT_SUMMARY_LABELS_ES: dict[str, str] = {
     "party_type": "Tipo de tercero",
     "as_of_date": "Fecha clave",
     "transaction_currency": "Moneda de transacción",
+    "original_amount": "Importe original",
+    "paid_amount": "Importe pagado",
+    "outstanding_amount": "Saldo pendiente",
+    "receipts_amount": "Cobros",
+    "payments_amount": "Pagos",
+    "subledger_amount": "Importe del submayor",
+    "gl_control_amount": "Importe de control del mayor",
 }
 
 reportes = Blueprint("reportes", __name__, template_folder="templates")

@@ -152,6 +152,10 @@ def test_resumen_http_muestra_saldo_en_moneda_bancaria_y_funcional(entorno_conta
     assert "Cobros (NIO)" not in body
     assert "Pagos (NIO)" not in body
     totals_html = body.split('class="ca-report-totals-sticky"', maxsplit=1)[1]
+    assert 'class="ca-total-label">Cobros<' in totals_html
+    assert 'class="ca-total-label">Pagos<' in totals_html
+    assert 'class="ca-total-label">Saldo final<' in totals_html
+    assert 'class="ca-total-label">Saldo en moneda funcional<' in totals_html
     assert "USD 100.00" in totals_html
     assert "NIO 3,600.00" in totals_html
     assert "NIO 100.00" not in totals_html
