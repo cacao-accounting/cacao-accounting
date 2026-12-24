@@ -30551,3 +30551,15 @@ msgstr "The end date cannot be earlier than the start date."
 
 msgid "Las condiciones de pago seleccionadas no están activas."
 msgstr "The selected payment terms are not active."
+
+msgid "La forma de pago seleccionada no es válida."
+msgstr "The selected payment method is invalid."
+
+msgid "Seleccione una chequera activa para emitir el cheque de caja chica."
+msgstr "Select an active checkbook to issue the petty cash check."
+
+msgid "Predeterminada de la cuenta"
+msgstr "Account default"
+
+msgid "Definido por la chequera"
+msgstr "Defined by the checkbook"

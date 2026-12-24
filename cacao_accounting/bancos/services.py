@@ -142,6 +142,11 @@ LABEL_FACTURA_VENTA = "Factura de Venta"
 
 PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_note")
 
+# Tipos de movimiento que pueden emitir un cheque propio de la compañía.
+# ``receive`` queda fuera porque un cheque recibido de un tercero no consume la
+# chequera de la empresa.
+CHECKBOOK_PAYMENT_TYPES = frozenset({"pay", "debit_note", "credit_note"})
+
 # #2535: contrato unico entre las acciones del flujo documental y los
 # parametros que el formulario de pago realmente lee.
 PAYMENT_SOURCE_PARAMS = (
@@ -3166,7 +3171,9 @@ def _petty_cash_fund_increase(
 ) -> Decimal:
     """Calcula el incremento permanente necesario para llegar al fondo autorizado.
 
-    El saldo del fondo se mide como efectivo esperado más vales abiertos. Se
+    El saldo del fondo se mide como efectivo esperado más vales abiertos, que
+    es exactamente el ``ledger_balance``: el vale entregado sigue formando
+    parte del fondo y no es un déficit que deba reponerse (#2808). Se
     descuentan los gastos seleccionados y las solicitudes de reposición aún
     vigentes para no reponer dos veces el mismo importe. Si el incremento se
     paga con gastos pendientes sin seleccionar, esos gastos podrían reponerse
@@ -3192,7 +3199,7 @@ def _petty_cash_fund_increase(
         )
     )
     available = (
-        Decimal(str(fund.float_amount or 0)) - derived["expected_cash"] - selected_expenses_total - pending_replenishments
+        Decimal(str(fund.float_amount or 0)) - derived["ledger_balance"] - selected_expenses_total - pending_replenishments
     )
     if available <= 0:
         return Decimal("0")
@@ -3436,7 +3443,47 @@ def _validate_petty_cash_bank_target(
     return fund, bank, bank_amount, exchange_rate, base_currency
 
 
-def _create_petty_cash_bank_payment(
+def _normalize_petty_cash_payment_mode(mode_of_payment: str | None) -> str:
+    """Normaliza la forma de pago de un movimiento bancario de caja chica.
+
+    Conserva ``transferencia`` como valor histórico por defecto y acepta los
+    alias ``transfer``, ``cheque`` y ``check``. Cualquier otro valor se rechaza
+    para no registrar un medio de pago no operativo.
+    """
+    raw = (mode_of_payment or "").strip().lower()
+    if raw in {"", "transferencia", "transfer"}:
+        return "transferencia"
+    if raw in {"cheque", "check"}:
+        return "check"
+    raise ValueError(_("La forma de pago seleccionada no es válida."))
+
+
+def _resolve_petty_cash_payment_numbering(
+    payment: PaymentEntry,
+    payment_mode: str,
+    *,
+    external_counter_id: str | None,
+    external_number: str | None,
+    naming_series_id: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Resuelve serie, chequera y número de cheque de un movimiento de caja chica."""
+    resolved_series_id, resolved_counter_id = _resolve_payment_numbering(
+        {
+            "naming_series_id": (str(naming_series_id or "").strip()) or None,
+            "external_counter_id": (str(external_counter_id or "").strip()) or None,
+        },
+        payment,
+        payment_mode,
+    )
+    if payment_mode != "check":
+        return resolved_series_id, None, None
+    if not resolved_counter_id:
+        raise ValueError(_("Seleccione una chequera activa para emitir el cheque de caja chica."))
+    resolved_number = (str(external_number or "").strip()) or None
+    return resolved_series_id, resolved_counter_id, resolved_number
+
+
+def _build_petty_cash_bank_payment(
     replenishment: PettyCashReplenishment,
     fund: PettyCashAccount,
     bank: BankAccount,
@@ -3444,12 +3491,12 @@ def _create_petty_cash_bank_payment(
     exchange_rate: Decimal,
     base_currency: str | None,
     transaction_type: str,
-    disbursement_date: date | None = None,
+    posting_date: date,
+    payment_mode: str,
 ) -> PaymentEntry:
-    """Create and post the bank debit/credit note for a petty-cash movement."""
+    """Construye la nota bancaria (débito/crédito) del movimiento de caja chica."""
     is_closing = transaction_type == "closing"
     payment_type = "credit_note" if is_closing else "debit_note"
-    posting_date = disbursement_date or replenishment.request_date
     payment = PaymentEntry(
         payment_type=payment_type,
         company=replenishment.company,
@@ -3465,7 +3512,7 @@ def _create_petty_cash_bank_payment(
         paid_to_account_id=None if is_closing else fund.account_id,
         posting_date=posting_date,
         reference_no=replenishment.document_no,
-        mode_of_payment="transferencia",
+        mode_of_payment=payment_mode,
         remarks={
             "opening": _("Apertura de Caja Chica"),
             "replenishment": _("Reposición de Caja Chica"),
@@ -3476,30 +3523,86 @@ def _create_petty_cash_bank_payment(
     from cacao_accounting.document_flow.payment import update_payment_amounts
 
     update_payment_amounts(payment, payment_type, bank_amount)
+    return payment
+
+
+def _apply_petty_cash_treasury_offset(
+    payment: PaymentEntry,
+    fund: PettyCashAccount,
+    replenishment: PettyCashReplenishment,
+) -> None:
+    """Fija el importe documental exacto del fondo cuando ambos usan su moneda."""
     fund_account = database.session.get(Accounts, fund.account_id) if fund.account_id else None
-    if (
-        payment_type == "debit_note"
-        and fund.currency
-        and fund_account is not None
-        and (not fund_account.currency or fund_account.currency == fund.currency)
-    ):
+    uses_fund_currency = (
+        (not fund_account.currency or fund_account.currency == fund.currency) if fund_account is not None else False
+    )
+    if payment.payment_type == "debit_note" and fund.currency and fund_account is not None and uses_fund_currency:
         # La caja chica debe recibir el importe documental exacto; el residuo de
         # cuantización entre banco y fondo se contabiliza como redondeo.
         setattr(payment, "_treasury_offset_amount", Decimal(str(replenishment.amount or 0)))
-    database.session.add(payment)
-    database.session.flush()
-    assign_document_identifier(
-        document=payment,
-        entity_type="bank_credit_note" if is_closing else "bank_debit_note",
-        posting_date_raw=posting_date,
-        naming_series_id=None,
+
+
+def _create_petty_cash_bank_payment(
+    replenishment: PettyCashReplenishment,
+    fund: PettyCashAccount,
+    bank: BankAccount,
+    bank_amount: Decimal,
+    exchange_rate: Decimal,
+    base_currency: str | None,
+    transaction_type: str,
+    disbursement_date: date | None = None,
+    *,
+    mode_of_payment: str | None = None,
+    external_counter_id: str | None = None,
+    external_number: str | None = None,
+    naming_series_id: str | None = None,
+) -> PaymentEntry:
+    """Create and post the bank debit/credit note for a petty-cash movement.
+
+    El movimiento puede fondearse por transferencia (valor histórico) o por
+    cheque; en este último caso se resuelven y validan la chequera y el número
+    de cheque con las mismas reglas de numeración bancaria (#2807).
+    """
+    is_closing = transaction_type == "closing"
+    payment_mode = _normalize_petty_cash_payment_mode(mode_of_payment)
+    payment = _build_petty_cash_bank_payment(
+        replenishment,
+        fund,
+        bank,
+        bank_amount,
+        exchange_rate,
+        base_currency,
+        transaction_type,
+        disbursement_date or replenishment.request_date,
+        payment_mode,
     )
+    resolved_series_id, resolved_counter_id, resolved_number = _resolve_petty_cash_payment_numbering(
+        payment,
+        payment_mode,
+        external_counter_id=external_counter_id,
+        external_number=external_number,
+        naming_series_id=naming_series_id,
+    )
+    _apply_petty_cash_treasury_offset(payment, fund, replenishment)
     from cacao_accounting.contabilidad.posting_service import submit_document
 
     try:
+        database.session.add(payment)
+        database.session.flush()
+        assign_document_identifier(
+            document=payment,
+            entity_type="bank_credit_note" if is_closing else "bank_debit_note",
+            posting_date_raw=payment.posting_date,
+            naming_series_id=resolved_series_id,
+            external_counter_id=resolved_counter_id,
+            external_number=resolved_number,
+            external_context=_payment_identifier_context(payment, payment_mode),
+        )
         submit_document(payment)
     except Exception as exc:
         database.session.rollback()
+        if isinstance(exc, ValueError):
+            raise
         raise ValueError(str(exc)) from exc
     return payment
 
@@ -3510,8 +3613,18 @@ def replenish_petty_cash(
     bank_account_id: str,
     actor_id: str | None = None,
     disbursement_date: date | None = None,
+    mode_of_payment: str | None = None,
+    external_counter_id: str | None = None,
+    external_number: str | None = None,
+    naming_series_id: str | None = None,
 ) -> PettyCashReplenishment:
-    """Post the bank movement for an approved petty-cash boundary or replenishment."""
+    """Post the bank movement for an approved petty-cash boundary or replenishment.
+
+    ``mode_of_payment`` acepta transferencia (predeterminada) o cheque. Para
+    cheque se validan la chequera y el número de cheque; todo el movimiento es
+    atómico: un error de numeración deja la solicitud aprobada sin pago, GL ni
+    cambio en el fondo (#2807).
+    """
     _begin_sqlite_write_transaction()
     replenishment = cast(PettyCashReplenishment, _lock_row_for_transition(PettyCashReplenishment, replenishment.id))
     transaction_type = str(replenishment.transaction_type or "replenishment")
@@ -3537,29 +3650,39 @@ def replenish_petty_cash(
         bank_account_id,
         valuation_date=disbursement_date or replenishment.request_date,
     )
-    payment = _create_petty_cash_bank_payment(
-        replenishment,
-        fund,
-        bank,
-        bank_amount,
-        exchange_rate,
-        base_currency,
-        transaction_type,
-        disbursement_date,
-    )
-    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+    try:
+        payment = _create_petty_cash_bank_payment(
+            replenishment,
+            fund,
+            bank,
+            bank_amount,
+            exchange_rate,
+            base_currency,
+            transaction_type,
+            disbursement_date,
+            mode_of_payment=mode_of_payment,
+            external_counter_id=external_counter_id,
+            external_number=external_number,
+            naming_series_id=naming_series_id,
+        )
+        from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
 
-    is_closing = transaction_type == "closing"
-    with petty_cash_replenishment_settlement(replenishment):
-        replenishment.bank_account_id = bank.id
-        replenishment.bank_debit_note_id = str(payment.id)
-        replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
-        replenishment.replenished_by = actor_id
-        if transaction_type == "opening":
-            fund.is_active = True
-        elif is_closing:
-            fund.is_active = False
-        database.session.commit()
+        is_closing = transaction_type == "closing"
+        with petty_cash_replenishment_settlement(replenishment):
+            replenishment.bank_account_id = bank.id
+            replenishment.bank_debit_note_id = str(payment.id)
+            replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[
+                transaction_type
+            ]
+            replenishment.replenished_by = actor_id
+            if transaction_type == "opening":
+                fund.is_active = True
+            elif is_closing:
+                fund.is_active = False
+            database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
     return replenishment
 
 
@@ -4642,8 +4765,9 @@ def _resolve_payment_checkbook(
     naming_series_id: str | None,
     config: BankAccountNumberingConfig | None,
 ) -> str | None:
-    """Resolve and validate a checkbook only for cheque payments."""
-    if mode_of_payment != "check" or payment.payment_type != "pay":
+    """Resolve and validate a checkbook for payments that issue company checks."""
+    payment_type = str(payment.payment_type or "pay")
+    if mode_of_payment != "check" or payment_type not in CHECKBOOK_PAYMENT_TYPES:
         return None
     external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
     explicit = external_counter_id is not None
@@ -4652,7 +4776,7 @@ def _resolve_payment_checkbook(
     if external_counter_id is None:
         _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
         external_counter_id = legacy_counter_id
-    if external_counter_id and (explicit or config is not None):
+    if external_counter_id:
         _validate_payment_checkbook(
             counter_id=external_counter_id,
             company=str(getattr(payment, "company", "") or ""),
@@ -4660,6 +4784,7 @@ def _resolve_payment_checkbook(
             naming_series_id=naming_series_id,
             party_type=getattr(payment, "party_type", None),
             config=config,
+            payment_type=payment_type,
             strict=explicit and getattr(payment, "company", None) is not None,
         )
     return external_counter_id
@@ -4680,6 +4805,7 @@ def _payment_checkbook_mapping_matches(
     naming_series_id: str,
     bank_account_id: str | None,
     party_type: str | None,
+    payment_type: str = "pay",
 ) -> bool:
     """Busca un mapeo serie-contador compatible con el contexto de cheque."""
     mappings = database.session.execute(
@@ -4688,14 +4814,21 @@ def _payment_checkbook_mapping_matches(
             external_counter_id=counter_id,
         )
     ).scalars()
-    context = {
-        "payment_method": "check",
-        "mode_of_payment": "check",
-        "payment_type": "pay",
-        "party_type": party_type or "",
-        "bank_account_id": bank_account_id or "",
-    }
-    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings)
+    contexts = [
+        {
+            "payment_method": "check",
+            "mode_of_payment": "check",
+            "payment_type": payment_type,
+            "party_type": party_type or "",
+            "bank_account_id": bank_account_id or "",
+        }
+    ]
+    if payment_type != "pay":
+        # Compatibilidad con mapeos creados para pagos por cheque (#2807):
+        # la chequera de la compañía puede reutilizarse en notas bancarias,
+        # pero nunca en un cheque recibido (que ni siquiera llega aquí).
+        contexts.append({**contexts[0], "payment_type": "pay"})
+    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings for context in contexts)
 
 
 def _validate_configured_payment_checkbook(
@@ -4712,6 +4845,20 @@ def _validate_configured_payment_checkbook(
     return True
 
 
+def _checkbook_matches_config_or_default(
+    *,
+    config: BankAccountNumberingConfig | None,
+    bank_account_id: str | None,
+    counter_id: str,
+    payment_type: str,
+) -> bool:
+    """Indica si la chequera es la configurada o la predeterminada de la cuenta."""
+    if config is not None and (config.use_external_counter or payment_type == "pay"):
+        return _validate_configured_payment_checkbook(config, counter_id)
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    return bool(bank_account and bank_account.default_external_counter_id == counter_id)
+
+
 def _validate_payment_checkbook(
     *,
     counter_id: str,
@@ -4720,6 +4867,7 @@ def _validate_payment_checkbook(
     naming_series_id: str | None,
     party_type: str | None,
     config: BankAccountNumberingConfig | None,
+    payment_type: str = "pay",
     strict: bool = False,
 ) -> None:
     """Require a compatible active checkbook for an issued check."""
@@ -4737,10 +4885,12 @@ def _validate_payment_checkbook(
         company = str(bank_account.company) if bank_account else ""
     if not counter.is_active or counter.counter_type != "checkbook" or (company and counter.company != company):
         raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
-    if _validate_configured_payment_checkbook(config, counter_id):
-        return
-    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-    if bank_account and bank_account.default_external_counter_id == counter_id:
+    if _checkbook_matches_config_or_default(
+        config=config,
+        bank_account_id=bank_account_id,
+        counter_id=counter_id,
+        payment_type=payment_type,
+    ):
         return
     if not naming_series_id:
         raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
@@ -4749,6 +4899,7 @@ def _validate_payment_checkbook(
         naming_series_id=naming_series_id,
         bank_account_id=bank_account_id,
         party_type=party_type,
+        payment_type=payment_type,
     ):
         return
     raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
@@ -5518,7 +5669,7 @@ def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> 
     context = {
         "payment_type": payment.payment_type,
         "mode_of_payment": mode_of_payment,
-        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type == "pay"),
+        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type in CHECKBOOK_PAYMENT_TYPES),
     }
     if mode_of_payment == "check":
         context["bank_account_id"] = str(payment.bank_account_id or "")

@@ -2240,6 +2240,7 @@ def caja_chica_reposicion_lista():
     registros = list(database.session.execute(query).scalars())
     fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in registros})
     bank_accounts: dict[str, list[tuple[str, str]]] = {}
+    checkbooks: dict[str, list[tuple[str, str]]] = {}
     company_codes = {registro.company for registro in registros if registro.company}
     if company_codes:
         cuentas = (
@@ -2259,11 +2260,29 @@ def caja_chica_reposicion_lista():
             bank_accounts.setdefault(cuenta.company, []).append(
                 (cuenta.id, f"{cuenta.account_name} - {cuenta.account_no or ''}".strip())
             )
+        contadores = (
+            database.session.execute(
+                database.select(ExternalCounter)
+                .where(
+                    ExternalCounter.company.in_(company_codes),
+                    ExternalCounter.is_active.is_(True),
+                    ExternalCounter.counter_type == "checkbook",
+                )
+                .order_by(ExternalCounter.name)
+            )
+            .scalars()
+            .all()
+        )
+        for contador in contadores:
+            checkbooks.setdefault(contador.company, []).append(
+                (contador.id, f"{contador.name} ({contador.next_suggested_formatted})")
+            )
     return render_template(
         "bancos/caja_chica_reposicion_lista.html",
         registros=registros,
         fondos=fondos,
         bank_accounts=bank_accounts,
+        checkbooks=checkbooks,
         titulo=_("Movimientos de Caja Chica") + " - " + APPNAME,
     )
 
@@ -2416,6 +2435,10 @@ def caja_chica_reponer(r_id):
             bank_account_id=request.form.get("bank_account_id") or "",
             actor_id=str(current_user.id),
             disbursement_date=date.today(),
+            mode_of_payment=request.form.get("mode_of_payment") or None,
+            external_counter_id=request.form.get("external_counter_id") or None,
+            external_number=request.form.get("external_number") or None,
+            naming_series_id=request.form.get("naming_series_id") or request.form.get("naming_series") or None,
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")

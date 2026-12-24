@@ -37,14 +37,27 @@
         <button class="btn btn-outline-success btn-sm">{{ _('Aprobar') }}</button>
       </form>
       {% elif item.status == 'aprobado' %}
-      <form method="post" action="{{ url_for('bancos.caja_chica_reponer', r_id=item.id) }}">
+      <form method="post" action="{{ url_for('bancos.caja_chica_reponer', r_id=item.id) }}" x-data="{ formaPago: 'transferencia' }">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <select class="form-select form-select-sm" name="mode_of_payment" aria-label="{{ _('Forma de pago') }}" x-model="formaPago">
+          <option value="transferencia">{{ _('Transferencia') }}</option>
+          <option value="cheque">{{ _('Cheque') }}</option>
+        </select>
         <select class="form-select form-select-sm" name="bank_account_id" required>
           <option value="">{{ _("Seleccione una cuenta bancaria") }}</option>
           {% for account_id, account_label in bank_accounts.get(item.company, []) %}
           <option value="{{ account_id }}">{{ account_label }}</option>
           {% endfor %}
         </select>
+        <div class="d-flex gap-1 flex-wrap" x-show="formaPago === 'cheque'" x-cloak>
+          <select class="form-select form-select-sm" name="external_counter_id" aria-label="{{ _('Chequera') }}">
+            <option value="">{{ _('Predeterminada de la cuenta') }}</option>
+            {% for counter_id, counter_label in (checkbooks or {}).get(item.company, []) %}
+            <option value="{{ counter_id }}">{{ counter_label }}</option>
+            {% endfor %}
+          </select>
+          <input class="form-control form-control-sm" type="text" name="external_number" placeholder="{{ _('Definido por la chequera') }}" aria-label="{{ _('Número de cheque') }}">
+        </div>
         <button class="btn btn-outline-success btn-sm">{{ {'opening': _('Abrir fondo'), 'replenishment': _('Reponer'), 'closing': _('Cerrar fondo')}.get(item.transaction_type or 'replenishment') }}</button>
       </form>
       {% endif %}
