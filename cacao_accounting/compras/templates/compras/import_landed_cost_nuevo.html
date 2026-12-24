@@ -85,8 +85,9 @@
           <tr>
             <th scope="col">{{ _("Concepto") }}</th>
             <th scope="col">{{ _("Tipo") }}</th>
+            <th scope="col">{{ _("Moneda") }}</th>
             <th scope="col">{{ _("Monto") }}</th>
-            <th scope="col">{{ _("Tasa") }}</th>
+            <th scope="col" title="{{ _('Tasa manual opcional del par cargo a moneda funcional; si se omite se consulta el catálogo a la fecha del expediente') }}">{{ _("Tasa") }}</th>
             <th scope="col">{{ _("Proveedor del cargo") }}</th>
             <th scope="col">{{ _("Referencia de respaldo") }}</th>
             <th scope="col">{{ _("Tratamiento contable") }}</th>
@@ -107,8 +108,15 @@
                 <option value="tax" {% if row.charge_type == 'tax' %}selected{% endif %}>{{ _('Impuesto') }}</option>
               </select>
             </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_currency_{{ idx }}" aria-label="{{ _('Moneda del cargo') }}">
+                {% for currency in active_currencies %}
+                <option value="{{ currency.code }}" {% if (row.currency or default_charge_currency) == currency.code %}selected{% endif %}>{{ currency.code }}</option>
+                {% endfor %}
+              </select>
+            </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_{{ idx }}" value="{{ row.amount }}" step="0.0001" min="0"></td>
-            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_{{ idx }}" value="{{ row.exchange_rate }}" step="0.000000001" min="0"></td>
+            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_{{ idx }}" value="{{ row.exchange_rate }}" step="0.000000001" min="0" title="{{ _('Opcional: tasa del par cargo a moneda funcional') }}"></td>
             <td>{{ tf_macros.smart_select(
               doctype="party", name="charge_supplier_id_" ~ idx, label=_("Proveedor del cargo"),
               initial_value=row.supplier_id, initial_label=row.supplier_label,
@@ -189,6 +197,12 @@ document.addEventListener('DOMContentLoaded', function() {
       <option value="capitalizable_inventory_cost">{{ _('Capitalizable a inventario') }}</option>
       <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
     </select>`;
+  const chargeCurrencyOptions = {{ active_currencies | map(attribute='code') | list | tojson }};
+  const defaultChargeCurrency = {{ default_charge_currency | tojson }};
+  const chargeCurrencyTemplate = `
+    <select class="form-select form-select-sm" name="charge_currency___INDEX__" aria-label="{{ _('Moneda del cargo') }}">
+      ${chargeCurrencyOptions.map((code) => `<option value="${code}" ${code === defaultChargeCurrency ? "selected" : ""}>${code}</option>`).join("")}
+    </select>`;
   const chargeTargets = {{ charge_targets | tojson }};
   const chargeTargetOptions = chargeTargets
     .map((target) => `<option value="${target.value}">${target.label}</option>`)
@@ -219,8 +233,9 @@ document.addEventListener('DOMContentLoaded', function() {
           <option value="tax">{{ _('Impuesto') }}</option>
         </select>
       </td>
+      <td>${chargeCurrencyTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><input type="number" class="form-control form-control-sm" name="charge_amount_${chargeIdx}" step="0.0001" min="0"></td>
-      <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_${chargeIdx}" step="0.000000001" min="0"></td>
+      <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_${chargeIdx}" step="0.000000001" min="0" title="{{ _('Opcional: tasa del par cargo a moneda funcional') }}"></td>
       <td>${supplierSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
       <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>

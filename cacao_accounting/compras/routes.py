@@ -4095,6 +4095,7 @@ def _landed_cost_edit_charges(charges, registro: ImportLandedCost):
             {
                 "concept": charge.concept,
                 "amount": str(charge.amount or ""),
+                "currency": charge.currency or "",
                 "charge_type": charge.charge_type or "",
                 "accounting_treatment": charge.accounting_treatment or "",
                 "account_id": charge.account_id or "",
@@ -4194,8 +4195,20 @@ def _landed_cost_source_api_url(source_type: str | None, source_id: str | None, 
     return url
 
 
+def _active_currencies_for_charges():
+    """Devuelve las monedas activas disponibles para los cargos del embarque."""
+    return list(
+        database.session.execute(
+            database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)
+        )
+        .scalars()
+        .all()
+    )
+
+
 _CHARGE_DRAFT_INPUTS = {
     "concept": "charge_concept_{index}",
+    "currency": "charge_currency_{index}",
     "charge_type": "charge_type_{index}",
     "amount": "charge_amount_{index}",
     "exchange_rate": "charge_exchange_rate_{index}",
@@ -4306,6 +4319,8 @@ def compras_import_landed_cost_nuevo():
             source_context.source_type, source_context.invoice_id or source_context.order_id
         ),
         charge_draft_rows=_landed_cost_charge_draft_rows(request.form),
+        active_currencies=_active_currencies_for_charges(),
+        default_charge_currency=str(transaction_config["initialHeader"].get("currency") or ""),
     )
 
 
@@ -4362,6 +4377,8 @@ def compras_import_landed_cost_editar(landed_cost_id: str):
             "purchase_invoice" if registro.purchase_invoice_id else "purchase_order",
             registro.purchase_invoice_id or registro.purchase_order_id,
         ),
+        active_currencies=_active_currencies_for_charges(),
+        default_charge_currency=str(registro.transaction_currency or ""),
     )
 
 
@@ -4433,6 +4450,18 @@ def compras_import_landed_cost(landed_cost_id: str):
         for item, invoice, charge in invoice_rows
     ]
     applied_rows, applied_summary = landed_cost_applied_summary(registro.id, str(registro.company), list(cargos))
+    from cacao_accounting.compras.services import effective_charge_currency
+
+    charge_traceability: dict[str, dict[str, object]] = {}
+    for cargo in cargos:
+        charge_traceability[str(cargo.id)] = {
+            "currency": effective_charge_currency(cargo, registro),
+            "pair": cargo.exchange_rate_pair or "",
+            "rate_date": cargo.exchange_rate_date or registro.posting_date,
+            "source": cargo.exchange_rate_source or "",
+            "base_amount": cargo.base_amount,
+        }
+    total_charges_base_amount = sum((Decimal(str(cargo.base_amount or "0")) for cargo in cargos), Decimal("0"))
     total_base_amount = sum((Decimal(str(item.base_amount or "0")) for item in items), Decimal("0"))
     if not items or any(getattr(item, "base_amount", None) is None for item in items):
         total_base_amount = registro.total_base_amount
@@ -4480,6 +4509,8 @@ def compras_import_landed_cost(landed_cost_id: str):
         registro=registro,
         items=items,
         total_base_amount=total_base_amount,
+        total_charges_base_amount=total_charges_base_amount,
+        charge_traceability=charge_traceability,
         cargos=cargos,
         comparison=comparison,
         invoice_view=invoice_view,
@@ -4710,6 +4741,13 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
     selected_supplier_id = request.values.get("supplier_id") or (supplier_choices[0][0] if supplier_choices else "")
     selected_supplier_id = selected_supplier_id if selected_supplier_id in suppliers else ""
     supplier_charges = [charge for charge in pending_charges if str(charge.supplier_id) == selected_supplier_id]
+    from cacao_accounting.compras.services import effective_charge_currency
+
+    charge_currencies = {
+        str(charge.id): effective_charge_currency(charge, landed_cost) for charge in supplier_charges
+    }
+    supplier_currency_set = set(charge_currencies.values())
+    charge_currency = supplier_currency_set.pop() if len(supplier_currency_set) == 1 else ""
     service_items = (
         database.session.execute(
             database.select(Item)
@@ -4757,6 +4795,8 @@ def compras_import_landed_cost_factura_nueva(landed_cost_id: str):
         supplier_choices=supplier_choices,
         selected_supplier_id=selected_supplier_id,
         charges=supplier_charges,
+        charge_currencies=charge_currencies,
+        charge_currency=charge_currency,
         service_items=service_items,
         currencies=currencies,
         today=date.today(),

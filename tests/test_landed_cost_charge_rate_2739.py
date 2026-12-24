@@ -12,20 +12,21 @@ from sqlalchemy import select
 
 from cacao_accounting.accounting_engine.document_builders import _charge_amount_at_rate
 from cacao_accounting.compras.services import _save_import_landed_cost_charges
-from cacao_accounting.database import ImportLandedCost, ImportLandedCostCharge, database
+from cacao_accounting.database import ExchangeRate, ImportLandedCost, ImportLandedCostCharge, database
 
 FECHA = date(2026, 5, 15)
 
 
 def _ilc() -> ImportLandedCost:
-    """Expediente en NIO con tasa de origen 36."""
+    """Expediente en USD con moneda funcional NIO y tasa vigente 36 (#2782)."""
+    database.session.add(ExchangeRate(origin="USD", destination="NIO", rate=Decimal("36"), date=FECHA))
     landed = ImportLandedCost(
         company="cacao",
         posting_date=FECHA,
         document_date=FECHA,
         docstatus=1,
         allocation_method="by_value",
-        transaction_currency="NIO",
+        transaction_currency="USD",
         base_currency="NIO",
         exchange_rate=Decimal("36"),
     )

@@ -53,6 +53,7 @@
       (_('Factura de Importacion'), registro.purchase_invoice_id),
       (_('Metodo de Prorrateo'), registro.allocation_method),
       (_('Total base'), format_money_with_currency(total_base_amount if total_base_amount is defined else registro.total_base_amount, registro.base_currency)),
+      (_('Total Cargos (base)'), format_money_with_currency(total_charges_base_amount if total_charges_base_amount is defined else 0, registro.base_currency)),
       (_('Total Cargos'), format_money_with_currency(registro.total_charges_amount, registro.transaction_currency)),
       (_('Valor Inventario'), format_money_with_currency(registro.total_inventory_value, registro.transaction_currency)),
       (_('Total'), format_money_with_currency(registro.grand_total, registro.transaction_currency)),
@@ -103,7 +104,9 @@
         <th scope="col">{{ _("Concepto") }}</th>
         <th scope="col">{{ _("Tipo") }}</th>
         <th scope="col">{{ _("Tratamiento contable") }}</th>
+        <th scope="col">{{ _("Moneda") }}</th>
         <th scope="col">{{ _("Monto") }}</th>
+        <th scope="col">{{ _("Tasa y conversión") }}</th>
         <th scope="col">{{ _("Respaldo") }}</th>
         <th scope="col">{{ _('Cuenta') }}</th>
         <th scope="col">{{ _('Cierre de facturación') }}</th>
@@ -121,7 +124,23 @@
           {{ _('Cuenta separada') }}
           {% endif %}
         </td>
-        <td>{{ format_money_with_currency(cargo.amount, registro.transaction_currency) }}</td>
+        {% set trace = charge_traceability.get(cargo.id|string, {}) if charge_traceability is defined else {} %}
+        {% set cargo_currency = trace.get('currency') or registro.transaction_currency %}
+        <td>{{ cargo_currency }}</td>
+        <td>
+          {{ format_money_with_currency(cargo.amount, cargo_currency) }}
+          {% if trace.get('base_amount') %}
+          <div class="small text-muted">{{ format_money_with_currency(trace.get('base_amount'), registro.base_currency) }}</div>
+          {% endif %}
+        </td>
+        <td class="small">
+          {% if cargo.exchange_rate %}{{ cargo.exchange_rate }}{% endif %}
+          {% if trace.get('pair') %}<div>{{ trace.get('pair') }}</div>{% endif %}
+          {% if trace.get('rate_date') %}<div>{{ trace.get('rate_date') }}</div>{% endif %}
+          {% if trace.get('source') %}
+          <div>{{ _('Fuente') }}: {{ {'lookup': _('Catálogo de tasas'), 'manual': _('Tasa manual'), 'same_currency': _('Moneda funcional')}.get(trace.get('source'), trace.get('source')) }}</div>
+          {% endif %}
+        </td>
         <td>{{ cargo.support_reference or "" }}</td>
         <td>{{ cargo.account_id or "" }}</td>
         <td>

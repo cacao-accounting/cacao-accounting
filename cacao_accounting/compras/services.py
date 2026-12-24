@@ -348,7 +348,7 @@ def compare_landed_cost_amounts(
         add(estimate["concept"], estimate["currency"] or currency, "budget", estimate["amount"])
     if confirmed:
         for charge in charges:
-            add(charge.concept, currency, "confirmed", charge.amount)
+            add(charge.concept, getattr(charge, "currency", None) or currency, "confirmed", charge.amount)
     for item, invoice, charge in invoices:
         add(charge.concept, invoice.transaction_currency or currency, "billed", item.amount)
     return list(totals.values())
@@ -5052,6 +5052,24 @@ def _create_purchase_invoice_from_request():
     return None
 
 
+def _validate_invoice_charge_currency(
+    landed_cost: ImportLandedCost,
+    charges: Sequence[ImportLandedCostCharge],
+    requested_currency: str,
+) -> str:
+    """Derive and validate the invoice currency from its selected charges (#2782)."""
+    charge_currencies = {effective_charge_currency(charge, landed_cost) for charge in charges}
+    if len(charge_currencies) != 1:
+        raise ValueError(_("Los cargos seleccionados tienen monedas distintas; seleccione cargos de una sola moneda."))
+    charge_currency = charge_currencies.pop()
+    if requested_currency and requested_currency != charge_currency:
+        raise ValueError(_("La moneda de la factura debe coincidir con la moneda de los cargos seleccionados."))
+    currency = database.session.execute(database.select(Currency).filter_by(code=charge_currency)).scalar_one_or_none()
+    if currency is None or currency.active is False:
+        raise ValueError(_("La moneda de la factura no existe o no está activa."))
+    return charge_currency
+
+
 def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCost):
     """Create a regular supplier invoice linked to the confirmed shipment charges."""
     from cacao_accounting.compras.landed_cost_closure import assert_shipment_allows_new_invoice
@@ -5091,6 +5109,7 @@ def _create_import_landed_cost_invoice_from_request(landed_cost: ImportLandedCos
     )
     if {str(charge.id) for charge in charges} != selected_charge_ids:
         raise ValueError(_("La factura solo puede incluir cargos vigentes del proveedor seleccionado."))
+    transaction_currency = _validate_invoice_charge_currency(landed_cost, charges, transaction_currency)
     exchange_rate = _purchase_exchange_rate(landed_cost.company, posting_date, transaction_currency)
     base_currency = company_currency(landed_cost.company)
     if not base_currency:
@@ -5884,12 +5903,78 @@ def _landed_cost_dimension(
     return value, uom
 
 
+def effective_charge_currency(charge: ImportLandedCostCharge, shipment: ImportLandedCost | None = None) -> str:
+    """Devuelve la moneda del cargo, o la del expediente para registros previos (#2782)."""
+    currency = getattr(charge, "currency", None)
+    if currency:
+        return str(currency)
+    if shipment is not None:
+        return str(shipment.transaction_currency or "")
+    return ""
+
+
+def _validate_charge_currency(currency: str | None) -> str:
+    """Valida que la moneda declarada para un cargo exista y esté activa."""
+    code = str(currency or "").strip()
+    if not code:
+        raise ValueError(_("El cargo de importación requiere una moneda explícita."))
+    row = database.session.execute(database.select(Currency).filter_by(code=code)).scalar_one_or_none()
+    if row is None or row.active is False:
+        raise ValueError(_("La moneda del cargo de importación no existe o no está activa."))
+    return code
+
+
+def _resolve_charge_currency(registro: ImportLandedCost, raw_currency: Any) -> str:
+    """Resuelve la moneda del cargo, usando la del expediente cuando se omite."""
+    code = str(raw_currency or "").strip() or str(registro.transaction_currency or "")
+    return _validate_charge_currency(code)
+
+
+def _manual_charge_rate(raw_rate: Any) -> Decimal | None:
+    """Interpreta una tasa manual opcional y valida que sea positiva."""
+    text = str(raw_rate if raw_rate is not None else "").strip()
+    if not text:
+        return None
+    return quantize_exchange_rate(coerce_decimal(text, field_name=_("tasa de cambio del cargo"), positive=True))
+
+
+def _resolve_charge_exchange_rate(
+    registro: ImportLandedCost,
+    charge_currency: str,
+    raw_rate: Any,
+) -> tuple[Decimal, date | None, str]:
+    """Resuelve (tasa, fecha, fuente) del par cargo -> moneda funcional.
+
+    Reutiliza ``lookup_conversion_rate_details`` para obtener tasas directas o
+    inversas vigentes a la fecha del expediente. Una tasa manual admitida
+    queda identificada y validada contra el par de monedas efectivo.
+    """
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, lookup_conversion_rate_details
+
+    base_currency = str(registro.base_currency or company_currency(registro.company) or "")
+    if not base_currency:
+        raise ValueError(_(LA_COMPANIA_REQUIERE_UNA_MONEDA_FUNCIONAL_CONFIG))
+    manual = _manual_charge_rate(raw_rate)
+    if charge_currency == base_currency:
+        if manual is not None and manual != Decimal("1"):
+            raise ValueError(_("La tasa de cambio no aplica cuando el cargo está en la moneda funcional."))
+        return Decimal("1"), None, "same_currency"
+    if manual is not None:
+        return manual, registro.posting_date, "manual"
+    try:
+        rate, rate_date = lookup_conversion_rate_details(charge_currency, base_currency, registro.posting_date)
+    except CurrencyResolverError as exc:
+        raise ValueError(str(exc)) from exc
+    return quantize_exchange_rate(rate), rate_date or registro.posting_date, "lookup"
+
+
 def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
     """Guarda los cargos del costo de importacion desde el formulario."""
     cargos_agrupados = _parse_grid_rows_from_form(
         "charge",
         [
             "concept",
+            "currency",
             "amount",
             "exchange_rate",
             "charge_type",
@@ -5911,10 +5996,11 @@ def _save_import_landed_cost_charges(registro: ImportLandedCost) -> Decimal:
 
 def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, Any]) -> Decimal:
     """Validate and persist one supplier charge in the import shipment."""
+    charge_currency = _resolve_charge_currency(registro, data.get("currency"))
     amount = coerce_decimal(data.get("amount", "0"), field_name=_("importe del cargo de importación"), non_negative=True)
     if amount <= 0:
         raise ValueError(_("El monto debe ser mayor que cero."))
-    amount = quantize_currency_amount(amount, registro.transaction_currency)
+    amount = quantize_currency_amount(amount, charge_currency)
     if amount <= 0:
         raise ValueError(_("El monto debe ser mayor que cero después de aplicar la precisión de la moneda."))
 
@@ -5933,17 +6019,22 @@ def _save_import_landed_cost_charge(registro: ImportLandedCost, data: dict[str, 
     if registro.purchase_order_id and (not supplier_id or not support_reference):
         raise ValueError(_("Los cargos de una importación requieren proveedor y referencia de respaldo."))
 
-    exchange_rate = Decimal(str(data.get("exchange_rate") or registro.exchange_rate or "1"))
-    if exchange_rate <= 0:
-        raise ValueError(_("La tasa de cambio del cargo debe ser mayor que cero."))
+    exchange_rate, rate_date, rate_source = _resolve_charge_exchange_rate(
+        registro, charge_currency, data.get("exchange_rate")
+    )
+    base_currency = str(registro.base_currency or company_currency(registro.company) or "")
     allocation_method = _resolve_charge_allocation_method(data.get("allocation_method"))
     charge = ImportLandedCostCharge(
         import_landed_cost_id=registro.id,
         concept=data["concept"].strip(),
         charge_type=data.get("charge_type", "charge"),
+        currency=charge_currency,
         amount=amount,
-        base_amount=quantize_currency_amount(amount * exchange_rate, registro.base_currency),
+        base_amount=quantize_currency_amount(amount * exchange_rate, base_currency),
         exchange_rate=exchange_rate,
+        exchange_rate_pair=f"{charge_currency}/{base_currency}",
+        exchange_rate_date=rate_date,
+        exchange_rate_source=rate_source,
         allocation_method=allocation_method,
         accounting_treatment=treatment,
         account_id=account_id,
@@ -6002,19 +6093,32 @@ def _validate_import_charge_treatment(treatment: str, account: Accounts | None) 
         raise ValueError(_("El cargo no capitalizable requiere una cuenta contable activa de detalle de la misma compañía."))
 
 
-def _capitalizable_landed_cost_charge_total(landed_cost_id: str) -> Decimal:
-    """Return only charges that belong in the inventory value of a shipment."""
-    charges = database.session.execute(
-        database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=landed_cost_id)
-    ).scalars()
+def _landed_cost_charge_in_document_currency(charge: ImportLandedCostCharge, registro: ImportLandedCost) -> Decimal:
+    """Expresa un cargo en la moneda del expediente usando la base común (#2782)."""
+    if charge.base_amount is None:
+        return quantize_currency_amount(Decimal(str(charge.amount or "0")), registro.transaction_currency)
+    rate = Decimal(str(registro.exchange_rate or "1"))
+    if rate <= 0:
+        rate = Decimal("1")
+    return quantize_currency_amount(Decimal(str(charge.base_amount)) / rate, registro.transaction_currency)
+
+
+def _landed_cost_charge_total(registro: ImportLandedCost, *, capitalizable_only: bool = False) -> Decimal:
+    """Suma cargos convertidos a la moneda del expediente sin mezclar monedas."""
+    charges = _get_import_landed_cost_charges(registro.id)
     return sum(
         (
-            Decimal(str(charge.amount or "0"))
+            _landed_cost_charge_in_document_currency(charge, registro)
             for charge in charges
-            if affects_inventory_from_treatment(charge.accounting_treatment)
+            if not capitalizable_only or affects_inventory_from_treatment(charge.accounting_treatment)
         ),
         Decimal("0"),
     )
+
+
+def _capitalizable_landed_cost_charge_total(registro: ImportLandedCost) -> Decimal:
+    """Return only charges that belong in the inventory value of a shipment."""
+    return _landed_cost_charge_total(registro, capitalizable_only=True)
 
 
 def _landed_cost_currency_context(
@@ -6022,17 +6126,14 @@ def _landed_cost_currency_context(
     company: str,
     posting_date: date,
 ) -> tuple[str | None, str | None, Decimal]:
-    """Resolve the transaction currency and functional rate for landed costs."""
+    """Resolve the transaction currency and functional rate at the shipment date."""
     base_currency = company_currency(company)
     transaction_currency = effective_currency(source_document) if source_document else base_currency
-    if transaction_currency == base_currency:
+    if not transaction_currency or transaction_currency == base_currency:
         return transaction_currency, base_currency, Decimal("1")
-
-    source_rate = getattr(source_document, "exchange_rate", None) if source_document else None
-    exchange_rate = Decimal(str(source_rate)) if source_rate is not None else Decimal("0")
-    if exchange_rate <= 0:
-        exchange_rate = _purchase_exchange_rate(company, posting_date, transaction_currency)
-    return transaction_currency, base_currency, exchange_rate
+    # #2782: el expediente se valora con la tasa vigente en su propia fecha,
+    # igual que resuelve Document Flow, sin heredar la del documento origen.
+    return transaction_currency, base_currency, _purchase_exchange_rate(company, posting_date, transaction_currency)
 
 
 def _create_import_landed_cost_from_request():
@@ -6110,10 +6211,11 @@ def _create_import_landed_cost_from_request():
     registro.total_base_amount = total_item_base_amount
     registro.grand_total = total_item_amount
 
-    total_charges = _save_import_landed_cost_charges(registro)
+    _save_import_landed_cost_charges(registro)
+    total_charges = _landed_cost_charge_total(registro)
     registro.total_base_amount = total_item_base_amount
     registro.total_charges_amount = total_charges
-    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro.id)
+    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro)
     registro.grand_total = total_item_amount + total_charges
 
     # #1751: el evento de creación se registra antes del commit para que
@@ -6235,10 +6337,11 @@ def _apply_import_landed_cost_edit(registro: ImportLandedCost):
         ),
         Decimal("0"),
     )
-    total_charges = _save_import_landed_cost_charges(registro)
+    _save_import_landed_cost_charges(registro)
+    total_charges = _landed_cost_charge_total(registro)
     registro.total_base_amount = total_item_base_amount
     registro.total_charges_amount = total_charges
-    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro.id)
+    registro.total_inventory_value = total_item_amount + _capitalizable_landed_cost_charge_total(registro)
     registro.grand_total = total_item_amount + total_charges
 
     log_update(

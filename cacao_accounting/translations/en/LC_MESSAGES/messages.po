@@ -30662,3 +30662,52 @@ msgstr "I expressly confirm that there will be no pending invoice or obligation 
 
 msgid "Cerrar administrativamente"
 msgstr "Close administratively"
+
+msgid "Tasa manual opcional del par cargo a moneda funcional; si se omite se consulta el catálogo a la fecha del expediente"
+msgstr "Optional manual rate for the charge-to-functional-currency pair; when omitted, the catalog rate for the shipment date is looked up"
+
+msgid "Moneda del cargo"
+msgstr "Charge currency"
+
+msgid "Opcional: tasa del par cargo a moneda funcional"
+msgstr "Optional: rate for the charge-to-functional-currency pair"
+
+msgid "tasa de cambio del cargo"
+msgstr "charge exchange rate"
+
+msgid "Total Cargos (base)"
+msgstr "Total Charges (base)"
+
+msgid "Tasa y conversión"
+msgstr "Rate and conversion"
+
+msgid "Fuente"
+msgstr "Source"
+
+msgid "Catálogo de tasas"
+msgstr "Exchange rate catalog"
+
+msgid "Tasa manual"
+msgstr "Manual rate"
+
+msgid "Seleccione cargos de una sola moneda para facturar."
+msgstr "Select charges in a single currency to invoice."
+
+msgid "El cargo de importación requiere una moneda explícita."
+msgstr "The import charge requires an explicit currency."
+
+msgid "La moneda del cargo de importación no existe o no está activa."
+msgstr "The import charge currency does not exist or is not active."
+
+msgid "La tasa de cambio no aplica cuando el cargo está en la moneda funcional."
+msgstr "The exchange rate does not apply when the charge is in the functional currency."
+
+msgid "Los cargos seleccionados tienen monedas distintas; seleccione cargos de una sola moneda."
+msgstr "The selected charges use different currencies; select charges in a single currency."
+
+msgid "La moneda de la factura debe coincidir con la moneda de los cargos seleccionados."
+msgstr "The invoice currency must match the currency of the selected charges."
+
+msgid "No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(at_date)s."
+msgstr "No exchange rate is recorded for %(origin)s -> %(destination)s on %(at_date)s."
+

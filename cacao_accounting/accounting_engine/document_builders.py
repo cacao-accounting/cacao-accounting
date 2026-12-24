@@ -819,9 +819,10 @@ def _charge_amount_at_rate(
 ) -> Decimal:
     """Expresa un cargo en la moneda de la recepción usando su base valorada.
 
-    ``base_amount`` conserva la tasa propia del cargo. Al dividirlo por la
-    tasa de la recepción se obtiene el importe transaccional equivalente, de
-    modo que la valuación y el GL de la recepción no revalúen el cargo.
+    ``base_amount`` ya incorpora la tasa propia del cargo (su moneda original
+    hacia la moneda funcional, #2782). Al dividirlo por la tasa de la recepción
+    se obtiene el importe transaccional equivalente, de modo que la valuación,
+    el prorrateo y el GL de la recepción no revalúen el cargo con otra fecha.
     """
     if invoiced_amount is not None:
         return invoiced_amount
