@@ -3146,6 +3146,15 @@ def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cos
         if received_qty <= 0:
             continue
         proportion = received_qty / planned
+        metadata: dict[str, Any] = {}
+        if relation.metadata_json:
+            try:
+                loaded = json.loads(relation.metadata_json)
+                if isinstance(loaded, dict):
+                    metadata = loaded
+            except (TypeError, json.JSONDecodeError):
+                metadata = {}
+        metadata["planned_qty_in_base_uom"] = str(planned)
         replacement = DocumentRelation(
             source_type=relation.source_type,
             source_id=relation.source_id,
@@ -3161,7 +3170,7 @@ def _close_unreceived_landed_cost_relations(receipt: PurchaseReceipt, landed_cos
             amount=(Decimal(str(relation.amount or 0)) * proportion if relation.amount is not None else None),
             relation_type=relation.relation_type,
             status="active",
-            metadata_json=relation.metadata_json,
+            metadata_json=json.dumps(metadata),
         )
         replacement.revision = next_relation_revision(replacement)
         database.session.add(replacement)

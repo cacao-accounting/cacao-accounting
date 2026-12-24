@@ -855,6 +855,25 @@ def _receipt_net_ratios(
     return {key: net_by_landed[key] / gross for key, gross in gross_by_landed.items() if gross}
 
 
+def _shipment_planned_base_qty(relation: DocumentRelation) -> Decimal:
+    """Return the full shipment quantity planned for an OC→ILC relation.
+
+    Partial receipts keep the received quantity in ``qty_in_base_uom`` so the
+    document flow tracks what is still pending; the replacement relation stores
+    the original planned quantity in its metadata for charge proration (#2792).
+    """
+    if relation.metadata_json:
+        try:
+            metadata = json.loads(relation.metadata_json)
+            if isinstance(metadata, dict) and metadata.get("planned_qty_in_base_uom"):
+                planned = _decimal_value(metadata["planned_qty_in_base_uom"])
+                if planned > 0:
+                    return planned
+        except (TypeError, json.JSONDecodeError):
+            pass
+    return _decimal_value(relation.qty_in_base_uom)
+
+
 def _allocate_receipt_shipment_charges(
     document: PurchaseReceipt,
     receipt_items: list[PurchaseReceiptItem],
@@ -881,7 +900,7 @@ def _allocate_receipt_shipment_charges(
             line_id=str(item.id),
             item_id=str(item.item_code),
             description=item.item_name or item.item_code,
-            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            quantity=_shipment_planned_base_qty(relation_by_landed_item[str(item.id)]),
             unit_price=_decimal_value(item.rate),
             gross_amount=_decimal_value(item.amount),
             net_amount=_decimal_value(item.amount) * net_ratios.get(str(item.id), Decimal("1")),
@@ -954,7 +973,7 @@ def _allocate_receipt_shipment_charges(
     for full_allocation in planned_result.allocations:
         item_id = str(full_allocation.item_line_id)
         shipment_relation = relation_by_landed_item[item_id]
-        planned_qty = _decimal_value(shipment_relation.qty_in_base_uom)
+        planned_qty = _shipment_planned_base_qty(shipment_relation)
         current_rows = current_by_landed_item.get(item_id, [])
         current_qty = sum((_decimal_value(row.qty_in_base_uom) for row in current_rows), Decimal("0"))
         previous_qty = sum(
@@ -1444,7 +1463,7 @@ def _landed_cost_planned_item_contexts(
             line_id=str(item.id),
             item_id=str(item.item_code),
             description=item.item_name or item.item_code,
-            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            quantity=_shipment_planned_base_qty(relation_by_landed_item[str(item.id)]),
             unit_price=_decimal_value(item.rate) * rate,
             gross_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
             net_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
