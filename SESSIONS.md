@@ -278,3 +278,19 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - La ruta de serie contable retorna abort(404) explicitamente para cortar el acceso a la serie ausente.
 - Las rutas de cash forecast ya usan safe_internal_redirect_path; los tests de seguridad lo verifican. El issue S930 apunta a una llamada que no existe en el codigo actual.
 - Pruebas dirigidas: 143 pytest pasaron; 48 tests JavaScript pasaron. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. Pylint conserva hallazgos preexistentes en modulos grandes y en el bootstrap del script.
+
+
+## Migración de dogfooding (2026-12-24)
+- Dogfooding en Northflank quedó con el esquema desactualizado porque la plataforma no ejecuta la fase
+  `release` del Procfile; el arranque del servidor solo verifica (`permitir_migrar=False`) y aborta.
+- Diagnóstico de solo lectura: base `outdated` en `20260809_0001` con 9 revisiones pendientes; bootstrap completo.
+- Respaldo verificado con `pg_dump` (SHA-256 + `pg_restore --list` OK) antes del DDL, fuera del repositorio.
+- Se aplicaron las 9 revisiones sin tocar datos; el contrato estructural quedó en `partial` por 4 FK
+  faltantes en `petty_cash_expense` y `petty_cash_expense_tax_line` (las migraciones 20261221_0002/0005
+  crearon las columnas sin FK) y por 6 tablas `pos_*` del plugin externo `cacao-pos` nunca cargado en el
+  servidor (solo presente en el venv local; no forma parte del contrato del despliegue).
+- Nueva migración `20261224_0001` agrega las 4 FK (RESTRICT/CASCADE y SET NULL/CASCADE según modelo),
+  idempotente y reversible, con prueba de round-trip, idempotencia y rechazo de huérfanos.
+- Tras aplicar la cadena completa el estado de dogfooding es `current`; el deployment puede arrancar.
+- Pendiente de plataforma: crear en Northflank el Job de migración (Custom process → `release`) y
+  colocarlo en el workflow antes del despliegue, con backup previo; CD deshabilitado por el operador.
