@@ -11,21 +11,22 @@
     <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i class="bi bi-house"></i> {{ _('Inicio') }}</a></li>
     <li class="breadcrumb-item"><a href="{{ url_for('bancos.bancos_') }}" class="link-dark">{{ _('Bancos') }}</a></li>
     <li class="breadcrumb-item"><a href="{{ url_for('bancos.caja_chica_gasto_lista') }}" class="link-dark">{{ _('Gastos de Caja Chica') }}</a></li>
-    <li class="breadcrumb-item active" aria-current="page">{{ _('Nuevo gasto') }}</li>
+    <li class="breadcrumb-item active" aria-current="page">{{ _('Editar gasto') if expense else _('Nuevo gasto') }}</li>
   </ol>
 </nav>
 
 <div class="ca-card">
   <div class="ca-card-header">
-    <h5 class="ca-card-title"><i class="bi bi-receipt-cutoff"></i> {{ _('Nuevo gasto de caja chica') }}</h5>
+    <h5 class="ca-card-title"><i class="bi bi-receipt-cutoff"></i> {{ _('Editar gasto de caja chica') if expense else _('Nuevo gasto de caja chica') }}</h5>
     <div class="d-flex gap-2 flex-wrap">
       <a href="{{ url_for('bancos.caja_chica_gasto_lista') }}" class="btn btn-outline-danger btn-sm">{{ _('Cancelar') }}</a>
-      <button class="btn btn-primary btn-sm" form="form-main" type="submit"><i class="bi bi-floppy me-1"></i>{{ _('Guardar y contabilizar') }}</button>
+      <button class="btn btn-outline-primary btn-sm" form="form-main" type="submit" name="action" value="draft"><i class="bi bi-file-earmark"></i> {{ _('Guardar borrador') }}</button>
+      <button class="btn btn-primary btn-sm" form="form-main" type="submit" name="action" value="post"><i class="bi bi-floppy me-1"></i>{{ _('Guardar y contabilizar') }}</button>
     </div>
   </div>
   <div class="p-3">
     <div class="alert alert-warning py-2 small">
-      <i class="bi bi-exclamation-triangle me-1"></i>{{ _('Este documento generará un asiento contable: Cargo a cuenta de gasto (Deudora) / Abono a la cuenta de Caja Chica (Acreedora). ') }}
+      <i class="bi bi-exclamation-triangle me-1"></i>{{ _('Al contabilizar, este documento generará un asiento contable: Cargo a cuenta de gasto (Deudora) / Abono a la cuenta de Caja Chica (Acreedora). Mientras permanezca en borrador no afecta la caja ni el libro contable.') }}
     </div>
   </div>
   <form method="post" id="form-main" class="row g-3 p-3">
@@ -39,8 +40,8 @@
           label=_("Compañía"),
           preload=True,
           required=True,
-          initial_value_expr="''",
-          initial_label_expr="''",
+          initial_value=form_state.company if form_state is defined else '',
+          initial_label=form_state.company if form_state is defined else '',
           on_select="function(opt){ document.dispatchEvent(new CustomEvent('company-selected', {detail: opt})); }"
       ) }}
     </div>
@@ -55,7 +56,9 @@
           required_filters=["company", "entity_type"],
           auto_select_default=True,
           load_on_filter_change=True,
-          default_after_ms=1500
+          default_after_ms=1500,
+          initial_value=form_state.naming_series_id if form_state is defined else '',
+          initial_label=form_state.naming_series_id if form_state is defined else ''
       ) }}
     </div>
     <div class="col-md-4">
@@ -68,6 +71,8 @@
           filter_sources=["#company"],
           required_filters=["company"],
           required=True,
+          initial_value=form_state.petty_cash_id if form_state is defined else '',
+          initial_label=form_state.petty_cash_id if form_state is defined else '',
           on_select="function(opt){ var el = document.getElementById('pc_currency'); if (el) el.value = opt.currency || ''; document.dispatchEvent(new CustomEvent('fund-selected', {detail: opt})); }",
           on_clear="function(){ var el = document.getElementById('pc_currency'); if (el) el.value = ''; var amount = document.getElementById('amount'); if (amount) amount.step = '0.01'; }"
       ) }}
@@ -77,12 +82,20 @@
       <input class="form-control form-control-sm" type="text" id="pc_currency" readonly>
     </div>
     <div class="col-md-4">
+      <label class="form-label" for="transaction_currency">{{ _('Moneda del gasto') }}</label>
+      {{ form.transaction_currency(class="form-select form-select-sm", id="transaction_currency") }}
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="exchange_rate">{{ _('Tasa de cambio') }}</label>
+      <input class="form-control form-control-sm" type="number" step="0.000000001" min="0" name="exchange_rate" id="exchange_rate" value="{{ form.exchange_rate.data or request.form.get('exchange_rate', '') }}" placeholder="{{ _('Automática si se deja vacía') }}">
+    </div>
+    <div class="col-md-4">
       <label class="form-label" for="posting_date">{{ _('Fecha') }}</label>
       <input class="form-control form-control-sm" type="date" name="posting_date" id="posting_date" value="{{ form.posting_date.data or '' }}">
     </div>
     <div class="col-md-4">
       <label class="form-label" for="beneficiary">{{ _('Beneficiario / Proveedor') }}</label>
-      {{ form.beneficiary(class="form-control form-control-sm", id="beneficiary", readonly=(request.args.get('voucher_id') or request.form.get('voucher_id'))) }}
+      {{ form.beneficiary(class="form-control form-control-sm", id="beneficiary", readonly=(request.args.get('voucher_id') or request.form.get('voucher_id') or (expense.voucher_id if expense else ''))) }}
     </div>
     <div class="col-md-4">
       <label class="form-label" for="expense_account_code">{{ _('Cuenta de gasto') }} <span class="text-danger">*</span></label>
@@ -93,7 +106,9 @@
           filters={"company": {"selector": "#company"}, "account_type": "expense"},
           filter_sources=["#company"],
           required_filters=["company"],
-          required=True
+          required=True,
+          initial_value=form_state.expense_account_code if form_state is defined else '',
+          initial_label=form_state.expense_account_code if form_state is defined else ''
       ) }}
     </div>
     <div class="col-md-8">
@@ -105,6 +120,38 @@
       <input class="form-control form-control-sm" type="number" step="{{ amount_step }}" min="0" name="amount" id="amount" value="{{ form.amount.data or '' }}" required>
     </div>
     <div class="col-md-4">
+      <label class="form-label" for="withholding_rule_id">{{ _('Retención') }}</label>
+      {{ form.withholding_rule_id(class="form-select form-select-sm", id="withholding_rule_id") }}
+    </div>
+    <div class="col-12">
+      <label class="form-label">{{ _('Líneas fiscales') }}</label>
+      <div class="table-responsive">
+        <table class="ca-table">
+          <caption class="visually-hidden">{{ _('Líneas fiscales') }}</caption>
+          <thead><tr><th scope="col">{{ _('Concepto') }}</th><th scope="col">{{ _('Base') }}</th><th scope="col">{{ _('Tasa') }}</th><th scope="col">{{ _('Cuenta') }}</th><th scope="col">{{ _('IVA incluido') }}</th><th scope="col">{{ _('Exento') }}</th></tr></thead>
+          <tbody>
+            {% for index in range(3) %}
+            {% set tax = tax_lines[index] if tax_lines and index < tax_lines|length else none %}
+            {% set tax_concept_value = request.form.get('tax_concept_' ~ index) if request.method == 'POST' else ((tax.concept if tax else '')) %}
+            {% set tax_base_value = request.form.get('tax_base_' ~ index) if request.method == 'POST' else ((tax.base_amount if tax else '')) %}
+            {% set tax_rate_value = request.form.get('tax_rate_' ~ index) if request.method == 'POST' else ((tax.rate if tax else '')) %}
+            {% set tax_account_value = request.form.get('tax_account_' ~ index) if request.method == 'POST' else ((tax.account_id if tax else '')) %}
+            {% set tax_included_checked = request.form.get('tax_included_' ~ index) if request.method == 'POST' else ((tax.is_included if tax else false)) %}
+            {% set tax_exempt_checked = request.form.get('tax_exempt_' ~ index) if request.method == 'POST' else ((tax.is_exempt if tax else false)) %}
+            <tr>
+              <td><input class="form-control form-control-sm" name="tax_concept_{{ index }}" value="{{ tax_concept_value }}"></td>
+              <td><input class="form-control form-control-sm" type="number" step="0.01" min="0" name="tax_base_{{ index }}" value="{{ tax_base_value }}"></td>
+              <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" name="tax_rate_{{ index }}" value="{{ tax_rate_value }}"></td>
+              <td><input class="form-control form-control-sm" name="tax_account_{{ index }}" value="{{ tax_account_value }}" placeholder="{{ _('Código de cuenta') }}"></td>
+              <td class="text-center"><input class="form-check-input" type="checkbox" name="tax_included_{{ index }}" value="1" {% if tax_included_checked %}checked{% endif %}></td>
+              <td class="text-center"><input class="form-check-input" type="checkbox" name="tax_exempt_{{ index }}" value="1" {% if tax_exempt_checked %}checked{% endif %}></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="col-md-4">
       <label class="form-label" for="cost_center_code">{{ _('Centro de costo') }} <span class="text-danger">*</span></label>
       {{ tf_macros.smart_select(
           doctype="cost_center",
@@ -113,7 +160,9 @@
           filters={"company": {"selector": "#company"}},
           filter_sources=["#company"],
           required_filters=["company"],
-          required=True
+          required=True,
+          initial_value=form_state.cost_center_code if form_state is defined else '',
+          initial_label=form_state.cost_center_code if form_state is defined else ''
       ) }}
     </div>
     <div class="col-md-4">
@@ -124,7 +173,9 @@
           label=_("Unidad de negocio"),
           filters={"company": {"selector": "#company"}},
           filter_sources=["#company"],
-          required_filters=["company"]
+          required_filters=["company"],
+          initial_value=form_state.unit_code if form_state is defined else '',
+          initial_label=form_state.unit_code if form_state is defined else ''
       ) }}
     </div>
     <div class="col-md-4">
@@ -135,14 +186,16 @@
           label=_("Proyecto"),
           filters={"company": {"selector": "#company"}},
           filter_sources=["#company"],
-          required_filters=["company"]
+          required_filters=["company"],
+          initial_value=form_state.project_code if form_state is defined else '',
+          initial_label=form_state.project_code if form_state is defined else ''
       ) }}
     </div>
     <div class="col-12">
       <label class="form-label" for="remarks">{{ _('Observaciones') }}</label>
       {{ form.remarks(class="form-control form-control-sm", id="remarks", rows=3) }}
       <label class="form-label" for="overdraft_reason">{{ _('Justificación de sobregiro') }}</label>
-      <textarea class="form-control form-control-sm" id="overdraft_reason" name="overdraft_reason" rows="2" placeholder="{{ _('Requerida solo si el gasto excede el efectivo disponible') }}">{{ request.form.get('overdraft_reason', '') }}</textarea>
+      <textarea class="form-control form-control-sm" id="overdraft_reason" name="overdraft_reason" rows="2" placeholder="{{ _('Requerida solo si el gasto excede el efectivo disponible') }}">{{ request.form.get('overdraft_reason', expense.overdraft_reason if expense else '') }}</textarea>
     </div>
   </form>
 </div>

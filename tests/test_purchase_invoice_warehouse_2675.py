@@ -10,12 +10,15 @@ from cacao_accounting.database import (
     Accounts,
     ARAPLedgerEntry,
     CompanyParty,
+    DocumentRelation,
+    GLEntry,
     Item,
     LandedCostAllocation,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseMatchingConfig,
+    PurchaseReceipt,
     StockBin,
     StockValuationLayer,
     Tax,
@@ -161,6 +164,7 @@ def test_direct_purchase_invoice_capitalizable_tax_posts_with_selected_warehouse
 
         config = _purchase_invoice_transaction_config(items=[], uoms=[], company_id="cacao")
     assert config["showLineWarehouse"] is True
+    assert config["singleSourceDocumentTypes"] == []
     assert config["columns"][0]["searchSelect"] is True
     assert config["warehouses"] == [{"code": values["warehouse_code"], "name": values["warehouse_name"]}]
     warehouse_catalog = client.get("/api/search-select?doctype=warehouse&company=cacao&limit=50")
@@ -227,3 +231,80 @@ def test_direct_purchase_invoice_capitalizable_tax_posts_with_selected_warehouse
             ).scalar_one_or_none()
             is None
         )
+
+
+def test_purchase_invoice_accepts_receipt_sources_from_several_receipts(entorno_contable_aislado):
+    """Multiple receipt sources are accepted; per-line matching validates each one."""
+    from datetime import date
+
+    from cacao_accounting.compras.services import _validate_invoice_quantities_against_receipt
+
+    app = entorno_contable_aislado.app
+    values = _prepare_invoice_test(app)
+    suffix = uuid4().hex[:8]
+    with app.app_context():
+        invoice = PurchaseInvoice(
+            company="cacao",
+            document_type="purchase_invoice",
+            document_no=f"MULTI-PI-{suffix}",
+            supplier_invoice_no=f"MULTI-PI-{suffix}",
+            supplier_id=values["supplier_id"],
+            posting_date=date(2026, 5, 15),
+            docstatus=0,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        receipts = [
+            PurchaseReceipt(
+                company="cacao",
+                document_no=f"MULTI-PR-{suffix}-{index}",
+                supplier_id=values["supplier_id"],
+                posting_date=date(2026, 5, 14),
+                docstatus=1,
+                transaction_currency="NIO",
+                base_currency="NIO",
+                exchange_rate=Decimal("1"),
+            )
+            for index in range(2)
+        ]
+        database.session.add_all([invoice, *receipts])
+        database.session.flush()
+        invoice_lines = [
+            PurchaseInvoiceItem(
+                purchase_invoice_id=invoice.id,
+                item_code=values["item_code"],
+                item_name=values["item_name"],
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom=values["item_uom"],
+                rate=Decimal("10"),
+                amount=Decimal("10"),
+                base_amount=Decimal("10"),
+                base_rate=Decimal("10"),
+            )
+            for _index in range(2)
+        ]
+        database.session.add_all(invoice_lines)
+        database.session.flush()
+        for index, (receipt, invoice_line) in enumerate(zip(receipts, invoice_lines, strict=True)):
+            database.session.add(
+                DocumentRelation(
+                    company="cacao",
+                    source_type="purchase_receipt",
+                    source_id=receipt.id,
+                    source_item_id=f"receipt-line-{index}",
+                    target_type="purchase_invoice",
+                    target_id=invoice.id,
+                    target_item_id=invoice_line.id,
+                    qty=Decimal("1"),
+                    relation_type="billing",
+                    status="active",
+                )
+            )
+        database.session.flush()
+
+        _validate_invoice_quantities_against_receipt(invoice.id)
+
+        assert invoice.docstatus == 0
+        assert database.session.query(GLEntry).filter_by(voucher_id=invoice.id).count() == 0

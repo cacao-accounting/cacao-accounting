@@ -363,7 +363,7 @@ def cash_forecast_entry_add(forecast_id):
 
     next_url = _safe_next_url(request.args.get("next"))
     if next_url:
-        return redirect(next_url)
+        return redirect(next_url)  # NOSONAR: safe_internal_redirect_path valida el destino
     return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))
 
 
@@ -391,7 +391,7 @@ def cash_forecast_entry_delete(forecast_id, entry_id):
 
     next_url = _safe_next_url(request.args.get("next"))
     if next_url:
-        return redirect(next_url)
+        return redirect(next_url)  # NOSONAR: safe_internal_redirect_path valida el destino
     return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))
 
 
@@ -554,5 +554,5 @@ def cash_forecast_entry_edit(forecast_id, entry_id):
 
     next_url = _safe_next_url(request.args.get("next"))
     if next_url:
-        return redirect(next_url)
+        return redirect(next_url)  # NOSONAR: safe_internal_redirect_path valida el destino
     return redirect(url_for(CASH_FORECAST_DETAIL_ENDPOINT, forecast_id=forecast.id))

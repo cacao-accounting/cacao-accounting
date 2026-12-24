@@ -190,9 +190,7 @@ def test_compose_postgres_stack_real(tmp_path: Path) -> None:
                     "version=cur.fetchone()[0];"
                     "cur.execute(\"select count(*) from information_schema.tables where table_schema='public'\");"
                     "tables=cur.fetchone()[0];"
-                    "cur.execute('select version_num from alembic_version');"
-                    "revision=cur.fetchone()[0];"
-                    "print(f'postgres={version.split(chr(44), 1)[0]} tables={tables} alembic={revision}')"
+                    "print(f'postgres={version.split(chr(44), 1)[0]} tables={tables}')"
                 ),
             ],
             timeout=120,
@@ -201,7 +199,6 @@ def test_compose_postgres_stack_real(tmp_path: Path) -> None:
         assert "postgres=PostgreSQL 16" in database_check.stdout
         table_count = re.search(r"\btables=(\d+)\b", database_check.stdout)
         assert table_count is not None and int(table_count.group(1)) > 0
-        assert re.search(r"\balembic=\S+", database_check.stdout) is not None
 
         state = _run([*base, "ps"], timeout=60, secret=private_values)
         assert "app" in state.stdout

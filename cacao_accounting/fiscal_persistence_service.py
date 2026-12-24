@@ -203,12 +203,15 @@ def persist_document_fiscal_snapshot(
         category_subtotals=category_subtotals,
     )
     canonical_lines = _fiscal_result_line_payloads(result, lines_payload)
+    gross_subtotal = subtotal
+    if any(line.included_in_price for line in result.tax_lines):
+        subtotal = result.net_goods_total
     summary_payload["subtotal"] = str(subtotal)
     summary_payload["document_tax_total"] = str(result.document_tax_total)
     summary_payload["capitalizable_tax_total"] = str(result.capitalizable_tax_total)
     summary_payload["separate_tax_total"] = str(result.separate_tax_total)
     summary_payload["withholding_total"] = str(result.withholding_total)
-    summary_payload["grand_total"] = str(subtotal + fiscal_document_payable_delta(result))
+    summary_payload["grand_total"] = str(gross_subtotal + fiscal_document_payable_delta(result))
     _delete_document_fiscal_snapshot(document_type=document_type, document_id=document_id)
     summary_row = _build_document_tax_summary(
         company=company,
@@ -333,9 +336,14 @@ def _snapshot_calculation_context(
 ) -> Any:
     """Construye el contexto mínimo que consume el motor fiscal."""
     from cacao_accounting.accounting_engine.common.context import AccountingReferences, CalculationContext
-    from cacao_accounting.fiscal_resolution_service import company_country, normalize_applies_to
+    from cacao_accounting.fiscal_resolution_service import (
+        company_country,
+        fiscal_rounding_policy,
+        normalize_applies_to,
+    )
 
     posting_date = getattr(document, "posting_date", None) or _snapshot_posting_date()
+    effective_currency = currency or _snapshot_company_currency(company)
     return CalculationContext(
         company_id=company,
         document_type=effective_type,
@@ -345,10 +353,11 @@ def _snapshot_calculation_context(
         posting_date=posting_date,
         party_type=_snapshot_party_type(document, direction),
         party_id=str(getattr(document, "party_id", None) or getattr(document, "supplier_id", None) or ""),
-        currency=currency or _snapshot_company_currency(company),
+        currency=effective_currency,
         company_currency=_snapshot_company_currency(company),
         items=_snapshot_item_contexts(subtotal, category_subtotals, rules),
         tax_rules=rules,
+        rounding_policy=fiscal_rounding_policy(effective_currency),
         references=AccountingReferences(country=company_country(company)),
     )
 
@@ -742,7 +751,9 @@ def _document_tax_context_from_row(
 
 
 def _document_tax_line_rule_id(line_payload: dict[str, Any]) -> str | None:
-    return str(line_payload.get("source_rule_id") or line_payload.get("rule_id") or "").strip() or None
+    """Respeta la longitud de `DocumentTaxLine.rule_id` (String(26)) en PostgreSQL."""
+    rule_id = str(line_payload.get("source_rule_id") or line_payload.get("rule_id") or "").strip()
+    return rule_id[:26] or None
 
 
 def document_item_category_subtotals(items: Iterable[Any]) -> dict[str, Decimal]:
@@ -857,7 +868,7 @@ def _tax_rule_snapshot(tax_rule: TaxRule) -> dict[str, Any]:
         "sequence": int(tax_rule.sequence or 0),
         "accounting_treatment": tax_rule.accounting_treatment,
         "recognition_event": tax_rule.recognition_event,
-        "affects_inventory": bool(tax_rule.affects_inventory or tax_rule.affects_cost),
+        "affects_inventory": bool(tax_rule.affects_inventory),
         "affects_document_total": bool(tax_rule.affects_document_total),
         "affects_settlement": bool(tax_rule.affects_settlement),
         "included_in_price": bool(getattr(tax_rule, "included_in_price", False)),

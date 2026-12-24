@@ -22,12 +22,14 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     CompanyDefaultAccount,
+    CompanyParty,
     DocumentRelation,
     GLEntry,
     Item,
     Party,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseInvoiceReceiptAllocation,
     PurchaseMatchingConfig,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -42,7 +44,13 @@ from cacao_accounting.database import (
 )
 
 
-def _approved_receipt_flow(environment, *, suffix: str) -> dict[str, str]:
+def _approved_receipt_flow(
+    environment,
+    *,
+    suffix: str,
+    matching_type: str = "3-way",
+    require_purchase_order: bool = True,
+) -> dict[str, str]:
     """Crea una OC con su recepción aprobada y devuelve los identificadores."""
     app = environment.app
     company = "cacao"
@@ -60,9 +68,9 @@ def _approved_receipt_flow(environment, *, suffix: str) -> dict[str, str]:
         if matching is None:
             matching = PurchaseMatchingConfig(company=company)
             database.session.add(matching)
-        matching.matching_type = "3-way"
+        matching.matching_type = matching_type
         matching.auto_reconcile = True
-        matching.require_purchase_order = True
+        matching.require_purchase_order = require_purchase_order
         matching.bridge_account_required = False
         defaults = database.session.execute(database.select(CompanyDefaultAccount).filter_by(company=company)).scalar_one()
         bridge = database.session.execute(
@@ -355,3 +363,174 @@ def test_aprueba_factura_de_recepcion_sin_reescribir_conciliacion(request, envir
         assert source_invoice is not None
         assert source_invoice.outstanding_amount == Decimal("40")
         assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("-10.0000")
+
+
+def test_factura_vacia_desde_una_recepcion_liquida_grni_por_relacion_de_linea(entorno_contable_sqlite_persistente):
+    """A single line-linked receipt must still clear GRNI when invoice header is empty."""
+    environment = entorno_contable_sqlite_persistente
+    app = environment.app
+    app.config["MODO_ESCRITORIO"] = True
+    suffix = uuid4().hex[:8].upper()
+    ids = _approved_receipt_flow(environment, suffix=suffix)
+    with app.app_context():
+        supplier_settings = database.session.execute(
+            database.select(CompanyParty).filter_by(company=ids["company"], party_id=ids["supplier_id"])
+        ).scalar_one()
+        supplier_settings.allow_purchase_invoice_without_order = True
+        supplier_settings.allow_purchase_invoice_without_receipt = True
+        matching_config = database.session.execute(
+            database.select(PurchaseMatchingConfig).filter_by(company=ids["company"])
+        ).scalar_one()
+        matching_config.require_purchase_order = False
+        database.session.commit()
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = ids["user_id"]
+        session["_auth_version"] = ids["auth_version"]
+        session["_fresh"] = True
+
+    received = client.post(f"/buying/purchase-receipt/{ids['receipt_id']}/submit", follow_redirects=True)
+    assert received.status_code == 200
+    created = client.post(
+        "/buying/purchase-invoice/new",
+        data={
+            "company": ids["company"],
+            "supplier_id": ids["supplier_id"],
+            "supplier_invoice_no": f"FAC-MULTI-GUARD-{suffix}",
+            "posting_date": "2026-05-12",
+            "transaction_currency": "NIO",
+            "document_type": "purchase_invoice",
+            "item_code_0": ids["item_code"],
+            "item_name_0": ids["item_name"],
+            "qty_0": "5",
+            "uom_0": ids["item_uom"],
+            "rate_0": "10",
+            "amount_0": "50",
+            "source_type_0": "purchase_receipt",
+            "source_id_0": ids["receipt_id"],
+            "source_item_id_0": ids["receipt_line_id"],
+        },
+        follow_redirects=True,
+    )
+    assert created.status_code == 200
+    with app.app_context():
+        invoice = database.session.execute(
+            database.select(PurchaseInvoice).filter_by(supplier_invoice_no=f"FAC-MULTI-GUARD-{suffix}")
+        ).scalar_one()
+        invoice_id = str(invoice.id)
+        assert invoice.purchase_receipt_id is None
+
+    submitted = client.post(f"/buying/purchase-invoice/{invoice_id}/submit", follow_redirects=True)
+    assert submitted.status_code == 200
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert invoice is not None and invoice.docstatus == 1, submitted.get_data(as_text=True)[-1000:]
+        allocations = database.session.scalars(
+            database.select(PurchaseInvoiceReceiptAllocation).where(
+                PurchaseInvoiceReceiptAllocation.status == "active",
+                PurchaseInvoiceReceiptAllocation.invoice_item_id.in_(
+                    database.select(PurchaseInvoiceItem.id).filter_by(purchase_invoice_id=invoice_id)
+                ),
+            )
+        ).all()
+        assert len(allocations) == 1
+        assert allocations[0].receipt_item_id == ids["receipt_line_id"]
+        assert allocations[0].receipt_amount == Decimal("50.0000")
+
+        defaults = database.session.execute(
+            database.select(CompanyDefaultAccount).filter_by(company=ids["company"])
+        ).scalar_one()
+        assert defaults.bridge_account_id is not None
+        receipt_and_invoice = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.account_id == defaults.bridge_account_id,
+                GLEntry.voucher_id.in_([ids["receipt_id"], invoice_id]),
+                GLEntry.is_cancelled.is_(False),
+            )
+        ).all()
+        assert sum((entry.debit - entry.credit for entry in receipt_and_invoice), Decimal("0")) == Decimal("0")
+
+
+@pytest.mark.parametrize("desktop_mode", [True, False], ids=["desktop", "cloud"])
+# pylint: disable=too-many-locals
+def test_aprueba_factura_de_recepcion_2way_con_bodega_heredada(request, desktop_mode):
+    """A 2-way match accepts the receipt warehouse when the PO line is unspecified."""
+    environment = request.getfixturevalue("entorno_contable_sqlite_persistente")
+    app = environment.app
+    app.config["MODO_ESCRITORIO"] = desktop_mode
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    suffix = uuid4().hex[:8].upper()
+    ids = _approved_receipt_flow(
+        environment,
+        suffix=suffix,
+        matching_type="2-way",
+        require_purchase_order=False,
+    )
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = ids["user_id"]
+        session["_auth_version"] = ids["auth_version"]
+        session["_fresh"] = True
+
+    received = client.post(f"/buying/purchase-receipt/{ids['receipt_id']}/submit", follow_redirects=True)
+    assert received.status_code == 200
+    with app.app_context():
+        receipt = database.session.get(PurchaseReceipt, ids["receipt_id"])
+        order_line = database.session.get(PurchaseOrderItem, ids["order_line_id"])
+        assert receipt is not None and receipt.docstatus == 1
+        assert order_line is not None and order_line.warehouse is None
+
+    invoice_marker = f"FAC-2616-2WAY-{suffix}"
+    created = client.post(
+        f"/buying/purchase-invoice/new?from_receipt={ids['receipt_id']}",
+        data={
+            "from_receipt": ids["receipt_id"],
+            "company": ids["company"],
+            "supplier_id": ids["supplier_id"],
+            "supplier_invoice_no": invoice_marker,
+            "posting_date": "2026-05-12",
+            "transaction_currency": "NIO",
+            "document_type": "purchase_invoice",
+            "item_code_0": ids["item_code"],
+            "item_name_0": ids["item_name"],
+            "qty_0": "5",
+            "uom_0": ids["item_uom"],
+            "rate_0": "10",
+            "amount_0": "50",
+            "source_type_0": "purchase_receipt",
+            "source_id_0": ids["receipt_id"],
+            "source_item_id_0": ids["receipt_line_id"],
+        },
+        follow_redirects=True,
+    )
+    assert created.status_code == 200
+    assert "Factura de compra creada correctamente." in created.get_data(as_text=True)
+
+    with app.app_context():
+        invoice = database.session.execute(
+            database.select(PurchaseInvoice).filter_by(supplier_invoice_no=invoice_marker)
+        ).scalar_one()
+        invoice_id = invoice.id
+        invoice_line = database.session.execute(
+            database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=invoice_id, is_superseded=False)
+        ).scalar_one()
+        assert invoice_line.warehouse == ids["warehouse_code"]
+
+    submitted = client.post(f"/buying/purchase-invoice/{invoice_id}/submit", follow_redirects=True)
+    assert submitted.status_code == 200
+    body = submitted.get_data(as_text=True)
+    assert "Factura de compra aprobada y contabilizada." in body
+    assert "No existe" not in body
+    assert "Los datos financieros posteados son inmutables" not in body
+
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        assert invoice is not None and invoice.docstatus == 1
+        reconciliation = database.session.execute(
+            database.select(PurchaseReconciliation).filter_by(purchase_invoice_id=invoice_id)
+        ).scalar_one()
+        assert reconciliation.matching_type == "2-way"
+        assert reconciliation.purchase_receipt_id is None
+        assert reconciliation.status == "reconciled"
+        assert reconciliation.matched_amount == Decimal("50.0000")

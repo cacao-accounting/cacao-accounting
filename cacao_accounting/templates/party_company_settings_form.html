@@ -22,6 +22,8 @@
         default_tax_rule_label: "",
         tax_template_id: "",
         tax_template_label: "",
+        payment_terms_id: "",
+        payment_terms_label: "",
         allow_purchase_invoice_without_order: false,
         allow_purchase_invoice_without_receipt: false
       };
@@ -61,6 +63,7 @@
               <th>{{ _('Condiciones de pago') }}</th>
               <th>{% if party_role == "supplier" %}{{ _('Retención al pagar') }}{% else %}{{ _('Regla Fiscal') }}{% endif %}</th>
               <th>{{ _('Plantilla de impuestos') }}</th>
+              <th>{{ _('Condiciones de pago') }}</th>
               {% if party_role == "supplier" %}
               <th>{{ _('Sin OC') }}</th>
               <th>{{ _('Sin recibo') }}</th>
@@ -360,6 +363,14 @@
                       <div class="ca-smart-select-state text-danger" x-show="error" x-text="error"></div>
                     </div>
                   </div>
+                </td>
+                <td style="min-width: 14rem;">
+                  <select class="form-select form-select-sm" name="payment_terms_id" x-model="row.payment_terms_id">
+                    <option value="">{{ _('Sin condiciones') }}</option>
+                    {% for terms in payment_terms %}
+                    <option value="{{ terms.id }}">{{ terms.name }}</option>
+                    {% endfor %}
+                  </select>
                 </td>
                 {% if party_role == "supplier" %}
                 <td class="align-middle text-center">

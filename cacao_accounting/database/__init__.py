@@ -2227,6 +2227,8 @@ class PurchaseOrderItem(database.Model, BaseTabla):  # type: ignore[name-defined
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     received_qty = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
     billed_qty = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
     warehouse = database.Column(
@@ -2667,6 +2669,8 @@ class PurchaseReceiptItem(database.Model, BaseTabla):  # type: ignore[name-defin
     rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     warehouse = database.Column(
         database.String(20), database.ForeignKey(WAREHOUSE_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2802,6 +2806,8 @@ class PurchaseInvoiceItem(database.Model, BaseTabla):  # type: ignore[name-defin
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_rate = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    discount_percentage = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    discount_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
     expense_account_id = database.Column(
         database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
     )
@@ -2922,8 +2928,18 @@ class ImportLandedCostCharge(database.Model, BaseTabla):  # type: ignore[name-de
     )
     concept = database.Column(database.String(200), nullable=False)
     charge_type = database.Column(database.String(30), nullable=False, default="charge")
+    currency = database.Column(
+        database.String(10),
+        database.ForeignKey(CURRENCY_CODE, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+        index=True,
+    )
     amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=False)
     base_amount = database.Column(ExactNumeric(precision=24, scale=8), nullable=True)
+    exchange_rate = database.Column(ExactNumeric(precision=20, scale=9), nullable=True)
+    exchange_rate_pair = database.Column(database.String(21), nullable=True)
+    exchange_rate_date = database.Column(database.Date(), nullable=True)
+    exchange_rate_source = database.Column(database.String(30), nullable=True)
     allocation_method = database.Column(database.String(30), nullable=True)
     accounting_treatment = database.Column(database.String(50), nullable=False, default="capitalizable_inventory_cost")
     account_id = database.Column(
@@ -2985,6 +3001,38 @@ class ImportLandedCostChargeClosure(database.Model, DocBase):  # type: ignore[na
     def document_type(self) -> str:
         """The closure belongs to the import landed cost document family."""
         return "import_landed_cost"
+
+
+class ImportLandedCostAdministrativeClosure(database.Model, DocBase):  # type: ignore[name-defined]
+    """Auditable administrative closure of an import landed-cost shipment."""
+
+    __tablename__ = "import_landed_cost_administrative_closure"
+    __table_args__ = (
+        database.UniqueConstraint(
+            "import_landed_cost_id",
+            name="uq_ilc_admin_closure_shipment",
+        ),
+        database.CheckConstraint(
+            "docstatus IN (0, 1, 2)",
+            name="ck_import_landed_cost_administrative_closure_docstatus_vocab",
+        ),
+    )
+    import_landed_cost_id = database.Column(
+        database.String(26),
+        database.ForeignKey(_IMPORT_LANDED_COST_ID_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=False,
+        index=True,
+    )
+    reason = database.Column(database.Text(), nullable=False)
+    confirmed_no_obligation = database.Column(database.Boolean(), nullable=False, default=False)
+    obligations_snapshot = database.Column(database.Text(), nullable=False)
+    approved_by = database.Column(database.String(26), nullable=True)
+    closure_ids = database.Column(database.Text(), nullable=True)
+
+    @property
+    def document_type(self) -> str:
+        """The administrative closure has its own audit document type."""
+        return "import_landed_cost_administrative_closure"
 
 
 # <---------------------------------------------------------------------------------------------> #
@@ -3576,6 +3624,16 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
     concept = database.Column(database.String(255), nullable=False)
     expense_account_code = database.Column(database.String(50), nullable=False)
     amount = database.Column(ExactNumeric(20, 8), nullable=False, default=0)
+    # Retenciones del gasto: base bruta, impuesto retenido y efectivo neto.
+    taxable_base = database.Column(ExactNumeric(24, 8), nullable=True)
+    withholding_amount = database.Column(ExactNumeric(24, 8), nullable=True, default=0)
+    net_cash_amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    withholding_account_id = database.Column(
+        database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
+    )
+    withholding_tax_rule_id = database.Column(
+        database.String(26), database.ForeignKey("tax_rule.id", ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
+    )
     cost_center_code = database.Column(database.String(10), nullable=True)
     unit_code = database.Column(
         database.String(10), database.ForeignKey(_UNIT_CODE_FK, ondelete=FK_RESTRICT, onupdate=FK_CASCADE), nullable=True
@@ -3601,6 +3659,30 @@ class PettyCashExpense(database.Model, DocBase):  # type: ignore[name-defined]
         nullable=True,
         index=True,
     )
+
+
+class PettyCashExpenseTaxLine(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Línea fiscal de un gasto de caja chica (IVA, exenta o retención)."""
+
+    __tablename__ = "petty_cash_expense_tax_line"
+    expense_id = database.Column(
+        database.String(26),
+        database.ForeignKey("petty_cash_expense.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    tax_rule_id = database.Column(
+        database.String(26), database.ForeignKey("tax_rule.id", ondelete="SET NULL", onupdate="CASCADE"), nullable=True
+    )
+    concept = database.Column(database.String(100), nullable=False)
+    base_amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    rate = database.Column(ExactNumeric(20, 9), nullable=True)
+    amount = database.Column(ExactNumeric(24, 8), nullable=True)
+    account_id = database.Column(
+        database.String(26), database.ForeignKey(ACCOUNT_ID, ondelete="RESTRICT", onupdate="CASCADE"), nullable=True
+    )
+    is_included = database.Column(database.Boolean(), default=False, nullable=False)
+    is_exempt = database.Column(database.Boolean(), default=False, nullable=False)
 
 
 class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-defined]
@@ -3634,6 +3716,24 @@ class PettyCashReconciliation(database.Model, DocBase):  # type: ignore[name-def
     reconciled_by = database.Column(
         database.String(26), database.ForeignKey(USER_ID, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
     )
+
+
+class PettyCashReconciliationDenomination(database.Model, BaseTabla):  # type: ignore[name-defined]
+    """Detalle de billetes y monedas contados en un arqueo de caja chica."""
+
+    __tablename__ = "petty_cash_reconciliation_denomination"
+    __table_args__ = (
+        database.UniqueConstraint("reconciliation_id", "denomination", name="uq_petty_cash_reconciliation_denomination"),
+    )
+    reconciliation_id = database.Column(
+        database.String(26),
+        database.ForeignKey("petty_cash_reconciliation.id", ondelete="CASCADE", onupdate="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    denomination = database.Column(ExactNumeric(20, 8), nullable=True)
+    quantity = database.Column(database.Integer(), nullable=False, default=0)
+    amount = database.Column(ExactNumeric(24, 8), nullable=True)
 
 
 class PettyCashReplenishment(database.Model, DocBase):  # type: ignore[name-defined]

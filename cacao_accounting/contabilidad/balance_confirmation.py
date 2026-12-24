@@ -496,6 +496,8 @@ def create_balance_confirmation(
 
     # Generar document_no único: el ID completo evita la colisión del prefijo
     # temporal de los ULID generados consecutivamente (#1703).
+    creation_ids = database.session.info.setdefault("icfr_balance_confirmation_creation_ids", set())
+    creation_ids.add(str(confirmation.id))
     confirmation.document_no = _balance_confirmation_document_no(confirmation.id)
 
     # Log audit event

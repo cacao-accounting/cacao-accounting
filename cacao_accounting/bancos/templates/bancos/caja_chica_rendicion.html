@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block contenido %}
+{% set lines = draft.lines if draft else [] %}
+{% set rendered_total = lines | sum(attribute='amount') if lines else 0 %}
+{% set remainder = voucher.amount - rendered_total %}
+
+<nav aria-label="{{ _('Ruta de navegación') }}">
+  <ol class="breadcrumb lh-sm">
+    <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark">{{ _("Inicio") }}</a></li>
+    <li class="breadcrumb-item"><a href="{{ url_for('bancos.bancos_') }}" class="link-dark">{{ _("Bancos") }}</a></li>
+    <li class="breadcrumb-item"><a href="{{ url_for('bancos.caja_chica_vale_lista') }}" class="link-dark">{{ _("Vales de Caja Chica") }}</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ voucher.voucher_no or voucher.id }}</li>
+  </ol>
+</nav>
+
+<div class="ca-card p-3">
+  <h5>{{ _("Rendición del vale") }} {{ voucher.voucher_no or voucher.id }}</h5>
+  <div class="row g-2 mb-3">
+    <div class="col-md-3"><strong>{{ _("Importe entregado") }}</strong><br>{{ format_money_with_currency(voucher.amount, vouchers_currency) }}</div>
+    <div class="col-md-3"><strong>{{ _("Total rendido") }}</strong><br>{{ format_money_with_currency(rendered_total, vouchers_currency) }}</div>
+    <div class="col-md-3"><strong>{{ _("Remanente") }}</strong><br>{{ format_money_with_currency(remainder, vouchers_currency) }}</div>
+    <div class="col-md-3"><strong>{{ _("Estado") }}</strong><br>{{ voucher.voucher_status }}</div>
+  </div>
+  {% if voucher.voucher_status != 'entregado' or voucher.expense_id %}
+  <div class="alert alert-warning">{{ _("El vale ya no está disponible para rendición.") }}</div>
+  {% else %}
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-2 mb-3">
+      <div class="col-md-4">
+        <label class="form-label small text-muted mb-1" for="posting_date">{{ _("Fecha") }}</label>
+        <input class="form-control form-control-sm" type="date" name="posting_date" id="posting_date" value="{{ default_posting_date }}">
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="ca-table">
+        <caption class="visually-hidden">{{ _("Líneas de la rendición") }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ _("Cuenta") }}</th>
+            <th scope="col">{{ _("Importe") }}</th>
+            <th scope="col">{{ _("Centro de costo") }}</th>
+            <th scope="col">{{ _("Referencia") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for index in range(5) %}
+          {% set line = lines[index] if index < lines|length else none %}
+          <tr>
+            <td><input class="form-control form-control-sm" name="rendition_account_{{ index }}" value="{{ line.expense_account_code if line else '' }}"></td>
+            <td><input class="form-control form-control-sm" type="number" step="0.01" min="0" name="rendition_amount_{{ index }}" value="{{ '%.2f'|format(line.amount or 0) if line else '' }}"></td>
+            <td><input class="form-control form-control-sm" name="rendition_cost_center_{{ index }}" value="{{ line.cost_center_code if line else '' }}"></td>
+            <td><input class="form-control form-control-sm" name="rendition_remarks_{{ index }}" value="{{ line.remarks or '' if line else '' }}"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if remainder > 0 %}
+    <div class="form-check my-2">
+      <input class="form-check-input" type="checkbox" name="remainder_confirmed" id="remainder_confirmed" {% if draft and draft.remainder_confirmed_by %}checked{% endif %}>
+      <label class="form-check-label" for="remainder_confirmed">{{ _("Confirmo la devolución del remanente a la caja") }}</label>
+    </div>
+    {% endif %}
+    <div class="d-flex gap-2">
+      <button class="btn btn-outline-primary btn-sm" type="submit" name="action" value="save">{{ _("Guardar borrador") }}</button>
+      <button class="btn btn-primary btn-sm" type="submit" name="action" value="post">{{ _("Contabilizar rendición") }}</button>
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('bancos.caja_chica_vale_lista') }}">{{ _("Cancelar") }}</a>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

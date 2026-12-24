@@ -13,6 +13,7 @@
     <li class="breadcrumb-item active" aria-current="page">{{ registro.document_no or registro.id }}</li>
   </ol>
 </nav>
+{% set _status_info = document_status_info('stock_entry', registro) %}
 {% set buttons %}
 {% if registro.docstatus == 0 %}
 <a class="btn btn-sm btn-outline-secondary"
@@ -20,7 +21,6 @@
   <i class="bi bi-pencil-square me-1"></i>{{ _('Editar') }}
 </a>
 {% endif %}
-{% set _status_info = document_status_info('stock_entry', registro) %}
 {% if registro.docstatus in [0, 1] and _status_info.code != 'pending_cancellation' %}
 <form method="post" action="{{ url_for('inventario.inventario_entrada_duplicar', entry_id=registro.id) }}"
   class="d-inline">

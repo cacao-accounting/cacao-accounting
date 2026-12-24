@@ -16,7 +16,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.contabilidad import posting_service
 from cacao_accounting.contabilidad.cancellation_service import _consumed_stock_dependencies
 from cacao_accounting.contabilidad.posting_service import _cancel_stock_movements_if_needed
-from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE, authorized_posting
+from cacao_accounting.internal_control_service import authorized_posting, ledger_cancellation_scope
 from cacao_accounting.database import (
     Batch,
     Currency,
@@ -343,13 +343,9 @@ def test_cancelacion_no_persiste_reversa_si_el_valor_queda_negativo():
         database.session.add(_sle(entry_id=rec_a.id, qty=10, value=1000, batch_id=batch_a))
         database.session.commit()
 
-        token = _LEDGER_CANCELLATION_ACTIVE.set(("Stock Entry", rec_a.id))
-        try:
-            with authorized_posting():
-                with pytest.raises(posting_service.PostingError, match="valor de inventario negativo"):
-                    _cancel_stock_movements_if_needed(rec_a, "cacao", "stock_entry", rec_a.id, date(2026, 5, 2))
-        finally:
-            _LEDGER_CANCELLATION_ACTIVE.reset(token)
+        with ledger_cancellation_scope(("Stock Entry", rec_a.id)), authorized_posting():
+            with pytest.raises(posting_service.PostingError, match="valor de inventario negativo"):
+                _cancel_stock_movements_if_needed(rec_a, "cacao", "stock_entry", rec_a.id, date(2026, 5, 2))
         database.session.rollback()
 
         database.session.expire_all()

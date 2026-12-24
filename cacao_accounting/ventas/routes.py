@@ -23,8 +23,6 @@ from cacao_accounting.database import (
     DeliveryNote,
     DeliveryNoteItem,
     DocumentRelation,
-    Item,
-    ItemUOMConversion,
     Party,
     SalesInvoice,
     SalesInvoiceItem,
@@ -179,41 +177,13 @@ ventas = Blueprint("ventas", __name__, template_folder="templates")
 def _item_catalog_for_transaction_form() -> list[dict[str, Any]]:
     """Catalogo de items con UOM permitidas, factores y trazabilidad.
 
-    #1624: el formulario necesita las UOM comerciales del articulo para no
-    reemplazar una unidad valida por la base conservando la cantidad. Los
-    catalogos que solo enviaban code/name/uom perdian esa informacion.
+    #1624/#2721: el formulario necesita las UOM comerciales del articulo para
+    no reemplazar una unidad valida por la base conservando la cantidad. La
+    fuente unica vive en ``transaction_form_item_catalog``.
     """
-    items = database.session.execute(database.select(Item)).scalars().all()
-    item_codes = [item.code for item in items]
-    conversions = (
-        database.session.execute(database.select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes)))
-        .scalars()
-        .all()
-        if item_codes
-        else []
-    )
-    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
-    for conversion in conversions:
-        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    catalog: list[dict[str, Any]] = []
-    for item in items:
-        factors = {item.default_uom: "1"} if item.default_uom else {}
-        for conversion in conversions_by_item.get(item.code, []):
-            factors[conversion.from_uom] = str(conversion.conversion_factor)
-        catalog.append(
-            {
-                "code": item.code,
-                "name": item.name,
-                "uom": item.default_uom,
-                "allowed_uoms": list(factors),
-                "uom_factors": factors,
-                "has_batch": item.has_batch,
-                "has_serial_no": item.has_serial_no,
-                "has_expiry_date": item.has_expiry_date,
-            }
-        )
-    return catalog
+    return transaction_form_item_catalog()
 
 
 VENTAS_CLIENTE_NUEVO_TEMPLATE = "ventas/cliente_nuevo.html"
@@ -292,18 +262,9 @@ def _delivery_note_catalogs(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Load item, unit, and warehouse selectors for a delivery note."""
     from cacao_accounting.database import Warehouse
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    items = [
-        {
-            "code": item.code,
-            "name": item.name,
-            "uom": item.default_uom,
-            "has_batch": item.has_batch,
-            "has_serial_no": item.has_serial_no,
-            "has_expiry_date": item.has_expiry_date,
-        }
-        for (item,) in database.session.execute(database.select(Item)).all()
-    ]
+    items = transaction_form_item_catalog()
     uoms = [{"code": uom.code, "name": uom.name} for (uom,) in database.session.execute(database.select(UOM)).all()]
     warehouses = [
         {"code": warehouse.code, "name": warehouse.name}
@@ -1119,6 +1080,15 @@ def ventas_cliente_editar(customer_id: str):
     if request.method == "POST":
         exigir_companias_tercero(cliente.id, "sales", request.form.getlist("company"))
         return _handle_cliente_update(cliente, request.form, selected_company, company_choices, formulario, titulo)
+    from cacao_accounting.database import PaymentTerms
+
+    payment_terms = (
+        database.session.execute(
+            database.select(PaymentTerms).where(PaymentTerms.is_active.is_(True)).order_by(PaymentTerms.name)
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
         form=formulario,
@@ -1128,6 +1098,7 @@ def ventas_cliente_editar(customer_id: str):
         company_choices=company_choices,
         selected_company=selected_company,
         company_settings_rows=company_settings_rows,
+        payment_terms=payment_terms,
         company_scope_module="sales",
         company_scope_action="editar",
         group_label=party_group_label(cliente.party_group_id),
@@ -2076,7 +2047,7 @@ def ventas_entrega(note_id):
 def ventas_entrega_editar(note_id: str):
     """Edita una nota de entrega en borrador."""
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_entidades_por_id_razonsocial
-    from cacao_accounting.database import Warehouse
+    from cacao_accounting.database import NamingSeries, Warehouse
     from cacao_accounting.ventas.forms import FormularioEntregaVenta
 
     registro = database.session.get(DeliveryNote, note_id)
@@ -2111,7 +2082,12 @@ def ventas_entrega_editar(note_id: str):
     if request.method == "POST":
         return _handle_delivery_note_edit_post(registro)
 
-    lineas = database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=registro.id)).scalars()
+    lineas = list(
+        database.session.execute(database.select(DeliveryNoteItem).filter_by(delivery_note_id=registro.id)).scalars()
+    )
+    naming_series = database.session.get(NamingSeries, registro.naming_series_id) if registro.naming_series_id else None
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+
     transaction_config = {
         "formKey": _FORMKEY_DELIVERY_NOTE,
         "canEditPrices": is_sales_price_editor(str(current_user.id)),
@@ -2123,11 +2099,14 @@ def ventas_entrega_editar(note_id: str):
         "availableSourceTypes": [{"value": "sales_order", "label": str(_LABEL_ORDEN_VENTA)}],
         "initialHeader": {
             "company": registro.company or "",
-            "currency": registro.transaction_currency or "",
+            "naming_series": registro.naming_series_id or "",
+            "naming_series_label": naming_series.name if naming_series else "",
+            "currency": registro.transaction_currency or company_functional_currency(selected_company) or "",
             "posting_date": str(registro.posting_date or ""),
             "remarks": registro.remarks or "",
             "party": registro.customer_id or "",
             "party_label": registro.customer_name or "",
+            "from_warehouse": next((item.warehouse for item in lineas if item.warehouse), ""),
         },
         "initialLines": [
             {

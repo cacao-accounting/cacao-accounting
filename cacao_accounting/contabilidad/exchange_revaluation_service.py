@@ -415,7 +415,7 @@ class ExchangeRevaluationService:
         reversals: list[GLEntry] = []
         from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE
 
-        cancellation_token = _LEDGER_CANCELLATION_ACTIVE.set((EXCHANGE_REVALUATION_ENTITY_TYPE, run.id))
+        cancellation_token = _LEDGER_CANCELLATION_ACTIVE.set(frozenset({(EXCHANGE_REVALUATION_ENTITY_TYPE, run.id)}))
         try:
             for entry in originals:
                 reversals.append(

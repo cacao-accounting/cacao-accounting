@@ -77,7 +77,7 @@
           </td>
           <td>{{ budget.name }}</td>
           <td>{{ budget.company }}</td>
-          <td>{{ budget.fiscal_year_id }}</td>
+          <td>{{ fiscal_year_names.get(budget.fiscal_year_id, _("No disponible")) }}</td>
           <td>
             {% set s = budget.status %}
             <span

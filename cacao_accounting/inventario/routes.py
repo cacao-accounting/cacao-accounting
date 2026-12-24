@@ -24,7 +24,6 @@ from cacao_accounting.database import (
     DocumentRelation,
     Item,
     ItemCategory,
-    ItemUOMConversion,
     StockEntry,
     StockEntryItem,
     StockLedgerEntry,
@@ -118,38 +117,9 @@ def _inventario_template_helpers():
 
 def _stock_entry_item_choices() -> list[dict[str, Any]]:
     """Build the item catalog with its configured UOMs and base factors."""
-    items = database.session.execute(database.select(Item)).scalars().all()
-    item_codes = [item.code for item in items]
-    conversions = (
-        database.session.execute(database.select(ItemUOMConversion).where(ItemUOMConversion.item_code.in_(item_codes)))
-        .scalars()
-        .all()
-        if item_codes
-        else []
-    )
-    conversions_by_item: dict[str, list[ItemUOMConversion]] = {}
-    for conversion in conversions:
-        conversions_by_item.setdefault(conversion.item_code, []).append(conversion)
+    from cacao_accounting.inventario.service import transaction_form_item_catalog
 
-    choices = []
-    for item in items:
-        item_conversions = conversions_by_item.get(item.code, [])
-        factors = {item.default_uom: "1"} if item.default_uom else {}
-        for conversion in item_conversions:
-            factors[conversion.from_uom] = str(conversion.conversion_factor)
-        choices.append(
-            {
-                "code": item.code,
-                "name": item.name,
-                "uom": item.default_uom,
-                "allowed_uoms": list(factors),
-                "uom_factors": factors,
-                "has_batch": item.has_batch,
-                "has_serial_no": item.has_serial_no,
-                "has_expiry_date": item.has_expiry_date,
-            }
-        )
-    return choices
+    return transaction_form_item_catalog()
 
 
 def _submit_stock_entry_edit(registro: StockEntry, formulario: Any):

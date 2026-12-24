@@ -35,6 +35,15 @@
   </button>
 </form>
 {% endif %}
+{% if registro.docstatus == 1 and registro.status != 'closed' %}
+<form method="post" action="{{ url_for('compras.compras_orden_compra_close', order_id=registro.id) }}"
+  class="d-inline" onsubmit="return confirm('{{ _('¿Cerrar el remanente pendiente de esta Orden de Compra?') }}');">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit" class="btn btn-sm btn-outline-warning">
+    <i class="bi bi-check2-square me-1"></i>{{ _('Cerrar remanente') }}
+  </button>
+</form>
+{% endif %}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('compras.compras_orden_compra_submit', order_id=registro.id),

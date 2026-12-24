@@ -30,7 +30,7 @@
 
       <div class="col-md-6">
         <label class="form-label">{{ _("Libro Contable") }}</label>
-        {{ smart_select_field(_("Libro Contable"), "ledger_id", "book", form.ledger_id.data, "budget-ledger", 1, {"company": {"selector": "#budget-company"}}, ["#budget-company"], ["company"]) }}
+        {{ smart_select_field(_("Libro Contable"), "ledger_id", "book_id", form.ledger_id.data, "budget-ledger", 1, {"company": {"selector": "#budget-company"}}, ["#budget-company"], ["company"]) }}
       </div>
       <div class="col-md-6">
         <label class="form-label">{{ _("Moneda") }}</label>

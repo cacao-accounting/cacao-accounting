@@ -2044,7 +2044,7 @@ def editar_usuario(user_id: str):
         flash(str(USUARIO_NO_ENCONTRADO), "danger")
         return redirect(url_for(LISTA_USUARIOS))
 
-    form = UserEditForm(obj=usuario)
+    form = UserEditForm(obj=usuario, data={"usuario": usuario.user})
     _populate_portal_choices(form)
     if form.validate_on_submit() and _validate_portal_fields(form):
         if not _acquire_last_admin_lock(user_id):
@@ -2319,13 +2319,17 @@ def _save_rol_permisos(role_id, modulos, acciones, rangos_existentes) -> bool:
     ranks = {modulo.id: request.form.get(f"rank_{modulo.id}", "") for modulo in modulos}
     if any(value not in {"", "1", "2", "3"} for value in ranks.values()):
         abort(400)
-    for row in _obtener_permisos_por_rol(role_id, for_update=True):
-        database.session.delete(row)
-    for modulo in modulos:
-        permiso_kwargs = _rol_permiso_kwargs(role_id, modulo, acciones, ranks, rangos_existentes)
-        if permiso_kwargs is not None:
-            database.session.add(RolesAccess(**permiso_kwargs))
-    database.session.commit()
+    from cacao_accounting.internal_control_service import role_access_transition
+
+    existing_permissions = _obtener_permisos_por_rol(role_id, for_update=True)
+    with role_access_transition(*existing_permissions):
+        for row in existing_permissions:
+            database.session.delete(row)
+        for modulo in modulos:
+            permiso_kwargs = _rol_permiso_kwargs(role_id, modulo, acciones, ranks, rangos_existentes)
+            if permiso_kwargs is not None:
+                database.session.add(RolesAccess(**permiso_kwargs))
+        database.session.commit()
     flash(_("Permisos del rol actualizados correctamente."), "success")
     return True
 

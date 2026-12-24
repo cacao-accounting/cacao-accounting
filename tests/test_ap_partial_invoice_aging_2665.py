@@ -201,3 +201,9 @@ def test_partial_ap_invoice_remains_in_subledger_and_aging_reports(entorno_conta
         body = response.get_data(as_text=True)
         assert invoice_no in body
         assert "NIO 400.00" in body
+        assert "Importe original" in body
+        assert "Importe pagado" in body
+        assert "Saldo pendiente" in body
+        assert "Original Amount" not in body
+        assert "Paid Amount" not in body
+        assert "Outstanding Amount" not in body

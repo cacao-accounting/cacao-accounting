@@ -24,7 +24,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {{ smart_select_field(_("Compañía"), "company", "company", filters.company or '', "report-company") }}
         {{ smart_select_field(_("Año Fiscal"), "fiscal_year_id", "fiscal_year_id", filters.fiscal_year_id or '', "report-fiscal-year", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
-        {{ smart_select_field(_("Libro Contable"), "ledger_id", "book", filters.ledger_id or '', "report-ledger", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
+        {{ smart_select_field(_("Libro Contable"), "ledger_id", "book_id", filters.ledger_id or '', "report-ledger", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
         {{ smart_select_field(_("Presupuesto"), "budget_id", "budget", filters.budget_id or '', "report-budget", 1, {"company": {"selector": "#report-company"}, "fiscal_year_id": {"selector": "#report-fiscal-year"}, "ledger_id": {"selector": "#report-ledger"}, "status": "approved"}, ["#report-company", "#report-fiscal-year", "#report-ledger"], ["company", "fiscal_year_id", "ledger_id"]) }}
 
         <hr class="my-2">
@@ -112,16 +112,16 @@
     <div class="ca-report-totals-sticky">
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Total Real") }}</span>
-        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.actual) }}</strong>
+        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.get('actual')) }}</strong>
       </div>
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Total Presupuesto") }}</span>
-        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.budget) }}</strong>
+        <strong class="ca-total-value">{{ format_money_with_currency(report_data.totals.get('budget')) }}</strong>
       </div>
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _("Variación Total") }}</span>
-        <strong class="ca-total-value text-{{ 'danger' if report_data.totals.variance > 0 else 'success' }}">
-          {{ format_money_with_currency(report_data.totals.variance) }}
+        <strong class="ca-total-value text-{{ 'danger' if (report_data.totals.get('variance') or 0) > 0 else 'success' }}">
+          {{ format_money_with_currency(report_data.totals.get('variance')) }}
         </strong>
       </div>
     </div>

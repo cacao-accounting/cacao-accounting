@@ -18,7 +18,7 @@ from uuid import uuid4
 
 import pytest
 
-from cacao_accounting.database import Entity, FiscalYear, User, UserCompanyAccess, database
+from cacao_accounting.database import Book, Entity, FiscalYear, User, UserCompanyAccess, database
 
 DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -50,6 +50,14 @@ def _assert_doctype_valido(cuerpo: str) -> None:
     assert fiscal_year_configs == ["fiscal_year_id"]
 
 
+def _assert_budget_book_doctype(cuerpo: str) -> None:
+    """The budget ledger selector submits a Book primary key for service validation."""
+    parser = _SmartSelectConfigs()
+    parser.feed(cuerpo)
+    budget_book_configs = [doctype for name, doctype in parser.configs if name == "ledger_id"]
+    assert budget_book_configs == ["book_id"]
+
+
 @pytest.mark.skipif(DESKTOP, reason="El formulario de presupuesto no aplica en modo escritorio.")
 def test_alta_de_presupuesto_usa_el_doctype_registrado(app, authenticated_client, entorno_contable):
     """The create form configures its fiscal-year selector for the registered API."""
@@ -59,6 +67,7 @@ def test_alta_de_presupuesto_usa_el_doctype_registrado(app, authenticated_client
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     _assert_doctype_valido(cuerpo)
+    _assert_budget_book_doctype(cuerpo)
 
 
 @pytest.mark.skipif(DESKTOP, reason="El reporte de presupuesto no aplica en modo escritorio.")
@@ -69,6 +78,25 @@ def test_reporte_real_vs_presupuesto_usa_el_doctype_registrado(app, authenticate
 
     assert response.status_code == 200
     _assert_doctype_valido(response.get_data(as_text=True))
+    _assert_budget_book_doctype(response.get_data(as_text=True))
+
+
+def test_budget_book_search_select_returns_book_primary_key(app, authenticated_client, entorno_contable):
+    """The budget selector API returns the ID expected by BudgetService."""
+    del entorno_contable
+    with app.app_context():
+        book = database.session.execute(database.select(Book).filter_by(entity="cacao")).scalars().first()
+        assert book is not None
+
+    response = authenticated_client("admin").get(
+        "/api/search-select",
+        query_string={"doctype": "book_id", "company": "cacao", "q": book.code},
+    )
+
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["doctype"] == "book_id"
+    assert any(option["value"] == book.id for option in payload["results"])
 
 
 def test_search_select_fiscal_year_aisla_compania(app, authenticated_client, entorno_contable):

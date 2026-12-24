@@ -54,10 +54,10 @@ class PartyCompanySettings:
     default_tax_rule_label: str
     default_price_list_id: str | None
     default_price_list_label: str
+    payment_terms_id: str | None
+    payment_terms_label: str
     allow_purchase_invoice_without_order: bool
     allow_purchase_invoice_without_receipt: bool
-    payment_terms_id: str | None = None
-    payment_terms_label: str = ""
     default_cost_center: str | None = None
     default_business_unit: str | None = None
     block_overdue: bool = False
@@ -359,7 +359,7 @@ def draft_party_company_settings_rows(role: str, values: Mapping[str, Any]) -> l
                 "default_price_list_id": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "default_price_list_label": _row_value(fields["default_price_list_id"], index) if role == "customer" else "",
                 "payment_terms_id": _row_value(fields["payment_terms_id"], index),
-                "payment_terms_label": _row_value(fields["payment_terms_id"], index),
+                "payment_terms_label": _payment_terms_label(_row_value(fields["payment_terms_id"], index)),
                 "default_tax_rule_id": _row_value(fields["default_tax_rule_id"], index),
                 "default_tax_rule_label": _row_value(fields["default_tax_rule_id"], index),
                 "tax_template_id": _row_value(fields["tax_template_id"], index),
@@ -560,24 +560,16 @@ def _validate_price_list(company: str, price_list_id: str | None, role: str) -> 
         raise ValueError(_("La lista de precio debe ser de compras para proveedores."))
 
 
-def upsert_party_company_settings(
+def _resolved_party_account_ids(
     party_id: str,
-    role: str,
     company: str,
+    role: str,
     params: PartyCompanySettingsParams,
-    *,
-    update_extended: bool = False,
-) -> None:
-    """Crea o actualiza la configuracion de activacion del tercero por compania.
-
-    El centro de costo, la unidad de negocio y el bloqueo por mora no forman
-    parte del formulario básico; se conservan al actualizar salvo que el
-    llamador pida explícitamente ``update_extended=True``.
-    """
+) -> tuple[str | None, str | None]:
+    """Valida y resuelve las cuentas AR/AP que pertenecen a cada rol."""
     receivable_account_id = params.receivable_account_id
     payable_account_id = params.payable_account_id
     existing_account = _party_account_record(party_id, company)
-
     if role == "customer":
         _validate_account(company, receivable_account_id, "receivable")
         # La cuenta por pagar pertenece al rol proveedor del mismo tercero.
@@ -586,24 +578,32 @@ def upsert_party_company_settings(
         _validate_account(company, payable_account_id, "payable")
         # La cuenta por cobrar pertenece al rol cliente del mismo tercero.
         receivable_account_id = existing_account.receivable_account_id if existing_account else None
+    return receivable_account_id, payable_account_id
 
+
+def _validate_party_company_references(company: str, role: str, params: PartyCompanySettingsParams) -> str | None:
+    """Valida referencias fiscales y comerciales y devuelve la lista de precio."""
     _validate_tax_template(company, params.tax_template_id, role)
     _validate_tax_rule(company, params.default_tax_rule_id, role)
+    _validate_payment_terms(params.payment_terms_id)
     # #1298: Compras no consume catálogo de precios por proveedor; la lista
     # configurada solo tiene consumidor en el flujo de ventas (cliente).
     default_price_list_id = params.default_price_list_id if role == "customer" else None
     if default_price_list_id:
         _validate_price_list(company, default_price_list_id, role)
-    _validate_payment_terms(params.payment_terms_id)
+    return default_price_list_id
 
-    company_party = _party_company_record(party_id, company)
-    if company_party is None:
-        company_party = CompanyParty(company=company, party_id=party_id)
-        database.session.add(company_party)
-        is_new = True
-    else:
-        is_new = False
 
+def _apply_party_company_preferences(
+    company_party: CompanyParty,
+    params: PartyCompanySettingsParams,
+    *,
+    role: str,
+    is_new: bool,
+    update_extended: bool,
+    default_price_list_id: str | None,
+) -> None:
+    """Actualiza la fila compartida respetando el rol dueño de cada campo."""
     company_party.is_active = params.is_active
     # #1725: ``CompanyParty`` es una fila compartida por ambos roles. Un formulario
     # que no envía el campo fiscal no puede borrar la configuración del otro rol,
@@ -627,10 +627,50 @@ def upsert_party_company_settings(
         company_party.default_business_unit = params.default_business_unit
         company_party.block_overdue = params.block_overdue
 
+
+def _upsert_party_account(
+    party_id: str,
+    company: str,
+    receivable_account_id: str | None,
+    payable_account_id: str | None,
+) -> None:
+    """Crea o actualiza las cuentas de control del tercero por compañía."""
     party_account = _party_account_record(party_id, company)
     if party_account is None:
         party_account = PartyAccount(party_id=party_id, company=company)
         database.session.add(party_account)
-
     party_account.receivable_account_id = receivable_account_id
     party_account.payable_account_id = payable_account_id
+
+
+def upsert_party_company_settings(
+    party_id: str,
+    role: str,
+    company: str,
+    params: PartyCompanySettingsParams,
+    *,
+    update_extended: bool = False,
+) -> None:
+    """Crea o actualiza la configuracion de activacion del tercero por compania.
+
+    El centro de costo, la unidad de negocio y el bloqueo por mora no forman
+    parte del formulario básico; se conservan al actualizar salvo que el
+    llamador pida explícitamente ``update_extended=True``.
+    """
+    receivable_account_id, payable_account_id = _resolved_party_account_ids(party_id, company, role, params)
+    default_price_list_id = _validate_party_company_references(company, role, params)
+    company_party = _party_company_record(party_id, company)
+    is_new = company_party is None
+    if is_new:
+        company_party = CompanyParty(company=company, party_id=party_id)
+        database.session.add(company_party)
+    assert company_party is not None
+    _apply_party_company_preferences(
+        company_party,
+        params,
+        role=role,
+        is_new=is_new,
+        update_extended=update_extended,
+        default_price_list_id=default_price_list_id,
+    )
+    _upsert_party_account(party_id, company, receivable_account_id, payable_account_id)

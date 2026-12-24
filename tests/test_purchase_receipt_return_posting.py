@@ -35,7 +35,11 @@ from cacao_accounting.database import (
     DeliveryNoteItem,
     Entity,
     GLEntry,
+    ImportLandedCost,
+    ImportLandedCostCharge,
+    ImportLandedCostChargeClosure,
     Item,
+    LandedCostAllocation,
     Party,
     PurchaseCreditNoteAllocation,
     PurchaseInvoice,
@@ -204,7 +208,6 @@ def test_recepcion_con_cuenta_puente_valida_se_postea_con_configuracion_opcional
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
 
         _post(receipt, actor)
-
         assert (
             database.session.execute(
                 database.select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
@@ -421,6 +424,101 @@ def test_cancelar_devolucion_fisica_libera_cancelacion_de_recepcion(entorno_cont
         database.session.commit()
 
         assert database.session.get(PurchaseReceipt, original.id).docstatus == 2
+
+
+def test_cierre_contabilizado_bloquea_anulacion_de_recepcion(entorno_contable_aislado):
+    """A posted charge closure must be reversed before its capitalized receipt."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        _seed_bridge_and_warehouse_account(entorno_contable_aislado)
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        receipt = _receipt(is_return=False, reversal_of=None, qty="10", amount="100")
+        _post(receipt, actor)
+        receipt_line = database.session.execute(
+            database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=receipt.id)
+        ).scalar_one()
+        shipment = ImportLandedCost(
+            company="cacao",
+            posting_date=date(2026, 5, 10),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=1,
+        )
+        database.session.add(shipment)
+        database.session.flush()
+        charge = ImportLandedCostCharge(
+            import_landed_cost_id=shipment.id,
+            concept="Flete",
+            amount=Decimal("120"),
+            base_amount=Decimal("120"),
+        )
+        database.session.add(charge)
+        database.session.flush()
+        closure = ImportLandedCostChargeClosure(
+            company="cacao",
+            charge_id=charge.id,
+            posting_date=date(2026, 5, 20),
+            document_date=date(2026, 5, 20),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            invoice_lines_snapshot="[]",
+            recognized_base_amount=Decimal("120"),
+            invoiced_base_amount=Decimal("120"),
+            adjustment_base_amount=Decimal("0"),
+            docstatus=1,
+        )
+        receipt.import_landed_cost_id = shipment.id
+        database.session.add(closure)
+        allocation = LandedCostAllocation(
+            company="cacao",
+            document_type="purchase_receipt",
+            document_id=receipt.id,
+            document_line_id=receipt_line.id,
+            item_code=receipt_line.item_code,
+            warehouse=WAREHOUSE_CODE,
+            posting_date=receipt.posting_date,
+            base_amount=Decimal("100"),
+            allocated_amount=Decimal("120"),
+            final_inventory_cost=Decimal("220"),
+            unit_inventory_cost=Decimal("22"),
+        )
+        database.session.add(allocation)
+        database.session.commit()
+
+        gl_count = database.session.execute(database.select(GLEntry).filter_by(voucher_id=receipt.id)).scalars().all()
+        movement_count = (
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        )
+        with audit_actor(actor.id, actor.name), approved_execution(receipt, actor.id):
+            with pytest.raises(PostingError, match="Anule primero el cierre contabilizado"):
+                cancel_document(
+                    receipt,
+                    reason="Recepción respaldada por cierre contabilizado",
+                    actor_user_id=actor.id,
+                    cancellation_date=receipt.posting_date,
+                )
+        database.session.rollback()
+
+        assert database.session.get(PurchaseReceipt, receipt.id).docstatus == 1
+        preserved_allocation = database.session.get(LandedCostAllocation, allocation.id)
+        assert preserved_allocation is not None
+        assert preserved_allocation.allocated_amount == Decimal("120")
+        assert len(database.session.execute(database.select(GLEntry).filter_by(voucher_id=receipt.id)).scalars().all()) == len(
+            gl_count
+        )
+        assert len(
+            database.session.execute(
+                database.select(StockLedgerEntry).filter_by(voucher_type="purchase_receipt", voucher_id=receipt.id)
+            )
+            .scalars()
+            .all()
+        ) == len(movement_count)
 
 
 def test_nota_fisica_activa_bloquea_anulacion_de_devolucion(entorno_contable_aislado):

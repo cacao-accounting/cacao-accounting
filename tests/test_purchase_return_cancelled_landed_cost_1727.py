@@ -16,7 +16,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+from cacao_accounting.accounting_engine.document_builders import _return_commercial_value
 from cacao_accounting.contabilidad.posting_service import (
+    _purchase_return_bridge_split,
+    _purchase_return_commercial_unit_rate,
     _purchase_return_cost,
     _purchase_return_landed_cost_per_unit,
 )
@@ -25,6 +28,7 @@ from cacao_accounting.database import (
     LandedCostAllocation,
     Party,
     PurchaseInvoice,
+    PurchaseInvoiceItem,
     PurchaseReceipt,
     PurchaseReceiptItem,
     StockValuationLayer,
@@ -82,6 +86,18 @@ def _escenario(app, *, docstatus: int) -> dict[str, str]:
         )
         database.session.add(factura)
         database.session.flush()
+        database.session.add(
+            PurchaseInvoiceItem(
+                purchase_invoice_id=factura.id,
+                item_code="ART01",
+                item_name="Articulo",
+                qty=Decimal("10"),
+                qty_in_base_uom=Decimal("10"),
+                uom="UND",
+                rate=Decimal("10"),
+                amount=Decimal("100"),
+            )
+        )
         landed = ImportLandedCost(
             company="cacao",
             posting_date=FECHA,
@@ -171,3 +187,22 @@ def test_el_landed_cost_vigente_se_carga_en_la_devolucion(app, entorno_contable)
         assert _purchase_return_landed_cost_per_unit(documento, linea, "BOD01", recepcion) == Decimal("1")
         costo, _ = _purchase_return_cost(devolucion, linea, "BOD01", Decimal("2"))
         assert costo == Decimal("22.0000")
+
+
+def test_division_entre_puente_y_gasto_usa_el_valor_comercial(app, entorno_contable):
+    """La devolución de 2 unidades cuesta 22: 20 a puente y 2 a flete no recuperado."""
+    del entorno_contable
+    ids = _escenario(app, docstatus=1)
+    with app.app_context():
+        recepcion = database.session.get(PurchaseReceipt, ids["recepcion"])
+        devolucion = database.session.get(PurchaseReceipt, ids["devolucion"])
+        linea = SimpleNamespace(item_code="ART01", qty=Decimal("2"), qty_in_base_uom=Decimal("2"), uom="UND")
+
+        commercial_rate = _purchase_return_commercial_unit_rate(linea, recepcion)
+        costo, _ = _purchase_return_cost(devolucion, linea, "BOD01", Decimal("2"))
+        bridge, expense = _purchase_return_bridge_split(costo, commercial_rate * linea.qty_in_base_uom)
+
+        assert commercial_rate == Decimal("10")
+        assert _return_commercial_value(devolucion, linea) == Decimal("20")
+        assert costo == Decimal("22.0000")
+        assert (bridge, expense) == (Decimal("20.0000"), Decimal("2.0000"))

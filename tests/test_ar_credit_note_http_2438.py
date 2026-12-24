@@ -47,7 +47,11 @@ from cacao_accounting.database import (
     User,
     database,
 )
-from cacao_accounting.document_flow.payment import compute_outstanding_amount, refresh_outstanding_amount_cache
+from cacao_accounting.document_flow.payment import (
+    compute_outstanding_amount,
+    compute_payment_unallocated_amount,
+    refresh_outstanding_amount_cache,
+)
 from cacao_accounting.reportes.services import AgingFilters, SubledgerFilters, get_aging_report, get_ar_ap_subledger
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
 from cacao_accounting.imports.adapters.bank_statement import BankStatementAdapter
@@ -215,6 +219,33 @@ def _create_customer_payment(client, seed: dict[str, str], bank_account_id: str,
     with client.application.app_context():
         payment = database.session.get(PaymentEntry, payment_id)
         assert payment is not None and payment.docstatus == 1, submit_flashes
+    return payment_id
+
+
+def _create_open_customer_refund(client, seed: dict[str, str], bank_account_id: str, amount: str) -> str:
+    """Post an unallocated customer refund before its credit-note reconciliation."""
+    payload = {
+        "payment_type": "pay",
+        "company": "cacao",
+        "bank_account_id": bank_account_id,
+        "mode_of_payment": "transfer",
+        "posting_date": "2026-05-20",
+        "paid_amount": amount,
+        "currency": "NIO",
+        "party_type": "customer",
+        "party_id": seed["customer_id"],
+        "lines": [],
+    }
+    response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
+    assert response.status_code == 302, response.get_data(as_text=True)
+    match = re.search(r"/payment/([^/?#]+)", response.headers["Location"])
+    assert match is not None
+    payment_id = match.group(1)
+    submitted = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
+    assert submitted.status_code == 302
+    with client.application.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        assert payment is not None and payment.docstatus == 1
     return payment_id
 
 
@@ -390,6 +421,242 @@ def test_credito_comercial_tras_cobro_total_y_reembolso_idempotente_2588(entorno
     assert subledger_rows.get(note_id, Decimal("0")) == 0
 
 
+def test_pago_abierto_se_reconcilia_con_nota_credito_sin_repostear_efectivo_2713(
+    entorno_contable_sqlite_persistente,
+):
+    """Un reembolso posteado queda abierto y luego se aplica sin un segundo asiento bancario."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    case = _prepare_paid_credit_case(app, seed, client)
+    refund_id = _create_open_customer_refund(client, seed, case["bank_id"], "300")
+
+    with app.app_context():
+        refund = database.session.get(PaymentEntry, refund_id)
+        note = database.session.get(SalesInvoice, case["note_id"])
+        assert refund is not None and note is not None
+        assert compute_payment_unallocated_amount(refund) == Decimal("300")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", case["note_id"]) == Decimal("-300.0000")
+        original_gl = database.session.scalars(
+            select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == refund_id)
+        ).all()
+        original_gl_ids = {row.id for row in original_gl}
+        bank = database.session.get(BankAccount, case["bank_id"])
+        assert bank is not None and bank.gl_account_id
+        original_bank_deltas = {
+            book_id: sum(
+                (
+                    row.debit - row.credit
+                    for row in original_gl
+                    if row.account_id == bank.gl_account_id and row.ledger_id == book_id
+                ),
+                Decimal("0"),
+            )
+            for book_id in {row.ledger_id for row in original_gl}
+        }
+        assert original_gl_ids and original_bank_deltas
+        assert set(original_bank_deltas.values()) == {Decimal("-300.00")}
+
+    reconciliation = client.post(
+        "/cash_management/payment-reconciliation",
+        data={
+            "payment_reconciliation_payload": json.dumps(
+                {
+                    "company": "cacao",
+                    "party_type": "customer",
+                    "party_id": seed["customer_id"],
+                    "allocation_date": "2026-05-20",
+                    "lines": [
+                        {
+                            "payment_id": refund_id,
+                            "flow_source_type": "sales_credit_note",
+                            "reference_type": "sales_credit_note",
+                            "reference_id": case["note_id"],
+                            "allocated_amount": "300",
+                            "payment_amount": "300",
+                        }
+                    ],
+                }
+            )
+        },
+    )
+    assert reconciliation.status_code == 302, reconciliation.get_data(as_text=True)
+
+    with app.app_context():
+        refund = database.session.get(PaymentEntry, refund_id)
+        note = database.session.get(SalesInvoice, case["note_id"])
+        assert refund is not None and note is not None
+        assert compute_payment_unallocated_amount(refund) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("payment_entry", refund_id) == Decimal("0.0000")
+        assert ARAPLedgerEntry.document_balance("sales_credit_note", case["note_id"]) == Decimal("0.0000")
+        assert compute_outstanding_amount(note, signed=True) == Decimal("0.0000")
+        references = database.session.scalars(select(PaymentReference).where(PaymentReference.payment_id == refund_id)).all()
+        assert len(references) == 1
+        assert references[0].reference_type == "sales_invoice"
+        assert references[0].flow_source_type == "sales_credit_note"
+        assert references[0].reference_id == case["note_id"]
+        posted_gl = database.session.scalars(
+            select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == refund_id)
+        ).all()
+        assert {row.id for row in posted_gl} == original_gl_ids
+        posted_bank_deltas = {
+            book_id: sum(
+                (
+                    row.debit - row.credit
+                    for row in posted_gl
+                    if row.account_id == bank.gl_account_id and row.ledger_id == book_id
+                ),
+                Decimal("0"),
+            )
+            for book_id in {row.ledger_id for row in posted_gl}
+        }
+        assert posted_bank_deltas == original_bank_deltas
+
+
+def test_reembolso_proveedor_abierto_se_reconcilia_con_nota_credito_2713(entorno_contable_sqlite_persistente):
+    """Un reembolso recibido del proveedor se aplica después a una nota AP abierta."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare_ap(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    invoice_id = _create_ap_invoice(client, seed, f"AP-2713-INV-{uuid4().hex[:8]}", Decimal("900"))
+    bank_id = _create_bank_account(app)
+    invoice_payment_id = _post_supplier_payment(
+        client,
+        seed["supplier_id"],
+        bank_id,
+        {
+            "payment_type": "pay",
+            "amount": "900",
+            "posting_date": "2026-05-20",
+            "reference_type": "purchase_invoice",
+            "reference_id": invoice_id,
+        },
+    )
+    note_id = _create_ap_credit_note(client, seed, invoice_id, f"AP-2713-NOTE-{uuid4().hex[:8]}")
+    with app.app_context():
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        note = database.session.get(PurchaseInvoice, note_id)
+        invoice_payment = database.session.get(PaymentEntry, invoice_payment_id)
+        assert invoice is not None and invoice.docstatus == 1
+        assert invoice_payment is not None and invoice_payment.docstatus == 1
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        assert note is not None and note.docstatus == 1 and note.document_type == "purchase_credit_note"
+        assert note.grand_total == Decimal("40")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("0.0000")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("-40.0000")
+
+    payload = {
+        "payment_type": "receive",
+        "company": "cacao",
+        "bank_account_id": bank_id,
+        "mode_of_payment": "transfer",
+        "posting_date": "2026-05-20",
+        "paid_amount": "40",
+        "currency": "NIO",
+        "party_type": "supplier",
+        "party_id": seed["supplier_id"],
+        "lines": [],
+    }
+    payment_response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
+    assert payment_response.status_code == 302, payment_response.get_data(as_text=True)
+    match = re.search(r"/payment/([^/?#]+)", payment_response.headers["Location"])
+    assert match is not None
+    payment_id = match.group(1)
+    payment_submit = client.post(f"/cash_management/payment/{payment_id}/submit", follow_redirects=False)
+    assert payment_submit.status_code == 302
+
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        note = database.session.get(PurchaseInvoice, note_id)
+        bank = database.session.get(BankAccount, bank_id)
+        assert payment is not None and payment.docstatus == 1
+        assert note is not None and bank is not None and bank.gl_account_id
+        assert compute_payment_unallocated_amount(payment) == Decimal("40")
+        assert ARAPLedgerEntry.document_balance("payment_entry", payment_id) == Decimal("40.0000")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("-40.0000")
+        original_gl = database.session.scalars(
+            select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id)
+        ).all()
+        original_gl_ids = {row.id for row in original_gl}
+        original_bank_deltas = {
+            book_id: sum(
+                (
+                    row.debit - row.credit
+                    for row in original_gl
+                    if row.account_id == bank.gl_account_id and row.ledger_id == book_id
+                ),
+                Decimal("0"),
+            )
+            for book_id in {row.ledger_id for row in original_gl}
+        }
+        assert original_gl_ids and set(original_bank_deltas.values()) == {Decimal("40.00")}
+        for book_id in original_bank_deltas:
+            book_entries = [row for row in original_gl if row.ledger_id == book_id]
+            assert sum((row.debit for row in book_entries), Decimal("0")) == sum(
+                (row.credit for row in book_entries), Decimal("0")
+            )
+
+    reconciliation = client.post(
+        "/cash_management/payment-reconciliation",
+        data={
+            "payment_reconciliation_payload": json.dumps(
+                {
+                    "company": "cacao",
+                    "party_type": "supplier",
+                    "party_id": seed["supplier_id"],
+                    "allocation_date": "2026-05-20",
+                    "lines": [
+                        {
+                            "payment_id": payment_id,
+                            "flow_source_type": "purchase_credit_note",
+                            "reference_type": "purchase_credit_note",
+                            "reference_id": note_id,
+                            "allocated_amount": "40",
+                            "payment_amount": "40",
+                        }
+                    ],
+                }
+            )
+        },
+    )
+    assert reconciliation.status_code == 302, reconciliation.get_data(as_text=True)
+
+    with app.app_context():
+        payment = database.session.get(PaymentEntry, payment_id)
+        invoice = database.session.get(PurchaseInvoice, invoice_id)
+        note = database.session.get(PurchaseInvoice, note_id)
+        assert payment is not None and invoice is not None and note is not None
+        assert compute_payment_unallocated_amount(payment) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("payment_entry", payment_id) == Decimal("0.0000")
+        assert ARAPLedgerEntry.document_balance("purchase_credit_note", note_id) == Decimal("0.0000")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("0.0000")
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        references = database.session.scalars(select(PaymentReference).where(PaymentReference.payment_id == payment_id)).all()
+        assert len(references) == 1
+        assert references[0].flow_source_type == "purchase_credit_note"
+        assert references[0].reference_id == note_id
+        posted_gl = database.session.scalars(
+            select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id)
+        ).all()
+        assert {row.id for row in posted_gl} == original_gl_ids
+        posted_bank_deltas = {
+            book_id: sum(
+                (
+                    row.debit - row.credit
+                    for row in posted_gl
+                    if row.account_id == bank.gl_account_id and row.ledger_id == book_id
+                ),
+                Decimal("0"),
+            )
+            for book_id in {row.ledger_id for row in posted_gl}
+        }
+        assert posted_bank_deltas == original_bank_deltas
+
+
 def _prepare_ap(app, suffix: str) -> dict[str, str]:
     """Configure a permitted direct service purchase and capture identities."""
     with app.app_context():
@@ -467,8 +734,14 @@ def _create_ap_invoice(
     return invoice_id
 
 
-def _create_ap_credit_note(client, seed: dict[str, str], invoice_id: str, marker: str) -> str:
-    """Create and post a partial NIO 40 commercial AP credit note through HTTP."""
+def _create_ap_credit_note(
+    client,
+    seed: dict[str, str],
+    invoice_id: str,
+    marker: str,
+    amount: Decimal = Decimal("40"),
+) -> str:
+    """Create and post a commercial AP credit note through HTTP."""
     response = client.post(
         f"/buying/purchase-invoice/new?document_type=purchase_credit_note&from_invoice={invoice_id}",
         data={
@@ -482,7 +755,7 @@ def _create_ap_credit_note(client, seed: dict[str, str], invoice_id: str, marker
             "from_invoice": invoice_id,
             "item_code_0": seed["item_code"],
             "item_name_0": seed["item_name"],
-            "qty_0": "0.8",
+            "qty_0": str(amount / Decimal("50")),
             "rate_0": "50",
             "uom_0": "UND",
         },
@@ -498,7 +771,7 @@ def _create_ap_credit_note(client, seed: dict[str, str], invoice_id: str, marker
         note = database.session.get(PurchaseInvoice, note_id)
         assert note is not None and note.docstatus == 1, response.get_data(as_text=True)[-1500:]
         assert note.document_type == "purchase_credit_note"
-        assert note.grand_total == Decimal("40")
+        assert note.grand_total == amount
     return note_id
 
 
@@ -688,6 +961,88 @@ def test_nota_credito_con_impuesto_usa_total_bruto_en_partida_abierta(entorno_co
         assert invoice.outstanding_amount == Decimal("621")
         assert ARAPLedgerEntry.document_balance("sales_invoice", invoice_id) == Decimal("828.0000")
         assert ARAPLedgerEntry.document_balance("sales_credit_note", note_id) == Decimal("-207.0000")
+
+
+@pytest.mark.parametrize("party_type", ["customer", "supplier"], ids=["CxC", "CxP"])
+def test_nota_credito_total_cierra_saldo_incobrable_2714(entorno_contable_sqlite_persistente, party_type):
+    """A full customer or supplier credit note settles the target document without residual balance."""
+    app = entorno_contable_sqlite_persistente.app
+    app.config["MODO_ESCRITORIO"] = True
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    seed = _prepare(app, uuid4().hex[:8].upper()) if party_type == "customer" else _prepare_ap(app, uuid4().hex[:8].upper())
+    client = _client(app, seed)
+    marker = f"WO-{party_type}-{uuid4().hex[:8]}"
+
+    if party_type == "customer":
+        invoice_id = _create_invoice(client, seed, f"{marker}-INV", Decimal("100"))
+        note_id = _create_credit_note(client, seed, invoice_id, f"{marker}-NOTE", Decimal("100"))
+        document_model = SalesInvoice
+        invoice_type, note_type = "sales_invoice", "sales_credit_note"
+        party_id = seed["customer_id"]
+    else:
+        invoice_id = _create_ap_invoice(client, seed, f"{marker}-INV", Decimal("100"))
+        note_id = _create_ap_credit_note(client, seed, invoice_id, f"{marker}-NOTE", Decimal("100"))
+        document_model = PurchaseInvoice
+        invoice_type, note_type = "purchase_invoice", "purchase_credit_note"
+        party_id = seed["supplier_id"]
+
+    with app.app_context():
+        invoice = database.session.get(document_model, invoice_id)
+        note = database.session.get(document_model, note_id)
+        assert invoice is not None and note is not None
+        assert invoice.docstatus == 1 and note.docstatus == 1
+        assert invoice.outstanding_amount == Decimal("0"), (
+            invoice_id,
+            invoice.outstanding_amount,
+            note.reversal_of,
+            note.grand_total,
+            [
+                (relation.relation_type, relation.status, relation.amount)
+                for relation in database.session.scalars(
+                    select(DocumentRelation).where(
+                        DocumentRelation.source_id == invoice_id,
+                        DocumentRelation.target_id == note_id,
+                    )
+                ).all()
+            ],
+        )
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        assert compute_outstanding_amount(note) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance(invoice_type, invoice_id) == Decimal("100.0000")
+        assert ARAPLedgerEntry.document_balance(note_type, note_id) == Decimal("-100.0000")
+
+        open_items = database.session.scalars(
+            select(ARAPOpenItem).where(
+                ARAPOpenItem.document_id.in_([invoice_id, note_id]),
+                ARAPOpenItem.document_type.in_([invoice_type, note_type]),
+            )
+        ).all()
+        assert {item.document_id: item.unallocated_amount for item in open_items} == {
+            invoice_id: Decimal("0.00000000"),
+            note_id: Decimal("0.00000000"),
+        }
+
+        gl_rows = database.session.scalars(
+            select(GLEntry).where(
+                GLEntry.voucher_id.in_([invoice_id, note_id]),
+                GLEntry.is_cancelled.is_(False),
+                GLEntry.is_reversal.is_(False),
+            )
+        ).all()
+        for voucher_id in (invoice_id, note_id):
+            voucher_rows = [row for row in gl_rows if row.voucher_id == voucher_id]
+            assert voucher_rows
+            for ledger_id in {row.ledger_id for row in voucher_rows}:
+                book_rows = [row for row in voucher_rows if row.ledger_id == ledger_id]
+                assert sum((row.debit for row in book_rows), Decimal("0")) == sum(
+                    (row.credit for row in book_rows), Decimal("0")
+                )
+
+    aging_rows, subledger_rows = _report_rows(app, party_id, date.today(), party_type)
+    assert aging_rows.get(invoice_id, Decimal("0")) == Decimal("0")
+    assert aging_rows.get(note_id, Decimal("0")) == Decimal("0")
+    assert subledger_rows.get(invoice_id, Decimal("0")) == Decimal("0")
+    assert subledger_rows.get(note_id, Decimal("0")) == Decimal("0")
 
 
 @pytest.mark.parametrize(

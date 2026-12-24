@@ -899,6 +899,14 @@ def entorno_contable_postgresql(request: pytest.FixtureRequest) -> Generator[Ent
         bootstrap_engine.dispose()
 
 
+@pytest.fixture
+def entorno_contable_aislado_o_postgresql(request: pytest.FixtureRequest) -> EntornoContable:
+    """Use isolated SQLite locally and the isolated PostgreSQL schema in its CI job."""
+    database_uri = str(configuracion.get("SQLALCHEMY_DATABASE_URI", ""))
+    fixture_name = "entorno_contable_postgresql" if database_uri.startswith("postgresql") else "entorno_contable_aislado"
+    return request.getfixturevalue(fixture_name)
+
+
 # «Hoy» de referencia para las pruebas del pronóstico de caja. Debe caer dentro
 # del año fiscal sembrado (FY2026) y antes de las fechas de proyección que usan
 # esas pruebas, para que los períodos proyectados sigan siendo proyectados.

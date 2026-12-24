@@ -80,6 +80,10 @@ class TaxRuleContext:
     account_id: Optional[str] = None
     company: Optional[str] = None
     affects_settlement: bool = False
+    # Una línea manual capturada en el documento es evidencia explícita del
+    # usuario: no participa en la resolución override/exclude de reglas y se
+    # conserva aunque comparta concepto y ámbito con otras líneas (#2811).
+    is_manual: bool = False
     # Base de plantilla (net_line/net_document/previous_total) cuando la regla
     # proviene de TaxTemplateItem. El motor la usa para descomponer impuestos
     # inclusivos secuenciales sin delegar en otro calculador.

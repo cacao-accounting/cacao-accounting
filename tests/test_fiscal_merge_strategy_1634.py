@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from cacao_accounting import create_app
 from cacao_accounting.accounting_engine.common.context import (
@@ -24,7 +26,16 @@ from cacao_accounting.accounting_engine.common.context import (
 )
 from cacao_accounting.accounting_engine.fiscal.engine import FiscalEngine
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Currency, Entity, TaxRule, database
+from cacao_accounting.database import (
+    Currency,
+    DocumentTaxSummary,
+    Entity,
+    Tax,
+    TaxRule,
+    TaxTemplate,
+    TaxTemplateItem,
+    database,
+)
 from cacao_accounting.fiscal_persistence_service import (
     build_tax_rule_contexts_from_snapshot,
     load_document_fiscal_lines,
@@ -458,6 +469,88 @@ def test_snapshot_y_preview_conservan_affects_inventory() -> None:
         assert lines[0].affects_inventory is True
         assert len(contexts) == 1
         assert contexts[0].affects_inventory is True
+    finally:
+        with application.app_context():
+            database.session.remove()
+            database.engine.dispose()
+
+
+def test_preview_y_snapshot_descomponen_iva_inclusivo() -> None:
+    """El preview y el snapshot separan IVA incluido sin alterar el total bruto."""
+    application = _app()
+    document_id = "INV-INCLUSIVE-SNAPSHOT"
+    try:
+        with application.app_context():
+            tax = Tax(
+                id="INV-INCLUSIVE-TAX",
+                name="IVA inclusivo",
+                applies_to="sales",
+                tax_type="percentage",
+                rate=Decimal("15"),
+                is_active=True,
+            )
+            template = TaxTemplate(
+                name="Plantilla IVA inclusivo",
+                company="cacao",
+                template_type="selling",
+                currency="NIO",
+                is_active=True,
+            )
+            database.session.add_all([tax, template])
+            database.session.flush()
+            database.session.add(
+                TaxTemplateItem(
+                    tax_template_id=template.id,
+                    tax_id=tax.id,
+                    sequence=10,
+                    calculation_base="net_document",
+                    behavior="additive",
+                    is_inclusive=True,
+                )
+            )
+            database.session.flush()
+            database.session.commit()
+            preview = fiscal_preview(
+                {
+                    "document_type": "sales_invoice",
+                    "company": "cacao",
+                    "posting_date": "2026-05-15",
+                    "currency": "NIO",
+                    "tax_template_id": template.id,
+                    "lines": [{"qty": "1", "rate": "115", "amount": "115"}],
+                }
+            )
+            assert preview["errors"] == []
+            assert Decimal(preview["summary"]["subtotal"]) == Decimal("100")
+            assert Decimal(preview["summary"]["document_tax_total"]) == Decimal("15")
+            assert Decimal(preview["summary"]["grand_total"]) == Decimal("115")
+
+            persist_document_fiscal_snapshot(
+                company="cacao",
+                document_type="sales_invoice",
+                document_id=document_id,
+                currency="NIO",
+                tax_lines=preview["tax_lines"],
+                tax_summary=preview["summary"],
+                server_subtotal=Decimal("115"),
+                document=SimpleNamespace(
+                    company="cacao",
+                    tax_template_id=template.id,
+                    document_type="sales_invoice",
+                    transaction_currency="NIO",
+                    currency="NIO",
+                    posting_date=date(2026, 5, 15),
+                    customer_id=None,
+                    supplier_id=None,
+                ),
+            )
+            database.session.commit()
+            summary = database.session.execute(
+                select(DocumentTaxSummary).filter_by(document_type="sales_invoice", document_id=document_id)
+            ).scalar_one()
+            assert summary.subtotal == Decimal("100")
+            assert summary.document_tax_total == Decimal("15")
+            assert summary.grand_total == Decimal("115")
     finally:
         with application.app_context():
             database.session.remove()

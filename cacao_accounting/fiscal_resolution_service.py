@@ -85,6 +85,21 @@ def _document_currency(document: Any, company: str | None) -> str | None:
     return company_currency(company)
 
 
+def fiscal_rounding_policy(currency: str | None) -> dict[str, Any]:
+    """Resuelve la política de redondeo fiscal según la moneda del documento.
+
+    La precisión final de cada línea monetaria es la de la moneda configurada;
+    el motor cuantiza cada línea con esta política antes de sumar el total.
+    Una moneda vacía conserva el redondeo por defecto del motor.
+    """
+    code = str(currency or "").strip()
+    if not code:
+        return {}
+    from cacao_accounting.currency_precision import currency_decimals
+
+    return {"precision": currency_decimals(code)}
+
+
 def document_type_of(document: Any) -> str:
     """Resuelve el tipo documental estable de un modelo o payload."""
     return str(getattr(document, "document_type", None) or getattr(document, "__tablename__", ""))
@@ -228,11 +243,12 @@ def _template_rule_from_item(
         include_concepts = ["goods"] + [key for key, sign in prior_concepts.items() if sign > 0]
         exclude_concepts = [key for key, sign in prior_concepts.items() if sign < 0]
     calculation_method = _template_item_method(tax)
+    rule_type = _template_item_rule_type(tax, template_item)
     return TaxRuleContext(
         rule_id=str(tax.id),
         name=str(tax.name or tax.id),
         concept=concept,
-        tax_type=_template_item_rule_type(tax, template_item),
+        tax_type=rule_type,
         calculation_method=calculation_method,
         rate=Decimal(str(tax.rate or 0)),
         amount=Decimal(str(tax.rate or 0)) if calculation_method == "fixed" else Decimal("0"),
@@ -244,7 +260,7 @@ def _template_rule_from_item(
         accounting_treatment=("capitalizable_inventory_cost" if tax.is_capitalizable else "separate_tax_account"),
         recognition_event=event_type,
         affects_inventory=bool(tax.is_capitalizable),
-        affects_document_total=not bool(template_item.is_inclusive),
+        affects_document_total=not bool(template_item.is_inclusive) or rule_type != "withholding",
         included_in_price=bool(template_item.is_inclusive),
         merge_strategy="append",
         level="transaction",
@@ -546,7 +562,7 @@ def calculate_document_fiscal_result(
         company_currency=str(getattr(document, "base_currency", None) or currency),
         items=item_contexts,
         tax_rules=rules,
-        rounding_policy=rounding_policy or {},
+        rounding_policy=rounding_policy if rounding_policy is not None else fiscal_rounding_policy(currency),
         references=AccountingReferences(country=company_country(company_code)),
     )
     return FiscalEngine().calculate(context)
@@ -561,6 +577,8 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
     if has_negative_tax_amounts(base_amount, rate, amount):
         raise FiscalResolutionError(negative_manual_tax_amount_message())
     concept = str(raw_line.get("concept") or raw_line.get("name") or f"rule_{order}")
+    raw_base_amount = raw_line.get("base_amount")
+    has_captured_base = raw_base_amount is not None and str(raw_base_amount).strip() != ""
     return TaxRuleContext(
         rule_id=rule_id or f"MANUAL-{order:03}",
         name=concept,
@@ -570,7 +588,7 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
         rate=rate,
         amount=amount,
         base_amount=base_amount,
-        base_mode=str(raw_line.get("base_mode") or "goods"),
+        base_mode="manual" if has_captured_base else str(raw_line.get("base_mode") or "goods"),
         include_concepts=unique_concepts(raw_line.get("include_concepts") or []),
         exclude_concepts=unique_concepts(raw_line.get("exclude_concepts") or []),
         order=order,
@@ -584,6 +602,8 @@ def _manual_rule_from_payload(raw_line: dict[str, Any], recognition_event: str, 
         affects_document_total=bool(raw_line.get("affects_document_total", True)),
         affects_settlement=bool(raw_line.get("affects_settlement")),
         included_in_price=bool(raw_line.get("included_in_price")),
+        merge_strategy="append",
+        is_manual=True,
         allocation_method=str(raw_line.get("allocation_method") or "") or None,
         account_id=raw_line.get("account_id"),
     )

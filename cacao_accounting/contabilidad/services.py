@@ -51,9 +51,6 @@ from cacao_accounting.contabilidad.auxiliares import (
 from cacao_accounting.contabilidad.currency_guard import CurrencyGuard
 
 
-from cacao_accounting.runtime_mode import force_single_entity
-
-
 from cacao_accounting.database import (
     Accounts,
     Project,
@@ -254,12 +251,15 @@ def _validate_entity_can_be_deactivated(company_code: str) -> None:
     company = database.session.execute(database.select(Entity).filter_by(code=company_code)).scalar_one_or_none()
     if company is None:
         raise ValueError(_(ENTIDAD_NO_EXISTE_MSG))
-    active_count = (
-        database.session.execute(database.select(database.func.count(Entity.id)).filter(Entity.enabled.is_(True))).scalar()
-        or 0
+    active_entities = (
+        database.session.execute(
+            database.select(Entity.id).where(Entity.enabled.is_(True)).order_by(Entity.id).with_for_update()
+        )
+        .scalars()
+        .all()
     )
-    if force_single_entity() and active_count <= 1:
-        raise ValueError(_("No se puede desactivar la única entidad activa en modo escritorio."))
+    if len(active_entities) <= 1:
+        raise ValueError(_("No se puede desactivar la única entidad activa."))
 
 
 def _account_select(statement, *, for_update: bool):
@@ -693,6 +693,8 @@ def _validate_project_edit_form(formulario: Any, proyecto: Any) -> tuple[str | N
     _validate_active_entity_submission(entity)
     if entity != proyecto.entity:
         raise ValueError(_("La compañía de un proyecto no puede cambiarse después de crearlo."))
+    if formulario.inicio.data and formulario.fin.data and formulario.fin.data < formulario.inicio.data:
+        raise ValueError(_("La fecha fin no puede ser anterior a la fecha inicio."))
     parent_id = request.form.get("parent_id") or None
     check_hierarchy_cycle(Project, proyecto.id, parent_id, entity=entity, current_entity=proyecto.entity)
 

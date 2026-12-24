@@ -64,7 +64,7 @@
 <script src="{{ url_for('static', filename='js/hierarchy-parent-select.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/unique-code-check.js') }}?v=20261213-1" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="{{ url_for('static', filename='js/transaction-form.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/transaction-form.js') }}?v=20261220-1" defer></script>
 <script src="{{ url_for('static', filename='js/document-flow-tree.js') }}" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js" defer></script>
 
@@ -334,6 +334,57 @@
   <a class="btn btn-sm btn-outline-secondary" href="{{ endpoint }}">{{ _('Limpiar') }}</a>
 </form>
 {% endif %}
+{% endmacro %}
+
+{% macro combined_list_filters(consulta, show_status=False, placeholder=None, status_choices=None) %}
+{# Un solo formulario GET evita que un segundo formulario (período/estado)
+   descarte la selección aún no enviada del otro. Todos los filtros se
+   aplican conjuntamente en la misma petición. #}
+<div class="p-3 border-bottom">
+  <form method="get" action="{{ url_for(request.endpoint) }}" class="row g-2 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label small text-muted mb-1" for="list-search">{{ _('Buscar') }}</label>
+      <input
+        type="text"
+        id="list-search"
+        name="search"
+        class="form-control form-control-sm"
+        placeholder="{{ placeholder or _('Buscar por documento, tercero o referencia...') }}"
+        value="{{ request.args.get('search', '') }}"
+      >
+    </div>
+    {% if show_status %}
+    <div class="col-md-2">
+      <label class="form-label small text-muted mb-1" for="list-status">{{ _('Estado') }}</label>
+      {% set opciones_estado = status_choices or [("draft", _("Borrador")), ("submitted", _("Contabilizado")), ("cancelled", _("Cancelado"))] %}
+      <select id="list-status" name="status" class="form-select form-select-sm">
+        <option value="">{{ _('Todos') }}</option>
+        {% for estado, etiqueta in opciones_estado %}
+        <option value="{{ estado }}" {% if request.args.get('status') == estado %}selected{% endif %}>{{ etiqueta }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% if consulta.periods %}
+    <div class="col-md-2">
+      <label class="form-label small text-muted mb-1">{{ _('Compañía') }}</label>
+      {{ smart_select_field(_("Compañía"), "company", "company", consulta.selected_company or '', "list-company", 1, None, [], []) }}
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small text-muted mb-1">{{ _('Período desde') }}</label>
+      {{ smart_select_field(_("Período desde"), "accounting_period_from", "accounting_period_id", consulta.period_from or '', "list-period-from", 1, {"company": {"selector": "#list-company"}}, ["#list-company"], ["company"], initial_label=consulta.period_from_label or '') }}
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small text-muted mb-1">{{ _('Período hasta') }}</label>
+      {{ smart_select_field(_("Período hasta"), "accounting_period_to", "accounting_period_id", consulta.period_to or '', "list-period-to", 1, {"company": {"selector": "#list-company"}}, ["#list-company"], ["company"], initial_label=consulta.period_to_label or '') }}
+    </div>
+    {% endif %}
+    <div class="col-auto">
+      <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-funnel me-1"></i>{{ _('Filtrar') }}</button>
+      <a href="{{ url_for(request.endpoint) }}" class="btn btn-sm btn-outline-secondary">{{ _('Limpiar') }}</a>
+    </div>
+  </form>
+</div>
 {% endmacro %}
 
 {% macro rendizar_paginacion(consulta=None, vista=None, extra_params=None) %}

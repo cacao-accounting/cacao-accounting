@@ -806,6 +806,10 @@
             return line.account || Number(line.debit || 0) || Number(line.credit || 0);
           })
         });
+        const payloadInput = event && event.target
+          ? event.target.querySelector('input[name="journal_payload"]')
+          : null;
+        if (payloadInput) payloadInput.value = this.payload;
       },
 
       formatMoney: function (value) {

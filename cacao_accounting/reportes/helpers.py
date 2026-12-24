@@ -37,6 +37,48 @@ from cacao_accounting.i18n import _
 
 FECHA_DE_CREACION = "Fecha de creación"
 
+# Etiquetas base en español para los totales y resúmenes de reportes: las
+# plantillas las marcan con _() en vez de traducir claves técnicas en inglés.
+REPORT_SUMMARY_LABELS_ES: dict[str, str] = {
+    "assets": "Activos",
+    "liabilities": "Pasivos",
+    "equity": "Patrimonio",
+    "period_profit": "Utilidad del período",
+    "income": "Ingresos",
+    "cost": "Costos",
+    "expense": "Gastos",
+    "gross_profit": "Utilidad bruta",
+    "net_profit": "Utilidad neta",
+    "opening_balance": "Saldo inicial",
+    "debit": "Débito",
+    "credit": "Crédito",
+    "ending_balance": "Saldo final",
+    "difference": "Diferencia",
+    "functional_ending_balance": "Saldo en moneda funcional",
+    "operating": "Operación",
+    "operating_adjustments": "Ajustes de operación",
+    "investing": "Inversión",
+    "financing": "Financiación",
+    "net_change_cash": "Cambio neto de efectivo",
+    "cash_opening": "Efectivo inicial",
+    "cash_closing": "Efectivo final",
+    "company": "Compañía",
+    "ledger": "Libro",
+    "period": "Período",
+    "status": "Estado",
+    "records": "Registros",
+    "party_type": "Tipo de tercero",
+    "as_of_date": "Fecha clave",
+    "transaction_currency": "Moneda de transacción",
+    "original_amount": "Importe original",
+    "paid_amount": "Importe pagado",
+    "outstanding_amount": "Saldo pendiente",
+    "receipts_amount": "Cobros",
+    "payments_amount": "Pagos",
+    "subledger_amount": "Importe del submayor",
+    "gl_control_amount": "Importe de control del mayor",
+}
+
 reportes = Blueprint("reportes", __name__, template_folder="templates")
 
 REPORT_TABLE_HTML = "reportes/report_table.html"
@@ -176,6 +218,8 @@ _COLUMN_LABELS = {
     "outgoing_amount": "Importe saliente",
     "receipts_amount": "Cobros",
     "payments_amount": "Pagos",
+    "subledger_amount": "Importe del submayor",
+    "gl_control_amount": "Importe de control del mayor",
     "account_no": "Número de cuenta",
     "item_name": "Nombre del artículo",
     "item_code": "Artículo",
@@ -188,6 +232,8 @@ _COLUMN_LABELS = {
     "balance_qty": "Cantidad de saldo",
     "incoming_qty": "Cantidad entrante",
     "outgoing_qty": "Cantidad saliente",
+    "valuation_rate": "Tasa de valorización del saldo",
+    "movement_valuation_rate": "Costo unitario del movimiento",
     "value_change": "Variación de valor",
     "original_amount": "Importe original",
     "paid_amount": "Importe pagado",
@@ -235,6 +281,7 @@ _MONEY_COLUMNS = {
     "61_90",
     "over_90",
     "value_change",
+    "movement_valuation_rate",
     "stock_value",
     "remaining_stock_value",
 }
@@ -1562,6 +1609,7 @@ def _render_financial_report(
         all_column_headers=all_column_headers,
         display_rows=grouped_rows,
         totals=display_totals,
+        summary_labels=REPORT_SUMMARY_LABELS_ES,
         total_rows=report.total_rows,
         page=report.page,
         page_size=report.page_size,
@@ -1633,7 +1681,9 @@ def _render_operational_framework(
         or database.session.execute(database.select(Entity.currency).filter_by(code=company)).scalar_one_or_none()
     )
     _, columns, page, page_size, total_rows, page_rows = _operational_page_window(report)
-    display_headers = {column: _column_label(column, ledger_currency) for column in columns}
+    bank_amount_columns = {"receipts_amount", "payments_amount", "ending_balance"}
+    header_currency = None if report_code == "bank-balance-summary" else ledger_currency
+    display_headers = {column: _column_label(column, header_currency) for column in columns}
     display_rows = [
         {
             column: (
@@ -1655,6 +1705,12 @@ def _render_operational_framework(
             else _format_cell(key, value, ledger_currency)
         )
         for key, value in totals_raw.items()
+    }
+    bank_currencies = {str(row.values.get("currency")) for row in getattr(report, "rows", []) if row.values.get("currency")}
+    bank_total_currency = next(iter(bank_currencies)) if len(bank_currencies) == 1 else None
+    total_currency_by_key = {
+        key: bank_total_currency if report_code == "bank-balance-summary" and key in bank_amount_columns else display_currency
+        for key in totals
     }
     query = request.args.to_dict()
 
@@ -1680,6 +1736,8 @@ def _render_operational_framework(
         display_rows=display_rows,
         drill_down_urls=drill_down_urls,
         totals=totals,
+        total_currency_by_key=total_currency_by_key,
+        summary_labels=REPORT_SUMMARY_LABELS_ES,
         page=page,
         total_pages=total_pages,
         total_rows=total_rows,

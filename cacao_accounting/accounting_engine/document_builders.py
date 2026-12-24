@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, cast
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from cacao_accounting.accounting_engine.common.context import (
@@ -229,6 +229,14 @@ def _build_payment_bank_note_context(
         offset_decimals = _currency_decimals_for_context(offset_currency)
         offset_amount = quantize_money(amount * source_rate / offset_rate, offset_decimals)
         pre_quantization_bound = money_quantum(offset_decimals) * offset_rate / Decimal("2")
+        # El documento destino puede necesitar un importe exacto (p. ej. la
+        # reposición documental de caja chica); la diferencia por cuantización
+        # de la pata bancaria se resuelve como línea de redondeo.
+        intended_offset = getattr(document, "_treasury_offset_amount", None)
+        if intended_offset is not None:
+            intended_amount = quantize_money(Decimal(str(intended_offset)), offset_decimals)
+            pre_quantization_bound += abs(offset_amount - intended_amount)
+            offset_amount = intended_amount
 
     defaults = _company_defaults(company)
     bank_line = TreasuryAccountLineContext(
@@ -464,21 +472,98 @@ def _receipt_bridge_line(
     reclassified_amount: Decimal,
     bridge_account_id: str,
     bridge_side: str,
-) -> AccountLineSpec | None:
-    """Build the bridge line for the portion of a receipt item still in transit."""
+    return_expense_account_id: str | None = None,
+) -> list[AccountLineSpec]:
+    """Build bridge and unrecovered-freight lines for a receipt item."""
     allocated_receipt_amount, allocated_invoice_amount = allocation
     has_allocation = allocated_receipt_amount > 0 or allocated_invoice_amount > 0
     bridge_amount = amount - allocated_receipt_amount if has_allocation else amount - reclassified_amount
-    if bridge_amount <= 0:
-        return None
+    expense_amount = Decimal("0")
+    if document.is_return:
+        commercial_amount = min(_return_commercial_value(document, item), amount)
+        if commercial_amount > 0 and commercial_amount < amount:
+            bridge_amount = commercial_amount
+            expense_amount = amount - commercial_amount
+    lines: list[AccountLineSpec] = []
     description = getattr(item, "item_name", None) or item.item_code
-    return AccountLineSpec(
-        account_id=bridge_account_id,
-        amount=bridge_amount,
-        side=bridge_side,
-        description=f"{description} - {_('Cuenta puente compras')}",
-        party_id=document.supplier_id,
+    if bridge_amount > 0:
+        lines.append(
+            AccountLineSpec(
+                account_id=bridge_account_id,
+                amount=bridge_amount,
+                side=bridge_side,
+                description=f"{description} - {_('Cuenta puente compras')}",
+                party_id=document.supplier_id,
+            )
+        )
+    if expense_amount > 0:
+        if not return_expense_account_id:
+            raise CalculationContextBuilderError(_("Falta la cuenta de gasto del flete no recuperado para la devolución."))
+        lines.append(
+            AccountLineSpec(
+                account_id=return_expense_account_id,
+                amount=expense_amount,
+                side="debit",
+                description=f"{description} - {_('Flete no recuperado')}",
+                party_id=document.supplier_id,
+            )
+        )
+    return lines
+
+
+def _return_freight_expense_account(document: PurchaseReceipt, company: str) -> str | None:
+    """Cuenta de gasto del ítem de servicio asociado a la factura de flete."""
+    landed_cost_id = getattr(document, "import_landed_cost_id", None)
+    source = database.session.get(PurchaseReceipt, document.reversal_of) if document.reversal_of else None
+    landed_cost_id = landed_cost_id or (getattr(source, "import_landed_cost_id", None) if source else None)
+    if not landed_cost_id:
+        return None
+    charge_ids = select(ImportLandedCostCharge.id).where(ImportLandedCostCharge.import_landed_cost_id == landed_cost_id)
+    service_item_code = database.session.execute(
+        select(PurchaseInvoiceItem.item_code)
+        .where(
+            PurchaseInvoiceItem.import_landed_cost_charge_id.in_(charge_ids),
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if not service_item_code:
+        return None
+    return _item_account_id(str(service_item_code), company, "expense")
+
+
+def _return_commercial_value(document: PurchaseReceipt, item: PurchaseReceiptItem) -> Decimal:
+    """Valor comercial de la línea devuelta según su factura de compra."""
+    from sqlalchemy import func
+
+    source = database.session.get(PurchaseReceipt, document.reversal_of) if document.reversal_of else None
+    if source is None:
+        return Decimal("0")
+    invoice_ids = set(
+        database.session.execute(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.purchase_receipt_id == source.id,
+                PurchaseInvoice.docstatus == 1,
+            )
+        ).scalars()
     )
+    if not invoice_ids:
+        return Decimal("0")
+    total_amount, total_qty = database.session.execute(
+        select(
+            func.coalesce(func.sum(PurchaseInvoiceItem.amount), 0),
+            func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0),
+        ).where(
+            PurchaseInvoiceItem.purchase_invoice_id.in_(invoice_ids),
+            PurchaseInvoiceItem.item_code == item.item_code,
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).one()
+    qty = _decimal_value(total_qty)
+    if qty <= 0:
+        return Decimal("0")
+    returned_qty = _decimal_value(getattr(item, "qty_in_base_uom", None) or item.qty)
+    return (_decimal_value(total_amount) / qty) * returned_qty
 
 
 def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapshot: bool = True) -> CalculationContext:
@@ -516,11 +601,18 @@ def _build_purchase_receipt_context(document: PurchaseReceipt, *, include_snapsh
             document, item, company, amount, allocation, late_two_way_amounts, variance_account_id
         )
         account_lines.extend(reclassification_specs)
-        bridge_line = _receipt_bridge_line(
-            document, item, amount, allocation, reclassified_amount, bridge_account_id, bridge_side
+        account_lines.extend(
+            _receipt_bridge_line(
+                document,
+                item,
+                amount,
+                allocation,
+                reclassified_amount,
+                bridge_account_id,
+                bridge_side,
+                return_expense_account_id=(_return_freight_expense_account(document, company) if document.is_return else None),
+            )
         )
-        if bridge_line is not None:
-            account_lines.append(bridge_line)
         item_contexts.append(_item_context_from_purchase_receipt_item(item, item_categories.get(str(item.item_code))))
     preallocated_costs, landed_cost_total = _receipt_landed_cost_costs(document, items)
     if landed_cost_total > 0:
@@ -639,7 +731,17 @@ def _receipt_landed_cost_costs(
     previous_receipt_ids = (
         database.session.execute(
             select(PurchaseReceipt.id).where(
-                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                or_(
+                    PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                    PurchaseReceipt.id.in_(
+                        select(DocumentRelation.target_id).where(
+                            DocumentRelation.source_type == "import_landed_cost",
+                            DocumentRelation.source_id == landed_cost.id,
+                            DocumentRelation.target_type == "purchase_receipt",
+                            DocumentRelation.status == "active",
+                        )
+                    ),
+                ),
                 PurchaseReceipt.docstatus == 1,
                 PurchaseReceipt.is_return.is_(False),
                 PurchaseReceipt.id != document.id,
@@ -710,6 +812,69 @@ def _posted_landed_cost_charge_amounts(
     }
 
 
+def _charge_amount_at_rate(
+    charge: ImportLandedCostCharge,
+    rate: Decimal,
+    invoiced_amount: Decimal | None = None,
+) -> Decimal:
+    """Expresa un cargo en la moneda de la recepción usando su base valorada.
+
+    ``base_amount`` ya incorpora la tasa propia del cargo (su moneda original
+    hacia la moneda funcional, #2782). Al dividirlo por la tasa de la recepción
+    se obtiene el importe transaccional equivalente, de modo que la valuación,
+    el prorrateo y el GL de la recepción no revalúen el cargo con otra fecha.
+    """
+    if invoiced_amount is not None:
+        return invoiced_amount
+    base_amount = _decimal_value(charge.base_amount)
+    if base_amount > 0 and rate > 0:
+        return (base_amount / rate).quantize(Decimal("0.00000001"))
+    return _decimal_value(charge.amount)
+
+
+def _receipt_net_ratios(
+    current_relations: list[DocumentRelation],
+    receipt_items: list[PurchaseReceiptItem],
+) -> dict[str, Decimal]:
+    """Proporción neta/bruta por línea del expediente según la recepción.
+
+    La línea del costo de importación conserva el valor bruto; el descuento
+    comercial vive en la recepción. El prorrateo por valor debe usar el neto
+    efectivamente recibido sin reescalar entre monedas ni UOM.
+    """
+    receipt_by_id = {str(item.id): item for item in receipt_items}
+    gross_by_landed: dict[str, Decimal] = {}
+    net_by_landed: dict[str, Decimal] = {}
+    for relation in current_relations:
+        receipt_item = receipt_by_id.get(str(relation.target_item_id))
+        if receipt_item is None:
+            continue
+        key = str(relation.source_item_id)
+        gross = _decimal_value(receipt_item.qty) * _decimal_value(receipt_item.rate)
+        gross_by_landed[key] = gross_by_landed.get(key, Decimal("0")) + gross
+        net_by_landed[key] = net_by_landed.get(key, Decimal("0")) + _decimal_value(receipt_item.amount)
+    return {key: net_by_landed[key] / gross for key, gross in gross_by_landed.items() if gross}
+
+
+def _shipment_planned_base_qty(relation: DocumentRelation) -> Decimal:
+    """Return the full shipment quantity planned for an OC→ILC relation.
+
+    Partial receipts keep the received quantity in ``qty_in_base_uom`` so the
+    document flow tracks what is still pending; the replacement relation stores
+    the original planned quantity in its metadata for charge proration (#2792).
+    """
+    if relation.metadata_json:
+        try:
+            metadata = json.loads(relation.metadata_json)
+            if isinstance(metadata, dict) and metadata.get("planned_qty_in_base_uom"):
+                planned = _decimal_value(metadata["planned_qty_in_base_uom"])
+                if planned > 0:
+                    return planned
+        except (TypeError, json.JSONDecodeError):
+            pass
+    return _decimal_value(relation.qty_in_base_uom)
+
+
 def _allocate_receipt_shipment_charges(
     document: PurchaseReceipt,
     receipt_items: list[PurchaseReceiptItem],
@@ -722,26 +887,36 @@ def _allocate_receipt_shipment_charges(
 ) -> tuple[list[dict[str, Any]], Decimal]:
     """Allocate the shipment's final charge shares by cumulative receipt quantity."""
     relation_by_landed_item = {str(relation.target_item_id): relation for relation in shipment_relations}
-    if any(str(item.id) not in relation_by_landed_item for item in landed_items):
-        raise CalculationContextBuilderError(_("Cada artículo del expediente debe estar vinculado a su orden de compra."))
-    item_categories = resolve_item_category_ids(item.item_code for item in landed_items)
+    # Las relaciones OC→ILC representan solo lo efectivamente recibido: una
+    # línea excluida del embarque (cantidad cero) no participa en el prorrateo
+    # y su cargo queda pendiente para el siguiente embarque (#2741).
+    received_landed_items = [item for item in landed_items if str(item.id) in relation_by_landed_item]
+    if not received_landed_items:
+        return [], Decimal("0")
+    received_landed_item_ids = {str(item.id) for item in received_landed_items}
+    item_categories = resolve_item_category_ids(item.item_code for item in received_landed_items)
+    net_ratios = _receipt_net_ratios(current_relations, receipt_items)
     planned_items = [
         ItemContext(
             line_id=str(item.id),
             item_id=str(item.item_code),
             description=item.item_name or item.item_code,
-            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            quantity=_shipment_planned_base_qty(relation_by_landed_item[str(item.id)]),
             unit_price=_decimal_value(item.rate),
             gross_amount=_decimal_value(item.amount),
-            net_amount=_decimal_value(item.amount),
+            net_amount=_decimal_value(item.amount) * net_ratios.get(str(item.id), Decimal("1")),
             item_category=item_categories.get(str(item.item_code)),
             uom=item.uom or "unit",
             weight=_decimal_value(item.weight),
             volume=_decimal_value(item.volume),
         )
-        for item in landed_items
+        for item in received_landed_items
     ]
-    actual_invoice_amounts = _posted_landed_cost_charge_amounts(landed_cost, charges, document)
+    # Si una recepción previa ya aplicó parte del cargo, las recepciones
+    # posteriores siguen prorrateando el importe confirmado y la diferencia de
+    # facturación se resuelve en el cierre del cargo (#2801).Antes de la
+    # primera recepción, una factura contabilizada fija el costo realizado.
+    actual_invoice_amounts = {} if previous_relations else _posted_landed_cost_charge_amounts(landed_cost, charges, document)
     target_by_charge = {
         str(row.charge_id): str(row.import_landed_cost_item_id)
         for row in database.session.execute(
@@ -750,11 +925,16 @@ def _allocate_receipt_shipment_charges(
             )
         ).scalars()
     }
+    receipt_rate = _document_exchange_rate(document)
     charge_inputs = [
         {
             "source_rule_id": str(charge.id),
             "concept": charge.concept,
-            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "amount": _charge_amount_at_rate(
+                charge,
+                receipt_rate,
+                actual_invoice_amounts.get(str(charge.id)),
+            ),
             "tax_type": charge.charge_type,
             "allocation_method": charge.allocation_method or landed_cost.allocation_method,
         }
@@ -764,12 +944,16 @@ def _allocate_receipt_shipment_charges(
     targeted_allocations = [
         {
             "item_line_id": target_by_charge[str(charge.id)],
-            "amount": actual_invoice_amounts.get(str(charge.id), _decimal_value(charge.amount)),
+            "amount": _charge_amount_at_rate(
+                charge,
+                receipt_rate,
+                actual_invoice_amounts.get(str(charge.id)),
+            ),
             "concept": charge.concept,
             "source_rule_id": str(charge.id),
         }
         for charge in charges
-        if target_by_charge.get(str(charge.id))
+        if target_by_charge.get(str(charge.id)) in received_landed_item_ids
     ]
     planned_result = LandedCostEngine().calculate(
         planned_items,
@@ -794,7 +978,7 @@ def _allocate_receipt_shipment_charges(
     for full_allocation in planned_result.allocations:
         item_id = str(full_allocation.item_line_id)
         shipment_relation = relation_by_landed_item[item_id]
-        planned_qty = _decimal_value(shipment_relation.qty_in_base_uom)
+        planned_qty = _shipment_planned_base_qty(shipment_relation)
         current_rows = current_by_landed_item.get(item_id, [])
         current_qty = sum((_decimal_value(row.qty_in_base_uom) for row in current_rows), Decimal("0"))
         previous_qty = sum(
@@ -1114,6 +1298,11 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
         document, items, company=company, applies_to="purchase", event_type=event_type, include_snapshot=include_snapshot
     )
     already_capitalized = _already_capitalized_component_ids(document, company)
+    landed_inventory_accounts = {
+        str(item.id): str(account_id)
+        for item in items
+        if (account_id := inventory_account_id_for_document_line(document, item, company))
+    }
     return CalculationContext(
         company_id=company,
         document_type=document.document_type or "purchase_invoice",
@@ -1137,6 +1326,7 @@ def _build_purchase_invoice_context(document: PurchaseInvoice, *, include_snapsh
             custom_references={
                 "already_capitalized_components": sorted(already_capitalized),
                 "landed_cost_stock_adjustments": getattr(document, "_landed_cost_stock_adjustments", []),
+                "landed_inventory_accounts": landed_inventory_accounts,
             },
         ),
     )
@@ -1278,7 +1468,7 @@ def _landed_cost_planned_item_contexts(
             line_id=str(item.id),
             item_id=str(item.item_code),
             description=item.item_name or item.item_code,
-            quantity=_decimal_value(relation_by_landed_item[str(item.id)].qty_in_base_uom),
+            quantity=_shipment_planned_base_qty(relation_by_landed_item[str(item.id)]),
             unit_price=_decimal_value(item.rate) * rate,
             gross_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
             net_amount=_decimal_value(item.base_amount) or _decimal_value(item.amount) * rate,
@@ -1297,12 +1487,23 @@ def _landed_cost_receipt_rows(
     """Load posted receipt lines linked to the shipment no later than the invoice date."""
     receipts = list(
         database.session.execute(
-            select(PurchaseReceipt).where(
-                PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+            select(PurchaseReceipt)
+            .outerjoin(DocumentRelation, DocumentRelation.target_id == PurchaseReceipt.id)
+            .where(
+                or_(
+                    PurchaseReceipt.import_landed_cost_id == landed_cost.id,
+                    and_(
+                        DocumentRelation.source_type == "import_landed_cost",
+                        DocumentRelation.source_id == landed_cost.id,
+                        DocumentRelation.target_type == "purchase_receipt",
+                        DocumentRelation.status == "active",
+                    ),
+                ),
                 PurchaseReceipt.docstatus == 1,
                 PurchaseReceipt.is_return.is_(False),
                 PurchaseReceipt.posting_date <= posting_date,
             )
+            .distinct()
         )
         .scalars()
         .all()
@@ -1415,11 +1616,22 @@ def _append_landed_cost_warehouse_adjustments(
         )
 
 
-def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item: PurchaseReceiptItem) -> Decimal:
-    """Estimate sold quantity share when no positive landed-cost layer was created."""
+def _receipt_item_consumed_quantity_ratio(
+    receipt: PurchaseReceipt,
+    receipt_item: PurchaseReceiptItem,
+    posting_date: date | None = None,
+) -> Decimal:
+    """Estimate the consumed share of a receipt item without landed-cost layers.
+
+    The valuation queue is replayed across every warehouse so transferred
+    units remain inventory (#2748) and moving-average outflows, which do not
+    persist per-layer references, are still measured as consumption.
+    """
+    from cacao_accounting.contabilidad.posting_service import _valuation_queue
+
     source = (
         database.session.execute(
-            select(StockValuationLayer).where(
+            select(StockValuationLayer.id).where(
                 StockValuationLayer.company == receipt.company,
                 StockValuationLayer.item_code == receipt_item.item_code,
                 StockValuationLayer.warehouse == receipt_item.warehouse,
@@ -1431,32 +1643,49 @@ def _receipt_item_consumed_quantity_ratio(receipt: PurchaseReceipt, receipt_item
         .scalars()
         .first()
     )
-    if source is None or _decimal_value(source.qty) <= 0:
+    if source is None:
         return Decimal("0")
-    source_id = str(source.id)
-    later = database.session.execute(
-        select(StockValuationLayer).where(
-            StockValuationLayer.company == receipt.company,
-            StockValuationLayer.item_code == receipt_item.item_code,
-            StockValuationLayer.warehouse == receipt_item.warehouse,
-            StockValuationLayer.qty < 0,
-            StockValuationLayer.posting_date >= receipt.posting_date,
+    as_of_date = posting_date or receipt.posting_date
+    received_qty = _decimal_value(
+        database.session.execute(
+            select(func.coalesce(func.sum(StockValuationLayer.qty), 0)).where(
+                StockValuationLayer.company == receipt.company,
+                StockValuationLayer.item_code == receipt_item.item_code,
+                StockValuationLayer.voucher_type == "purchase_receipt",
+                StockValuationLayer.qty > 0,
+                StockValuationLayer.posting_date <= as_of_date,
+            )
+        ).scalar_one()
+    )
+    if received_qty <= 0:
+        return Decimal("0")
+    warehouses = (
+        database.session.execute(
+            select(StockValuationLayer.warehouse)
+            .where(
+                StockValuationLayer.company == receipt.company,
+                StockValuationLayer.item_code == receipt_item.item_code,
+            )
+            .distinct()
         )
-    ).scalars()
-    consumed_qty = Decimal("0")
-    for layer in later:
-        if str(layer.source_layer_id or "") == source_id:
-            consumed_qty += abs(_decimal_value(layer.qty))
-            continue
-        try:
-            details = json.loads(layer.consumed_layers or "[]")
-        except (TypeError, json.JSONDecodeError):
-            continue
-        consumed_qty += sum(
-            (_decimal_value(detail.get("qty")) for detail in details if str(detail.get("layer_id") or "") == source_id),
-            Decimal("0"),
-        )
-    return min(max(consumed_qty / _decimal_value(source.qty), Decimal("0")), Decimal("1"))
+        .scalars()
+        .all()
+    )
+    remaining_qty = sum(
+        (
+            _decimal_value(entry[1])
+            for warehouse in warehouses
+            for entry in _valuation_queue(
+                receipt.company,
+                receipt_item.item_code,
+                str(warehouse),
+                as_of_date=as_of_date,
+            )
+        ),
+        Decimal("0"),
+    )
+    remaining_ratio = min(max(remaining_qty / received_qty, Decimal("0")), Decimal("1"))
+    return Decimal("1") - remaining_ratio
 
 
 def _already_capitalized_component_ids(document: PurchaseInvoice, company: str) -> set[str]:
@@ -1660,6 +1889,7 @@ def _build_landed_cost_item_contexts(
 def _build_landed_cost_tax_rules(
     charges: list[ImportLandedCostCharge],
     allocation_method: str | None,
+    document_rate: Decimal,
 ) -> list[TaxRuleContext]:
     """Build tax rule contexts from import landed cost charges."""
     tax_rules: list[TaxRuleContext] = []
@@ -1678,7 +1908,7 @@ def _build_landed_cost_tax_rules(
                 tax_type=charge.charge_type,
                 calculation_method="fixed",
                 rate=Decimal("0"),
-                amount=_decimal_value(charge.amount),
+                amount=_charge_amount_at_rate(charge, document_rate),
                 base_mode="goods",
                 order=idx + 1,
                 accounting_treatment=treatment,
@@ -1733,8 +1963,9 @@ def _build_import_landed_cost_context(document: ImportLandedCost, *, include_sna
     charges = list(
         database.session.execute(select(ImportLandedCostCharge).filter_by(import_landed_cost_id=document.id)).scalars().all()
     )
-    total_charges_amount = sum((_decimal_value(c.amount) for c in charges), Decimal("0"))
-    tax_rules = _build_landed_cost_tax_rules(charges, allocation_method)
+    document_rate = _document_exchange_rate(document)
+    total_charges_amount = sum((_charge_amount_at_rate(c, document_rate) for c in charges), Decimal("0"))
+    tax_rules = _build_landed_cost_tax_rules(charges, allocation_method, document_rate)
 
     account_lines: list[AccountLineSpec] = []
     uses_pending_account = bool(document.purchase_order_id)
@@ -2325,12 +2556,63 @@ def _purchase_invoice_item_specs(
     return specs
 
 
+def _is_commercial_purchase_credit_note(document: PurchaseInvoice) -> bool:
+    """Return whether the document is a commercial supplier credit note."""
+    if not _is_purchase_credit_note(document):
+        return False
+    credit_note_type = getattr(document, "credit_note_type", None)
+    if credit_note_type is None and getattr(document, "document_type", None) == "purchase_credit_note":
+        credit_note_type = "commercial_adjustment"
+    return credit_note_type != "physical_return"
+
+
+def _purchase_credit_note_landed_cost_account_lines(
+    document: PurchaseInvoice,
+    invoice_items: list[PurchaseInvoiceItem],
+    company: str,
+) -> list[AccountLineSpec]:
+    """Credit the service expense account for a landed-cost supplier credit note.
+
+    The capitalized inventory valuation is deliberately left untouched: the
+    difference between the capitalized amount and the supplier credit is a
+    result adjustment (the AP balance is settled by the engine).
+    """
+    del document
+    lines: list[AccountLineSpec] = []
+    for item in invoice_items:
+        amount = _line_amount(item)
+        if amount <= 0:
+            continue
+        account_id = _require_account_id(
+            _item_account_for_line(item, company, "expense"),
+            _("Falta la cuenta de gasto del artículo de servicio para la nota de crédito del cargo de importación."),
+        )
+        lines.append(
+            AccountLineSpec(
+                account_id=account_id,
+                amount=amount,
+                side="credit",
+                description=getattr(item, "description", None) or getattr(item, "item_name", None) or item.item_code,
+            )
+        )
+    return lines
+
+
 def _purchase_invoice_account_lines(
     document: PurchaseInvoice,
     items: list[PurchaseInvoiceItem],
     company: str,
 ) -> list[AccountLineSpec]:
     """Resolve the non-tax lines for purchase invoices and credit notes."""
+    if _is_commercial_purchase_credit_note(document):
+        source_invoice = (
+            database.session.get(PurchaseInvoice, document.reversal_of) if getattr(document, "reversal_of", None) else None
+        )
+        landed_cost_id = getattr(document, "import_landed_cost_id", None) or getattr(
+            source_invoice, "import_landed_cost_id", None
+        )
+        if landed_cost_id:
+            return _purchase_credit_note_landed_cost_account_lines(document, items, company)
     if getattr(document, "import_landed_cost_id", None):
         return _landed_cost_purchase_invoice_account_lines(document, items, company)
     flags = _resolve_purchase_invoice_line_flags(document, company)
@@ -2361,6 +2643,18 @@ def _invoice_receipt_allocation_amounts(item: PurchaseInvoiceItem) -> tuple[Deci
 def _purchase_invoice_has_receipt(document: PurchaseInvoice, company: str) -> bool:
     """Return whether the invoice has an approved receipt dated no later than it."""
     if getattr(document, "purchase_receipt_id", None):
+        return True
+    linked_receipt_id = database.session.execute(
+        select(DocumentRelation.source_id)
+        .where(
+            DocumentRelation.source_type == "purchase_receipt",
+            DocumentRelation.target_type == "purchase_invoice",
+            DocumentRelation.target_id == document.id,
+            DocumentRelation.status == "active",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if linked_receipt_id:
         return True
     if not getattr(document, "purchase_order_id", None):
         return False
@@ -2516,14 +2810,18 @@ def _revaluation_document_net(
 
     from cacao_accounting.contabilidad.exchange_revaluation_service import EXCHANGE_REVALUATION_STATUS_POSTED
 
-    active_run_ids = (
-        select(ExchangeRevaluation.id)
-        .join(ExchangeRevaluationItem, ExchangeRevaluationItem.revaluation_id == ExchangeRevaluation.id)
+    # #2708: no basta con filtrar la corrida; el GL de la misma corrida y
+    # cuenta puede contener los ajustes de otros documentos del mismo tercero.
+    # Se suman únicamente las líneas vinculadas a los ítems de este documento.
+    document_line_ids = (
+        select(ExchangeRevaluationItem.journal_line_id)
+        .join(ExchangeRevaluation, ExchangeRevaluation.id == ExchangeRevaluationItem.revaluation_id)
         .where(
             ExchangeRevaluation.company == company,
             ExchangeRevaluation.status == EXCHANGE_REVALUATION_STATUS_POSTED,
             ExchangeRevaluationItem.source_document_type == document_type,
             ExchangeRevaluationItem.source_document_id == document_id,
+            ExchangeRevaluationItem.journal_line_id.is_not(None),
         )
     )
     reval_row = database.session.execute(
@@ -2532,7 +2830,7 @@ def _revaluation_document_net(
             GLEntry.ledger_id == ledger_id,
             GLEntry.account_id == party_account_id,
             GLEntry.voucher_type == "exchange_revaluation",
-            GLEntry.voucher_id.in_(active_run_ids),
+            GLEntry.id.in_(document_line_ids),
             GLEntry.is_cancelled.is_(False),
         )
     ).scalar_one()
@@ -2607,9 +2905,33 @@ def _prior_payment_document_net(
     for payment_id, document_allocated in document_allocations.items():
         payment_total = payment_totals.get(payment_id, Decimal("0"))
         if payment_total > 0:
+            ratio = document_allocated / payment_total
             payment_entries_net = voucher_net("payment_entry", [payment_id])
-            payments_net += payment_entries_net * (document_allocated / payment_total)
+            payments_net += payment_entries_net * ratio
+            # #2704: la liquidación de un anticipo reduce la cuenta de tercero desde
+            # un diario de neteo vinculado al pago, no desde el propio pago (cuyas
+            # líneas viven en la cuenta de anticipos). Sin incluirlo, el valor en
+            # libros ignora el neteo y el siguiente pago libera el total original en
+            # los libros secundarios, rompiendo la conciliación AR/AP-GL.
+            settlement_journal_ids = _advance_settlement_journal_ids(payment_id, company)
+            if settlement_journal_ids:
+                payments_net += voucher_net("journal_entry", settlement_journal_ids) * ratio
     return payments_net
+
+
+def _advance_settlement_journal_ids(payment_id: str, company: str) -> list[str]:
+    """Diarios de neteo de anticipo vinculados a un pago, vigentes."""
+    journal_ids = database.session.execute(
+        select(DocumentRelation.target_id).where(
+            DocumentRelation.source_type == "payment_entry",
+            DocumentRelation.source_id == payment_id,
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.relation_type == "advance_settlement",
+            DocumentRelation.status == "active",
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+        )
+    ).scalars()
+    return [str(journal_id) for journal_id in journal_ids if journal_id]
 
 
 def _cutoff_timestamp(as_of_date: date) -> datetime:

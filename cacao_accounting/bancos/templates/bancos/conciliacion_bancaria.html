@@ -104,6 +104,39 @@
     <p class="text-muted mb-0">{{ _("Seleccione una compañía para conciliar transacciones.") }}</p>
     {% endif %}
   </form>
+  {% if company %}
+  <div class="p-3 border-top">
+    <h6>{{ _("Partidas del libro pendientes de conciliar") }}</h6>
+    <p class="text-muted small mb-2">{{ _("Pagos y asientos del banco aún no aplicados a una línea del extracto.") }}</p>
+    <div class="table-responsive">
+      <table class="ca-table">
+        <caption class="visually-hidden">{{ _("Partidas del libro pendientes de conciliar") }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{{ _("Tipo") }}</th>
+            <th scope="col">{{ _("Fecha") }}</th>
+            <th scope="col">{{ _("Referencia") }}</th>
+            <th scope="col">{{ _("Monto") }}</th>
+            <th scope="col">{{ _("Estado") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in pending_book_items %}
+          <tr>
+            <td>{{ item.item_type }}</td>
+            <td>{{ item.posting_date or '-' }}</td>
+            <td>{{ item.reference }}</td>
+            <td>{{ format_money_with_currency(item.amount, item.currency) }}</td>
+            <td>{{ item.status }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5">{{ _("No hay partidas del libro pendientes.") }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 {% endblock %}

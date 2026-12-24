@@ -436,7 +436,11 @@
         availableUoms: Array.isArray(config.uoms) ? [...config.uoms] : [],
         availableWarehouses: Array.isArray(config.warehouses) ? [...config.warehouses] : [],
         availableSourceTypes: normalizeAvailableSourceTypes(config.formKey, config.availableSourceTypes),
+        singleSourceDocumentTypes: Array.isArray(config.singleSourceDocumentTypes)
+          ? [...config.singleSourceDocumentTypes]
+          : [],
         allowManualAmount: config.allowManualAmount === true,
+        allowZeroQty: config.allowZeroQty === true,
         searchCriteria: {
           source_type: config.initialSourceType || ''
         },
@@ -509,6 +513,7 @@
 
         prepareSubmit(event) {
           this.submitError = '';
+          this.syncHeaderInputs();
           this.syncLineInputs();
           if (this.sourceHydrationPending || this.loadingSource) {
             this.submitError = i18n.errorLoadingSourceStep || 'Espere a que termine la carga del documento origen.';
@@ -544,13 +549,24 @@
         syncLineInputs() {
           const root = this.$root || document;
           const fields = ['item_code', 'item_name', 'description', 'uom', 'qty', 'rate', 'amount',
+            'discount_percentage', 'discount_amount',
             'batch_id', 'serial_no', 'account', 'warehouse', 'source_warehouse', 'target_warehouse',
             'cost_center', 'unit', 'project', 'remarks', 'source_type', 'source_id', 'source_item_id'];
-          const monetaryScales = new Map([['qty', 9], ['rate', 9], ['amount', 4]]);
+          const monetaryScales = new Map([
+            ['qty', 9], ['rate', 9], ['amount', 4], ['discount_percentage', 4], ['discount_amount', 4]
+          ]);
           for (const [index, line] of this.lines.entries()) {
+            const excludedLine = this.allowZeroQty && decimal.isZero(line.qty);
             for (const field of fields) {
               const input = root.querySelector(`[name="${field}_${index}"]`);
               if (!input) continue;
+              if (excludedLine) {
+                // Una línea devuelta por completo no debe enviarse: el
+                // servidor exige cantidad positiva y la omite sin item_code.
+                input.value = '';
+                continue;
+              }
+              if (field === 'item_code' && input.value) line.item_code = input.value;
               const value = line[field];
               const scale = monetaryScales.get(field);
               const stringValue = scale === undefined ? String(value) : toCurrencyString(value, scale);
@@ -558,6 +574,14 @@
               input.dispatchEvent(new Event('input', { bubbles: true }));
               input.dispatchEvent(new Event('change', { bubbles: true }));
             }
+          }
+        },
+
+        syncHeaderInputs() {
+          const root = this.$root || document;
+          for (const field of ['currency', 'transaction_currency']) {
+            const input = root.querySelector(`[name="${field}"]`);
+            if (input?.value) this.header[field] = input.value;
           }
         },
 
@@ -1014,6 +1038,7 @@
             type: line.type || 'tax',
             calculation_method: line.calculation_method || 'percentage',
             base_mode: line.base_mode || 'goods',
+            base_amount: toCurrencyString(line.base_amount, 4),
             include_concepts: line.include_concepts || [],
             exclude_concepts: line.exclude_concepts || [],
             rate: toCurrencyString(line.rate, 4),
@@ -1155,7 +1180,7 @@
 	        newTaxLine() {
 	          return {
 	            line_id: createUid(),
-	            source_rule_id: `MANUAL-${createUid()}`,
+	            source_rule_id: `MANUAL-${createUid().replace(/[^a-zA-Z0-9]/g, "").slice(0, 18)}`,
 	            manual: true,
 	            concept: i18n.manualTaxConcept || 'Cargo manual',
 	            type: 'charge',
@@ -1315,6 +1340,9 @@
             if (config.sourcePricingFromApi === true && typeof data.pricing_redacted === 'boolean') {
               this.updateSourcePricingVisibility(this.searchCriteria.source_type, data.pricing_redacted);
             }
+            if (data.header && typeof data.header === 'object') {
+              this.applySourceHeader(data.header);
+            }
             this.sourceItems = this.mapSourceItems(data.items);
             return true;
           } catch (err) {
@@ -1351,6 +1379,21 @@
 
         selectedSourceIds() {
           return [...new Set(this.sourceDocuments.filter(isItemSelected).map(extractSourceId).filter(Boolean))];
+        },
+
+        singleSourceDocumentSelectionActive() {
+          return this.singleSourceDocumentTypes.includes(this.searchCriteria.source_type || '');
+        },
+
+        isSourceDocumentSelectionDisabled(document) {
+          if (!this.singleSourceDocumentSelectionActive()) return false;
+          const selectedIds = new Set([
+            ...(this.lines || [])
+              .filter((line) => line.source_type === this.searchCriteria.source_type && line.source_id)
+              .map((line) => line.source_id),
+            ...this.sourceDocuments.filter((candidate) => candidate.selected).map((candidate) => candidate.source_id),
+          ]);
+          return [...selectedIds].some((sourceId) => sourceId !== document.source_id);
         },
 
         sourceLookupSignature(selectedIds = []) {
@@ -1420,6 +1463,7 @@
           const params = new URLSearchParams();
           params.append('target_type', context.target_type);
           params.append('company', context.company);
+          if (context.source_type) params.append('source_type', context.source_type);
           params.append('party_type', context.party_type);
           params.append('party_id', context.party_id);
 
@@ -1454,8 +1498,22 @@
           return result;
         },
 
+        resolveSelectionSourceType() {
+          if (this.searchCriteria.source_type) return this.searchCriteria.source_type;
+          const selectedTypes = [
+            ...new Set(
+              this.sourceDocuments.filter(isItemSelected).map((doc) => doc.source_type).filter(Boolean)
+            ),
+          ];
+          if (selectedTypes.length === 1) {
+            this.searchCriteria.source_type = selectedTypes[0];
+          }
+          return this.searchCriteria.source_type || '';
+        },
+
         async fetchSourceItems() {
           const selectedIds = this.selectedSourceIds();
+          this.resolveSelectionSourceType();
           const requestId = this.beginSourceRequest();
           const context = this.sourceLookupContext();
           const requestSignature = this.sourceLookupSignature(selectedIds);
@@ -1618,6 +1676,12 @@
           line.qty = this.normalizeSourceQty(item);
           line.uom = item.uom || '';
           line.rate = toCurrencyString(item.rate, 9);
+          if (item.discount_percentage !== undefined && item.discount_percentage !== null) {
+            line.discount_percentage = toCurrencyString(item.discount_percentage, 4);
+          }
+          if (item.discount_amount !== undefined && item.discount_amount !== null) {
+            line.discount_amount = toCurrencyString(item.discount_amount, 4);
+          }
           line.warehouse = item.warehouse || item.target_warehouse || line.warehouse || '';
           line.source_warehouse = item.source_warehouse || line.source_warehouse || '';
           line.target_warehouse = item.target_warehouse || line.target_warehouse || '';

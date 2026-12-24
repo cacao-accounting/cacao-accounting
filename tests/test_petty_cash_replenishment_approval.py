@@ -1174,6 +1174,7 @@ def test_concurrent_petty_cash_setup_creates_one_default(replenishment_app):
 def test_concurrent_reconciliation_adjustment_posts_one_journal(replenishment_app, monkeypatch):
     """Two independent adjustments publish one journal and retain its pointer."""
     application, ids = replenishment_app
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
     with application.app_context():
         company = ids["company"]
         fund = database.session.execute(database.select(PettyCashAccount).filter_by(company=company)).scalar_one()
@@ -1256,6 +1257,13 @@ def test_concurrent_reconciliation_adjustment_posts_one_journal(replenishment_ap
         reconciliation_id = reconciliation.id
         cash_account_id = fund.account_id
         adjustment_account_id = expense_account.id
+        with pytest.raises(ValueError, match="Los datos financieros posteados son inmutables"):
+            database.session.execute(
+                database.update(PettyCashReconciliation)
+                .where(PettyCashReconciliation.id == reconciliation_id)
+                .values(adjustment_account_id=adjustment_account_id, adjustment_journal_id="forged-journal")
+            )
+        database.session.rollback()
         if database.engine.dialect.name == "sqlite":
             database.session.connection().exec_driver_sql(
                 "CREATE TRIGGER fail_reconciliation_adjustment "

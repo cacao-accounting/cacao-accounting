@@ -26,6 +26,7 @@ from cacao_accounting.bancos.reconciliation_service import (
     BankReconciliationMatch,
     BankReconciliationRequest,
     bank_transaction_pending_amount,
+    pending_bank_book_items,
     reconcile_bank_items,
 )
 
@@ -98,6 +99,8 @@ from cacao_accounting.audit_trail_service import format_document_timeline, log_c
 
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
+    PettyCashExpenseLine,
+    PettyCashExpenseTaxLineInput,
     _optional_text,
     _safe_bank_reconciliation_candidates,
     _validate_bank_account_numbering_defaults,
@@ -123,6 +126,11 @@ from cacao_accounting.bancos.services import (
     _payment_source_rows_from_request,
     create_petty_cash_account,
     create_petty_cash_expense,
+    save_petty_cash_expense_draft,
+    post_petty_cash_expense_draft,
+    get_petty_cash_rendition_draft,
+    save_petty_cash_rendition_draft,
+    post_petty_cash_rendition_draft,
     create_petty_cash_reconciliation,
     create_petty_cash_replenishment,
     petty_cash_expenses_available_for_replenishment,
@@ -132,7 +140,6 @@ from cacao_accounting.bancos.services import (
     create_petty_cash_voucher,
     update_petty_cash_voucher,
     petty_cash_accounts,
-    petty_cash_expenses,
     petty_cash_ledger_balance_in_fund_currency,
     petty_cash_vouchers,
     reconcile_petty_cash,
@@ -559,12 +566,14 @@ def bancos_conciliacion_bancaria():
         transactions = database.session.execute(query.order_by(BankTransaction.posting_date)).scalars().all()
     suggestions = {transaction.id: _safe_bank_reconciliation_candidates(transaction) for transaction in transactions}
     transaction_currencies = _bank_transaction_currency_map(transactions)
+    pending_book = pending_bank_book_items(company) if company else []
     return render_template(
         "bancos/conciliacion_bancaria.html",
         titulo=_("Conciliación Bancaria") + " - " + APPNAME,
         transactions=transactions,
         transaction_currencies=transaction_currencies,
         suggestions=suggestions,
+        pending_book_items=pending_book,
         company=company,
         companies=companies,
         reconciliation_date=date.today().isoformat(),
@@ -617,6 +626,7 @@ def bancos_conciliacion_bancaria_cuenta(bank_account_id: str):
         transactions=transactions,
         transaction_currencies=transaction_currencies,
         suggestions=suggestions,
+        pending_book_items=pending_bank_book_items(bank_account.company, bank_account_id=bank_account_id),
         company=bank_account.company,
         companies=_reconciliation_companies(),
         reconciliation_date=date.today().isoformat(),
@@ -1471,6 +1481,7 @@ def caja_chica_editar(pc_id):
                 float_amount=_form_decimal("float_amount", "0") if request.form.get("float_amount") else None,
                 overdraft_limit=_form_decimal("overdraft_limit", "0") if request.form.get("overdraft_limit") else None,
                 notes=request.form.get("notes") or None,
+                actor_id=str(current_user.id),
             )
         except ValueError as exc:
             flash(_(str(exc)), "danger")
@@ -1783,7 +1794,94 @@ def caja_chica_vale_liquidar(v_id):
     if not voucher:
         abort(404)
     exige_acceso_compania("cash", voucher.company or "", "crear")
-    return redirect(url_for("bancos.caja_chica_gasto_nuevo", voucher_id=voucher.id))
+    return redirect(url_for("bancos.caja_chica_vale_rendicion", v_id=voucher.id))
+
+
+def _rendition_posting_date_from_form() -> date | None:
+    """Lee y valida la fecha opcional de la rendición desde el formulario."""
+    raw_posting_date = (request.form.get("posting_date") or "").strip()
+    if not raw_posting_date:
+        return None
+    try:
+        return date.fromisoformat(raw_posting_date)
+    except ValueError as exc:
+        raise ValueError(_("La fecha de la rendición no es válida.")) from exc
+
+
+def _process_rendition_post(voucher: PettyCashVoucher) -> None:
+    """Guarda o contabiliza la rendición enviada por el formulario."""
+    try:
+        lines = _rendition_lines_from_request(request.form)
+        confirmed_by = str(current_user.id) if request.form.get("remainder_confirmed") else None
+        draft = save_petty_cash_rendition_draft(
+            voucher_id=voucher.id,
+            lines=lines,
+            remainder_confirmed_by=confirmed_by,
+            remainder_confirmed_at=date.today() if confirmed_by else None,
+            remarks=request.form.get("remarks") or None,
+            actor_id=str(current_user.id),
+            posting_date=_rendition_posting_date_from_form(),
+        )
+        if request.form.get("action") == "post":
+            post_petty_cash_rendition_draft(draft.expense_id, actor_id=str(current_user.id))
+            flash(_("Rendición de vale contabilizada correctamente."), "success")
+        else:
+            flash(_("Rendición guardada como borrador."), "success")
+    except ValueError as exc:
+        flash_error(exc)
+
+
+@bancos.route("/petty-cash-voucher/<v_id>/rendition", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "crear")
+def caja_chica_vale_rendicion(v_id):
+    """Registra o retoma la rendición en borrador de un vale entregado."""
+    voucher = database.session.get(PettyCashVoucher, v_id)
+    if not voucher:
+        abort(404)
+    exige_acceso_compania("cash", voucher.company or "", "crear")
+    draft = get_petty_cash_rendition_draft(voucher.id)
+    if request.method == "POST":
+        _process_rendition_post(voucher)
+        return redirect(url_for("bancos.caja_chica_vale_rendicion", v_id=voucher.id))
+    fund = database.session.get(PettyCashAccount, voucher.petty_cash_id) if voucher.petty_cash_id else None
+    return render_template(
+        "bancos/caja_chica_rendicion.html",
+        voucher=voucher,
+        draft=draft,
+        fund=fund,
+        vouchers_currency=petty_cash_fund_currency(fund) if fund else voucher.transaction_currency,
+        default_posting_date=(draft.posting_date if draft and draft.posting_date else date.today()).isoformat(),
+        titulo=_("Rendición de Vale de Caja Chica") + " - " + APPNAME,
+    )
+
+
+def _rendition_lines_from_request(form_data) -> list[PettyCashExpenseLine]:
+    """Lee hasta veinte líneas de rendición del formulario."""
+    lines: list[PettyCashExpenseLine] = []
+    for index in range(20):
+        account = (form_data.get(f"rendition_account_{index}") or "").strip()
+        amount_raw = (form_data.get(f"rendition_amount_{index}") or "").strip()
+        if not account and not amount_raw:
+            continue
+        if not account or not amount_raw:
+            raise ValueError(_("Cada línea de la rendición requiere cuenta e importe."))
+        try:
+            amount = Decimal(amount_raw)
+        except InvalidOperation as exc:
+            raise ValueError(_("El importe de la rendición no es válido.")) from exc
+        lines.append(
+            PettyCashExpenseLine(
+                expense_account_code=account,
+                amount=amount,
+                cost_center_code=(form_data.get(f"rendition_cost_center_{index}") or "").strip(),
+                remarks=(form_data.get(f"rendition_remarks_{index}") or "").strip() or None,
+            )
+        )
+    if not lines:
+        raise ValueError(_("La rendición requiere al menos una línea."))
+    return lines
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -1795,15 +1893,22 @@ def caja_chica_vale_liquidar(v_id):
 @verifica_acceso("cash")
 def caja_chica_gasto_lista():
     """Listado de gastos de caja chica."""
-    companies = _cash_company_codes()
-    registros = []
-    for company in companies:
-        registros.extend(petty_cash_expenses(company))
-    fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in registros if registro.petty_cash_id})
+    consulta = _paginate_list(
+        PettyCashExpense,
+        (
+            PettyCashExpense.document_no,
+            PettyCashExpense.beneficiary,
+            PettyCashExpense.concept,
+            PettyCashExpense.expense_account_code,
+            PettyCashExpense.company,
+        ),
+        database.select(PettyCashExpense).order_by(PettyCashExpense.posting_date.desc(), PettyCashExpense.id.desc()),
+    )
+    fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in consulta.items if registro.petty_cash_id})
     titulo = _("Listado de Gastos de Caja Chica") + " - " + APPNAME
     return render_template(
         "bancos/caja_chica_gasto_lista.html",
-        registros=registros,
+        consulta=consulta,
         fondos=fondos,
         creatable_companies=_cash_creatable_companies(),
         titulo=titulo,
@@ -1818,7 +1923,103 @@ def _currency_input_step(currency_code: str | None) -> str:
     return "0." + ("0" * (decimals - 1)) + "1"
 
 
-def _render_petty_cash_expense_form(formulario, funds, title, selected_fund_id: str | None = None):
+def _configure_petty_cash_expense_form(formulario) -> list[Any]:
+    """Configura las opciones de los selectores del formulario de gasto."""
+    formulario.company.choices = [(code, code) for code in _cash_company_codes()]
+    fondos = _obtener_fondos_compania()
+    formulario.petty_cash_id.choices = [(f.id, f"{f.company} - {f.name}") for f in fondos]
+    from cacao_accounting.database import Currency, TaxRule
+
+    formulario.transaction_currency.choices = [("", _("Moneda del fondo"))] + [
+        (currency.code, f"{currency.code} - {currency.name}")
+        for currency in database.session.execute(
+            database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)
+        ).scalars()
+    ]
+    formulario.withholding_rule_id.choices = [("", "")] + [
+        (str(rule.id), f"{rule.company} - {rule.name}")
+        for rule in database.session.execute(
+            database.select(TaxRule)
+            .where(TaxRule.tax_type == "withholding", TaxRule.is_active.is_(True))
+            .order_by(TaxRule.name)
+        ).scalars()
+    ]
+    return fondos
+
+
+def _expense_form_state(expense: PettyCashExpense | None = None) -> SimpleNamespace:
+    """Rehidrata los smart selects del gasto desde el POST o desde el borrador."""
+    if request.method == "POST":
+        return SimpleNamespace(
+            company=request.form.get("company") or "",
+            naming_series_id=request.form.get("naming_series") or "",
+            petty_cash_id=request.form.get("petty_cash_id") or "",
+            expense_account_code=request.form.get("expense_account_code") or "",
+            cost_center_code=request.form.get("cost_center_code") or "",
+            unit_code=request.form.get("unit_code") or "",
+            project_code=request.form.get("project_code") or "",
+        )
+    if expense is not None:
+        return SimpleNamespace(
+            company=expense.company or "",
+            naming_series_id=expense.naming_series_id or "",
+            petty_cash_id=expense.petty_cash_id or "",
+            expense_account_code=expense.expense_account_code or "",
+            cost_center_code=expense.cost_center_code or "",
+            unit_code=expense.unit_code or "",
+            project_code=expense.project_code or "",
+        )
+    return SimpleNamespace(
+        company="",
+        naming_series_id="",
+        petty_cash_id="",
+        expense_account_code="",
+        cost_center_code="",
+        unit_code="",
+        project_code="",
+    )
+
+
+def _expense_tax_lines_for_form(expense: PettyCashExpense | None) -> list[dict[str, Any]]:
+    """Devuelve las líneas fiscales de un borrador para renderizar su edición."""
+    if expense is None:
+        return []
+    from cacao_accounting.database import PettyCashExpenseTaxLine
+
+    rows = (
+        database.session.execute(
+            database.select(PettyCashExpenseTaxLine)
+            .where(PettyCashExpenseTaxLine.expense_id == expense.id)
+            .order_by(PettyCashExpenseTaxLine.created, PettyCashExpenseTaxLine.id)
+        )
+        .scalars()
+        .all()
+    )
+    result = []
+    for row in rows:
+        account = database.session.get(Accounts, row.account_id) if row.account_id else None
+        result.append(
+            {
+                "concept": row.concept,
+                "base_amount": str(row.base_amount or 0),
+                "rate": str(row.rate or 0),
+                "account_id": account.code if account is not None else (row.account_id or ""),
+                "is_included": bool(row.is_included),
+                "is_exempt": bool(row.is_exempt),
+            }
+        )
+    return result
+
+
+def _render_petty_cash_expense_form(
+    formulario,
+    funds,
+    title,
+    selected_fund_id: str | None = None,
+    *,
+    expense: PettyCashExpense | None = None,
+    tax_lines: list[dict[str, Any]] | None = None,
+):
     """Renderiza el formulario con el paso de importe de cada fondo."""
     fund_amount_steps = {f.id: _currency_input_step(f.currency) for f in funds}
     amount_step = fund_amount_steps.get(selected_fund_id or "", "0.01")
@@ -1829,6 +2030,9 @@ def _render_petty_cash_expense_form(formulario, funds, title, selected_fund_id: 
         fund_amount_steps=fund_amount_steps,
         amount_step=amount_step,
         titulo=title,
+        expense=expense,
+        form_state=_expense_form_state(expense),
+        tax_lines=tax_lines or [],
     )
 
 
@@ -1837,14 +2041,11 @@ def _render_petty_cash_expense_form(formulario, funds, title, selected_fund_id: 
 @login_required
 @verifica_permiso("cash", "crear")
 def caja_chica_gasto_nuevo():
-    """Formulario para crear un gasto de caja chica (postea al GL)."""
+    """Formulario para crear un gasto de caja chica (borrador o posteado)."""
     from cacao_accounting.bancos.forms import FormularioPettyCashExpense
 
     formulario = FormularioPettyCashExpense()
-    companies = [(code, code) for code in _cash_company_codes()]
-    formulario.company.choices = companies
-    fondos = _obtener_fondos_compania()
-    formulario.petty_cash_id.choices = [(f.id, f"{f.company} - {f.name}") for f in fondos]
+    fondos = _configure_petty_cash_expense_form(formulario)
     voucher_id = request.args.get("voucher_id") or request.form.get("voucher_id") or ""
     voucher = _voucher_for_expense_form(voucher_id, fondos)
     if voucher and request.method == "GET":
@@ -1861,6 +2062,59 @@ def caja_chica_gasto_nuevo():
         titulo,
         selected_fund.id if selected_fund else None,
     )
+
+
+@bancos.route("/petty-cash-expense/<e_id>/edit", methods=["GET", "POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "editar")
+def caja_chica_gasto_editar(e_id):
+    """Abre, edita o contabiliza un gasto directo en borrador."""
+    expense = database.session.get(PettyCashExpense, e_id)
+    if not expense:
+        abort(404)
+    exige_acceso_compania("cash", expense.company or "", "editar")
+    if expense.docstatus != 0:
+        flash(_("Solo se pueden editar gastos en estado borrador."), "danger")
+        return redirect(url_for("bancos.caja_chica_gasto_lista"))
+    if expense.voucher_id and (expense.remarks or "").startswith("petty-cash-rendition:"):
+        return redirect(url_for("bancos.caja_chica_vale_rendicion", v_id=expense.voucher_id))
+
+    from cacao_accounting.bancos.forms import FormularioPettyCashExpense
+
+    formulario = FormularioPettyCashExpense()
+    fondos = _configure_petty_cash_expense_form(formulario)
+    titulo = _("Editar Gasto de Caja Chica") + " - " + APPNAME
+    if request.method == "POST":
+        return _submit_petty_cash_expense_form(formulario, fondos, titulo, expense=expense)
+    _prefill_expense_form_from_record(formulario, expense)
+    return _render_petty_cash_expense_form(
+        formulario,
+        fondos,
+        titulo,
+        expense.petty_cash_id,
+        expense=expense,
+        tax_lines=_expense_tax_lines_for_form(expense),
+    )
+
+
+@bancos.route("/petty-cash-expense/<e_id>/post", methods=["POST"])
+@modulo_activo("cash")
+@login_required
+@verifica_permiso("cash", "crear")
+def caja_chica_gasto_contabilizar(e_id):
+    """Contabiliza explícitamente un gasto directo en borrador."""
+    expense = database.session.get(PettyCashExpense, e_id)
+    if not expense:
+        abort(404)
+    exige_acceso_compania("cash", expense.company or "", "crear")
+    try:
+        post_petty_cash_expense_draft(expense.id, actor_id=str(current_user.id))
+    except ValueError as exc:
+        flash(_(str(exc)), "danger")
+    else:
+        flash(_("Gasto de caja chica registrado y contabilizado."), "success")
+    return redirect(url_for("bancos.caja_chica_gasto_lista"))
 
 
 def _voucher_for_expense_form(voucher_id, funds):
@@ -1887,37 +2141,114 @@ def _prefill_expense_form_from_voucher(formulario, voucher) -> None:
     formulario.project_code.data = voucher.project_code
 
 
-def _submit_petty_cash_expense_form(formulario, funds, title):
-    """Validate company scope and submit the expense form to the posting service."""
-    company = request.form.get("company")
-    petty_cash_id = request.form.get("petty_cash_id")
+def _prefill_expense_form_from_record(formulario, expense: PettyCashExpense) -> None:
+    """Carga en el formulario los campos de un gasto en borrador persistido."""
+    formulario.company.data = expense.company or ""
+    formulario.petty_cash_id.data = expense.petty_cash_id or ""
+    formulario.naming_series.data = expense.naming_series_id or ""
+    formulario.voucher_id.data = expense.voucher_id or ""
+    formulario.posting_date.data = expense.posting_date.isoformat() if expense.posting_date else ""
+    formulario.beneficiary.data = expense.beneficiary or ""
+    formulario.concept.data = expense.concept or ""
+    formulario.expense_account_code.data = expense.expense_account_code or ""
+    formulario.amount.data = f"{expense.amount or 0:.2f}"
+    formulario.transaction_currency.data = expense.transaction_currency or ""
+    formulario.exchange_rate.data = str(expense.exchange_rate) if expense.exchange_rate is not None else ""
+    formulario.withholding_rule_id.data = expense.withholding_tax_rule_id or ""
+    formulario.cost_center_code.data = expense.cost_center_code or ""
+    formulario.unit_code.data = expense.unit_code or ""
+    formulario.project_code.data = expense.project_code or ""
+    formulario.remarks.data = expense.remarks or ""
+
+
+def _expense_details_from_request() -> PettyCashExpenseDetails:
+    """Construye los detalles validados del formulario de gasto."""
+    raw_date = (request.form.get("posting_date") or "").strip()
+    try:
+        posted_date = date.fromisoformat(raw_date) if raw_date else date.today()
+    except ValueError as exc:
+        raise ValueError(_("La fecha del gasto no es válida.")) from exc
+    exchange_raw = request.form.get("exchange_rate")
+    return PettyCashExpenseDetails(
+        beneficiary=request.form.get("beneficiary") or None,
+        unit_code=request.form.get("unit_code") or None,
+        project_code=request.form.get("project_code") or None,
+        posted_date=posted_date,
+        voucher_id=request.form.get("voucher_id") or None,
+        remarks=request.form.get("remarks") or None,
+        actor_id=str(current_user.id),
+        naming_series_id=request.form.get("naming_series") or None,
+        overdraft_reason=request.form.get("overdraft_reason") or None,
+        withholding_tax_rule_id=request.form.get("withholding_rule_id") or None,
+        transaction_currency=request.form.get("transaction_currency") or None,
+        exchange_rate=(_form_decimal("exchange_rate", "0") if exchange_raw else None),
+        tax_lines=_tax_lines_from_form(),
+    )
+
+
+def _submit_petty_cash_expense_form(formulario, funds, title, *, expense: PettyCashExpense | None = None):
+    """Valida compañía y guarda el gasto como borrador o lo contabiliza."""
+    company = request.form.get("company") or (expense.company if expense is not None else None)
+    petty_cash_id = request.form.get("petty_cash_id") or (expense.petty_cash_id if expense is not None else None)
     if not company or not petty_cash_id:
         flash(_("Seleccione la compañía y la caja chica."), "danger")
-        return _render_petty_cash_expense_form(formulario, funds, title, petty_cash_id)
-    exige_acceso_compania("cash", company, "crear")
+        return _render_petty_cash_expense_form(formulario, funds, title, petty_cash_id, expense=expense)
+    exige_acceso_compania("cash", company, "editar" if expense is not None else "crear")
+    default_action = "draft" if expense is not None else "post"
+    action = (request.form.get("action") or default_action).strip().lower()
+    save_as_draft = action in {"draft", "save", "save_draft", "borrador"}
     try:
-        create_petty_cash_expense(
-            company=company,
-            petty_cash_id=petty_cash_id,
-            expense_account_code=request.form.get("expense_account_code") or "",
-            concept=request.form.get("concept") or "",
-            amount=_form_decimal("amount", "0"),
-            cost_center_code=request.form.get("cost_center_code") or "",
-            details=PettyCashExpenseDetails(
-                beneficiary=request.form.get("beneficiary") or None,
-                unit_code=request.form.get("unit_code") or None,
-                project_code=request.form.get("project_code") or None,
-                posted_date=date.fromisoformat(request.form.get("posting_date") or date.today().isoformat()),
-                voucher_id=request.form.get("voucher_id") or None,
-                remarks=request.form.get("remarks") or None,
-                actor_id=str(current_user.id),
-                naming_series_id=request.form.get("naming_series") or None,
-                overdraft_reason=request.form.get("overdraft_reason") or None,
-            ),
-        )
+        details = _expense_details_from_request()
+        expense_account_code = request.form.get("expense_account_code") or ""
+        concept = request.form.get("concept") or ""
+        amount = _form_decimal("amount", "0")
+        cost_center_code = request.form.get("cost_center_code") or ""
+        if save_as_draft:
+            save_petty_cash_expense_draft(
+                company=company,
+                petty_cash_id=petty_cash_id,
+                expense_account_code=expense_account_code,
+                concept=concept,
+                amount=amount,
+                cost_center_code=cost_center_code,
+                details=details,
+                expense_id=expense.id if expense is not None else None,
+            )
+            flash(_("Gasto de caja chica guardado como borrador."), "success")
+            return redirect(url_for("bancos.caja_chica_gasto_lista"))
+        if expense is None:
+            create_petty_cash_expense(
+                company=company,
+                petty_cash_id=petty_cash_id,
+                expense_account_code=expense_account_code,
+                concept=concept,
+                amount=amount,
+                cost_center_code=cost_center_code,
+                details=details,
+            )
+        else:
+            save_petty_cash_expense_draft(
+                company=company,
+                petty_cash_id=petty_cash_id,
+                expense_account_code=expense_account_code,
+                concept=concept,
+                amount=amount,
+                cost_center_code=cost_center_code,
+                details=details,
+                expense_id=expense.id,
+                commit=False,
+            )
+            post_petty_cash_expense_draft(expense.id, actor_id=str(current_user.id))
     except ValueError as exc:
         flash(_(str(exc)), "danger")
-        return _render_petty_cash_expense_form(formulario, funds, title, petty_cash_id)
+        return _render_petty_cash_expense_form(
+            formulario,
+            funds,
+            title,
+            petty_cash_id,
+            expense=expense,
+            tax_lines=_expense_tax_lines_for_form(expense) if request.method == "GET" else None,
+        )
     flash(_("Gasto de caja chica registrado y contabilizado."), "success")
     return redirect(url_for("bancos.caja_chica_gasto_lista"))
 
@@ -1942,6 +2273,49 @@ def caja_chica_conciliacion_lista():
     )
 
 
+def _tax_lines_from_form() -> tuple[PettyCashExpenseTaxLineInput, ...]:
+    """Lee las líneas fiscales opcionales del formulario de gasto."""
+    lines: list[PettyCashExpenseTaxLineInput] = []
+    for index in range(3):
+        base_raw = request.form.get(f"tax_base_{index}")
+        account = request.form.get(f"tax_account_{index}") or ""
+        if base_raw in (None, "") and not account:
+            continue
+        try:
+            base = Decimal(base_raw or 0)
+            rate = Decimal(request.form.get(f"tax_rate_{index}") or 0)
+        except InvalidOperation as exc:
+            raise ValueError(_("La base o la tasa de la línea fiscal no es válida.")) from exc
+        lines.append(
+            PettyCashExpenseTaxLineInput(
+                concept=request.form.get(f"tax_concept_{index}") or _("Impuesto"),
+                base_amount=base,
+                rate=rate,
+                account_id=account,
+                is_included=bool(request.form.get(f"tax_included_{index}")),
+                is_exempt=bool(request.form.get(f"tax_exempt_{index}")),
+            )
+        )
+    return tuple(lines)
+
+
+def _denominations_from_form() -> list[tuple[Decimal, int]]:
+    """Lee las filas de denominaciones enviadas por el arqueo."""
+    rows: list[tuple[Decimal, int]] = []
+    for index in range(20):
+        raw_value = request.form.get(f"denomination_value_{index}")
+        raw_quantity = request.form.get(f"denomination_qty_{index}")
+        if raw_value in (None, "") and raw_quantity in (None, ""):
+            continue
+        try:
+            value = Decimal(raw_value or 0)
+            quantity = int(raw_quantity or 0)
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(_("La denominación o su cantidad no es válida.")) from exc
+        rows.append((value, quantity))
+    return rows
+
+
 @bancos.route("/petty-cash-reconciliation/new", methods=["GET", "POST"])
 @modulo_activo("cash")
 @login_required
@@ -1959,6 +2333,7 @@ def caja_chica_conciliacion_nueva():
                 reconciliation_date=date.fromisoformat(request.form.get("reconciliation_date") or date.today().isoformat()),
                 counted_cash=_form_decimal("counted_cash", "0"),
                 explanation=request.form.get("explanation") or None,
+                denominations=_denominations_from_form(),
             )
         except (PostingError, ValueError) as exc:
             flash(_(str(exc)), "danger")
@@ -1996,6 +2371,7 @@ def caja_chica_conciliacion_editar(r_id):
                 reconciliation_date=date.fromisoformat(request.form.get("reconciliation_date") or date.today().isoformat()),
                 counted_cash=_form_decimal("counted_cash", "0"),
                 explanation=request.form.get("explanation") or None,
+                denominations=_denominations_from_form(),
             )
         except StaleDataError:
             reject_stale_document_edit()
@@ -2010,10 +2386,22 @@ def caja_chica_conciliacion_editar(r_id):
         fondo_currency = petty_cash_fund_currency(fondo) if fondo else ""
     except ValueError:
         fondo_currency = ""
+    from cacao_accounting.database import PettyCashReconciliationDenomination
+
+    denominations = (
+        database.session.execute(
+            database.select(PettyCashReconciliationDenomination)
+            .filter_by(reconciliation_id=conciliacion.id)
+            .order_by(PettyCashReconciliationDenomination.denomination.desc())
+        )
+        .scalars()
+        .all()
+    )
     return render_template(
         "bancos/caja_chica_conciliacion_nueva.html",
         fondos=[],
         fondo=fondo,
+        denominations=denominations,
         fondo_currency=fondo_currency,
         registro=conciliacion,
         edit=True,
@@ -2079,6 +2467,7 @@ def caja_chica_reposicion_lista():
     registros = list(database.session.execute(query).scalars())
     fondos = _petty_cash_fund_labels({registro.petty_cash_id for registro in registros})
     bank_accounts: dict[str, list[tuple[str, str]]] = {}
+    checkbooks: dict[str, list[tuple[str, str]]] = {}
     company_codes = {registro.company for registro in registros if registro.company}
     if company_codes:
         cuentas = (
@@ -2098,11 +2487,29 @@ def caja_chica_reposicion_lista():
             bank_accounts.setdefault(cuenta.company, []).append(
                 (cuenta.id, f"{cuenta.account_name} - {cuenta.account_no or ''}".strip())
             )
+        contadores = (
+            database.session.execute(
+                database.select(ExternalCounter)
+                .where(
+                    ExternalCounter.company.in_(company_codes),
+                    ExternalCounter.is_active.is_(True),
+                    ExternalCounter.counter_type == "checkbook",
+                )
+                .order_by(ExternalCounter.name)
+            )
+            .scalars()
+            .all()
+        )
+        for contador in contadores:
+            checkbooks.setdefault(contador.company, []).append(
+                (contador.id, f"{contador.name} ({contador.next_suggested_formatted})")
+            )
     return render_template(
         "bancos/caja_chica_reposicion_lista.html",
         registros=registros,
         fondos=fondos,
         bank_accounts=bank_accounts,
+        checkbooks=checkbooks,
         titulo=_("Movimientos de Caja Chica") + " - " + APPNAME,
     )
 
@@ -2254,6 +2661,11 @@ def caja_chica_reponer(r_id):
             reposicion,
             bank_account_id=request.form.get("bank_account_id") or "",
             actor_id=str(current_user.id),
+            disbursement_date=date.today(),
+            mode_of_payment=request.form.get("mode_of_payment") or None,
+            external_counter_id=request.form.get("external_counter_id") or None,
+            external_number=request.form.get("external_number") or None,
+            naming_series_id=request.form.get("naming_series_id") or request.form.get("naming_series") or None,
         )
     except ValueError as exc:
         flash(_(str(exc)), "danger")
@@ -2280,7 +2692,12 @@ def caja_chica_gasto_anular(e_id):
     try:
         from cacao_accounting.bancos.services import cancel_petty_cash_expense
 
-        cancel_petty_cash_expense(expense, reason=request.form.get("reason") or None, actor_id=str(current_user.id))
+        cancel_petty_cash_expense(
+            expense,
+            reason=request.form.get("reason") or None,
+            actor_id=str(current_user.id),
+            cancellation_date=expense.posting_date,
+        )
     except ValueError as exc:
         flash(_(str(exc)), "danger")
     else:

@@ -28,7 +28,7 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
-from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE, authorized_posting
+from cacao_accounting.internal_control_service import authorized_posting, ledger_cancellation_scope
 
 FECHA = date(2026, 5, 20)
 ITEM_CODE = "ART-1857-FLOW"
@@ -152,12 +152,8 @@ def _cancelizar(entry_id: str) -> None:
     """Invoca el camino real de cancelación de movimientos bajo sus permisos."""
     entry = database.session.get(StockEntry, entry_id)
     assert entry is not None
-    token = _LEDGER_CANCELLATION_ACTIVE.set(("stock_entry", entry_id))
-    try:
-        with authorized_posting():
-            _cancel_stock_movements_if_needed(entry, "cacao", "stock_entry", entry_id, FECHA)
-    finally:
-        _LEDGER_CANCELLATION_ACTIVE.reset(token)
+    with ledger_cancellation_scope(("stock_entry", entry_id)), authorized_posting():
+        _cancel_stock_movements_if_needed(entry, "cacao", "stock_entry", entry_id, FECHA)
 
 
 def _bin() -> StockBin:

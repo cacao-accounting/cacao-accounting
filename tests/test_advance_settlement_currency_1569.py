@@ -406,6 +406,51 @@ def test_cancelar_anticipo_aplicado_reconcilia_gl_y_reabre_factura(entorno_conta
         assert original_payment_entries
 
 
+def test_conciliacion_de_anticipo_publica_neteo_ap_en_gl(entorno_contable_aislado):
+    """Reconciling a posted supplier advance must publish its AP settlement journal."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        invoice, payment, advance_id, books, payable_id = _prepare_purchase_invoice_and_advance()
+
+        actor = database.session.get(User, payment.created_by)
+        assert actor is not None
+        with audit_actor(actor.id, actor.name):
+            apply_payment_reconciliation(
+                company="cacao",
+                party_type="supplier",
+                party_id=payment.party_id,
+                allocation_date=date(2026, 5, 20),
+                lines=[
+                    {
+                        "payment_id": payment.id,
+                        "flow_source_type": "purchase_invoice",
+                        "reference_id": invoice.id,
+                        "allocated_amount": "40",
+                    }
+                ],
+            )
+        database.session.flush()
+
+        journals = database.session.scalars(
+            database.select(ComprobanteContable).filter_by(memo="Neteo de anticipo contra factura")
+        ).all()
+        assert len(journals) == 1
+        assert journals[0].status == "submitted"
+        settlement_entries = database.session.scalars(
+            database.select(GLEntry).where(
+                GLEntry.voucher_type == "journal_entry",
+                GLEntry.voucher_id == journals[0].id,
+            )
+        ).all()
+        assert len(settlement_entries) == 2 * len(books)
+        for book in books:
+            book_entries = [entry for entry in settlement_entries if entry.ledger_id == book.id]
+            debit = next(entry for entry in book_entries if entry.account_id == payable_id)
+            credit = next(entry for entry in book_entries if entry.account_id == advance_id)
+            assert (debit.debit, debit.credit) == (Decimal("40"), Decimal("0"))
+            assert (credit.debit, credit.credit) == (Decimal("0"), Decimal("40"))
+
+
 def test_cancelar_anticipo_proveedor_revierte_el_neteo_ap(entorno_contable_aislado):
     """The payable side restores AP and clears the supplier advance on cancellation."""
     app = entorno_contable_aislado.app
@@ -543,6 +588,10 @@ def test_conciliacion_de_anticipo_publica_el_neteo_en_gl(request, environment_fi
             advance_line = next(entry for entry in book_lines if entry.account_id == advance_account_id)
             assert payable_line.debit == Decimal("100")
             assert advance_line.credit == Decimal("100")
+            assert payable_line.party_type == "supplier"
+            assert payable_line.party_id == payment.party_id
+            assert advance_line.party_type == "supplier"
+            assert advance_line.party_id == payment.party_id
             assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
         assert compute_outstanding_amount(invoice) == Decimal("0")
         assert compute_payment_unallocated_amount(payment) == Decimal("0")
@@ -595,6 +644,10 @@ def test_conciliacion_de_anticipo_cliente_publica_el_neteo_en_gl(request, enviro
             receivable_line = next(entry for entry in book_lines if entry.account_id == receivable_id)
             assert advance_line.debit == Decimal("3650")
             assert receivable_line.credit == Decimal("3650")
+            assert advance_line.party_type == "customer"
+            assert advance_line.party_id == payment.party_id
+            assert receivable_line.party_type == "customer"
+            assert receivable_line.party_id == payment.party_id
             assert sum((entry.debit - entry.credit for entry in book_lines), Decimal("0")) == Decimal("0")
 
 

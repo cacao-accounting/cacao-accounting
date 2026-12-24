@@ -21,6 +21,7 @@ from cacao_accounting.database import (
     Currency,
     Entity,
     Modules,
+    PurchaseOrder,
     Roles,
     RolesAccess,
     RolesUser,
@@ -109,6 +110,18 @@ def selector_module_scenario():
                     enabled=True,
                     group=False,
                 ),
+                PurchaseOrder(
+                    company=company_alpha,
+                    document_no=f"PO-A-{suffix}",
+                    supplier_name="Proveedor Alfa",
+                    docstatus=1,
+                ),
+                PurchaseOrder(
+                    company=company_beta,
+                    document_no=f"PO-B-{suffix}",
+                    supplier_name="Proveedor Beta",
+                    docstatus=1,
+                ),
             ]
         )
         database.session.flush()
@@ -139,6 +152,8 @@ def selector_module_scenario():
             "company_beta": company_beta,
             "alpha_account": f"1100{suffix}",
             "beta_account": f"1200{suffix}",
+            "alpha_order": f"PO-A-{suffix}",
+            "beta_order": f"PO-B-{suffix}",
             "purchases_only": f"purchases-only-{suffix}",
             "accounting_reader": f"accounting-reader-{suffix}",
         }
@@ -184,6 +199,40 @@ def test_selector_rejects_bank_catalog_without_cash_permission(selector_module_s
     client = _authenticated_client(app, ids["purchases_only"])
 
     response = client.get(f"/api/search-select?doctype=bank_account&company={ids['company_alpha']}")
+
+    assert response.status_code == 403
+
+
+def test_selector_rejects_book_id_catalog_without_accounting_permission(selector_module_scenario):
+    """The book primary-key selector keeps the accounting permission of ``book``."""
+    app, ids = selector_module_scenario
+    client = _authenticated_client(app, ids["purchases_only"])
+
+    response = client.get(f"/api/search-select?doctype=book_id&company={ids['company_alpha']}")
+
+    assert response.status_code == 403
+
+
+def test_selector_lists_only_authorized_purchase_orders(selector_module_scenario):
+    """The landed-cost source selector resolves orders within the selected company."""
+    app, ids = selector_module_scenario
+    client = _authenticated_client(app, ids["purchases_only"])
+
+    response = client.get(f"/api/search-select?doctype=purchase_order&company={ids['company_alpha']}&q=PO-")
+
+    assert response.status_code == 200
+    options = response.get_json()["results"]
+    assert len(options) == 1
+    assert options[0]["label"] == f"{ids['alpha_order']} - Proveedor Alfa"
+    assert options[0]["value"] != ids["alpha_order"]
+
+
+def test_selector_rejects_purchase_orders_without_purchases_permission(selector_module_scenario):
+    """An accounting-only reader cannot query purchase-order selectors."""
+    app, ids = selector_module_scenario
+    client = _authenticated_client(app, ids["accounting_reader"])
+
+    response = client.get(f"/api/search-select?doctype=purchase_order&company={ids['company_alpha']}")
 
     assert response.status_code == 403
 

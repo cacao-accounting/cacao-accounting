@@ -278,3 +278,42 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - La ruta de serie contable retorna abort(404) explicitamente para cortar el acceso a la serie ausente.
 - Las rutas de cash forecast ya usan safe_internal_redirect_path; los tests de seguridad lo verifican. El issue S930 apunta a una llamada que no existe en el codigo actual.
 - Pruebas dirigidas: 143 pytest pasaron; 48 tests JavaScript pasaron. Black, Ruff, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. Pylint conserva hallazgos preexistentes en modulos grandes y en el bootstrap del script.
+
+
+## Migración de dogfooding (2026-12-24)
+- Dogfooding en Northflank quedó con el esquema desactualizado porque la plataforma no ejecuta la fase
+  `release` del Procfile; el arranque del servidor solo verifica (`permitir_migrar=False`) y aborta.
+- Diagnóstico de solo lectura: base `outdated` en `20260809_0001` con 9 revisiones pendientes; bootstrap completo.
+- Respaldo verificado con `pg_dump` (SHA-256 + `pg_restore --list` OK) antes del DDL, fuera del repositorio.
+- Se aplicaron las 9 revisiones sin tocar datos; el contrato estructural quedó en `partial` por 4 FK
+  faltantes en `petty_cash_expense` y `petty_cash_expense_tax_line` (las migraciones 20261221_0002/0005
+  crearon las columnas sin FK) y por 6 tablas `pos_*` del plugin externo `cacao-pos` nunca cargado en el
+  servidor (solo presente en el venv local; no forma parte del contrato del despliegue).
+- Nueva migración `20261224_0001` agrega las 4 FK (RESTRICT/CASCADE y SET NULL/CASCADE según modelo),
+  idempotente y reversible, con prueba de round-trip, idempotencia y rechazo de huérfanos.
+- Tras aplicar la cadena completa el estado de dogfooding es `current`; el deployment puede arrancar.
+- Pendiente de plataforma: crear en Northflank el Job de migración (Custom process → `release`) y
+  colocarlo en el workflow antes del despliegue, con backup previo; CD deshabilitado por el operador.
+
+## Simplificacion del estado Alembic en Pre-Alpha (2026-12-23)
+- Se conserva solo `20260809_0001_baseline.py`; la revision de la unica base en `env` se verifico como `20260809_0001` y no se ejecuto DDL.
+- El estado de migracion depende del stamp Alembic. Se retiro la inspeccion completa de columnas, indices y restricciones; se conserva el estado de bootstrap para decidir si se muestra el setup inicial.
+- Se retiraron las pruebas que dependian de la cadena eliminada o del estado de migraciones. La prueba estatica de traducciones paso (3 casos); el smoke de bootstrap SQLite reporto `bootstrap_incomplete` como esperado.
+- La aplicacion inicio y fue accesible en el puerto 8080 con la base configurada en `env`.
+- Ruff, Black, Flake8, mypy, pydocstyle, complexipy y Bandit pasaron. La suite pytest de bootstrap no se completo localmente por restricciones de acceso del directorio temporal de Windows; la CI de GitHub queda pendiente.
+## Tests de reversa de stock (2026-12-23)
+- Los tres fallos de CI usaban `_LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))`, que guarda dos strings en vez de un conjunto de pares autorizado.
+- Las pruebas ahora usan `ledger_cancellation_scope()` junto con `authorized_posting()`; no se cambio el servicio productivo.
+- Verificacion local: 13 pruebas de reversa pasaron; Ruff, Black, Flake8 y pydocstyle pasaron. GitHub CI queda pendiente del push autorizado por la tarea.
+
+## Cierre administrativo de landed cost en la base real (2026-12-24)
+- Se generó y verificó un respaldo lógico JSON desde `env` fuera del repositorio: 180 tablas, 4,563 filas, SHA-256 `9a33d0cedfb8c80d5beb6e89080da10fab3f9a835628c03fd990684da011e555`.
+- Se aplicó `20261224_0001` a PostgreSQL. La tabla `import_landed_cost_administrative_closure` quedó creada con 31 columnas y sus índices.
+- Se eliminó la migración del árbol de Git según la decisión Pre-Alpha; la base conserva la tabla y el stamp quedó en el único baseline publicado `20260809_0001`.
+- `verificar_esquema_base_datos(permitir_migrar=False)` informó `current`; Waitress inició con `DATABASE_URL` cargada desde `env` y `/` respondió HTTP 200 en el puerto 8080.
+
+## Preparaci?n PR #2830 (2026-12-24)
+- Se conserva CAPITALIZED_INVENTORY_REFERENCE al crear reversas GL para permitir la cancelaci?n de facturas con cargos capitalizados.
+- El hallazgo de fecha de rendici?n ya estaba corregido en HEAD: la fecha persistida coincide con la usada para el diario; la prueba dirigida lo verifica.
+- SonarCloud report? Quality Gate Passed y 8 issues de mantenibilidad abiertos. No se encontr? par?metro ledger_code sin uso en posting_service.py; todos los par?metros de ese nombre se usan en sus funciones.
+- Verificaci?n dirigida: tests/test_cancel_purchase_invoice_own_landed_cost.py y tests/test_petty_cash_expense_draft_2825.py, 11 passed. Flake8, Ruff, pydocstyle, mypy, Black, complexipy y Bandit pasaron.

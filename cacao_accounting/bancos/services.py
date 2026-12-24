@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import json
 
-from typing import Any, TypedDict, cast
+from typing import Any, Sequence, TypedDict, cast
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
@@ -141,6 +141,11 @@ LABEL_FACTURA_COMPRA = "Factura de Compra"
 LABEL_FACTURA_VENTA = "Factura de Venta"
 
 PAYMENT_TYPES = ("pay", "receive", "internal_transfer", "debit_note", "credit_note")
+
+# Tipos de movimiento que pueden emitir un cheque propio de la compañía.
+# ``receive`` queda fuera porque un cheque recibido de un tercero no consume la
+# chequera de la empresa.
+CHECKBOOK_PAYMENT_TYPES = frozenset({"pay", "debit_note", "credit_note"})
 
 # #2535: contrato unico entre las acciones del flujo documental y los
 # parametros que el formulario de pago realmente lee.
@@ -708,7 +713,11 @@ def _petty_cash_expense_reserved(as_of_date=None):
 
 def petty_cash_pending_replenishment_total(petty_cash: PettyCashAccount, as_of_date=None) -> Decimal:
     """Calcula los gastos posteados aun no incluidos en una reposicion."""
-    query = database.select(database.func.coalesce(database.func.sum(PettyCashExpense.amount), 0)).filter(
+    query = database.select(
+        database.func.coalesce(
+            database.func.sum(database.func.coalesce(PettyCashExpense.net_cash_amount, PettyCashExpense.amount)), 0
+        )
+    ).filter(
         PettyCashExpense.petty_cash_id == petty_cash.id,
         PettyCashExpense.docstatus == 1,
         ~_petty_cash_expense_reserved(as_of_date),
@@ -899,6 +908,23 @@ def _validate_petty_cash_edit_amounts(float_amount: Decimal | None, overdraft_li
         raise ValueError(_("El límite de sobregiro debe ser un importe no negativo."))
 
 
+def _require_petty_cash_handover_count(petty_cash: PettyCashAccount) -> None:
+    """Exige un arqueo conciliado del día para entregar la caja a otro custodio."""
+    reconciliation = database.session.execute(
+        database.select(PettyCashReconciliation.id).where(
+            PettyCashReconciliation.company == petty_cash.company,
+            PettyCashReconciliation.petty_cash_id == petty_cash.id,
+            PettyCashReconciliation.reconciliation_date == date.today(),
+            PettyCashReconciliation.status == "conciliado",
+            PettyCashReconciliation.docstatus == 1,
+        )
+    ).scalar_one_or_none()
+    if reconciliation is None:
+        raise ValueError(
+            _("El cambio de custodio requiere una conciliación aprobada de la caja chica para la fecha de entrega.")
+        )
+
+
 def update_petty_cash_account(
     petty_cash: PettyCashAccount,
     *,
@@ -909,6 +935,7 @@ def update_petty_cash_account(
     float_amount: Decimal | None = None,
     overdraft_limit: Decimal | None = None,
     notes: str | None = None,
+    actor_id: str | None = None,
 ) -> PettyCashAccount:
     """Actualiza los campos editables de una caja chica."""
     _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
@@ -933,8 +960,10 @@ def update_petty_cash_account(
     elif currency is not None:
         raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
 
-    if custodian_id is not None:
+    previous_custodian = petty_cash.custodian_id
+    if custodian_id is not None and custodian_id != previous_custodian:
         _validate_petty_cash_custodian(custodian_id)
+        _require_petty_cash_handover_count(petty_cash)
 
     if normalized_name is not None:
         petty_cash.name = normalized_name
@@ -951,6 +980,17 @@ def update_petty_cash_account(
         petty_cash.custodian_id = custodian_id or None
     if notes is not None:
         petty_cash.notes = notes
+    if actor_id:
+        petty_cash.modified_by = actor_id
+    if petty_cash.custodian_id != previous_custodian:
+        from cacao_accounting.audit_trail_service import log_update
+
+        log_update(
+            petty_cash,
+            before={"custodian_id": previous_custodian},
+            after={"custodian_id": petty_cash.custodian_id},
+            comment=_("Cambio de custodio con arqueo aprobado."),
+        )
 
     try:
         database.session.flush()
@@ -1358,6 +1398,97 @@ def _active_book(company: str):
     return book
 
 
+@dataclass(frozen=True)
+class PettyCashExpenseLine:
+    """Línea contable de una rendición de vale de caja chica."""
+
+    expense_account_code: str
+    amount: Decimal
+    cost_center_code: str
+    remarks: str | None = None
+
+
+@dataclass(frozen=True)
+class PettyCashExpenseTaxLineInput:
+    """Línea fiscal capturada en un gasto de caja chica."""
+
+    concept: str
+    base_amount: Decimal
+    rate: Decimal
+    account_id: str
+    is_included: bool = False
+    is_exempt: bool = False
+    tax_rule_id: str | None = None
+
+
+def _petty_cash_expense_journal_lines(
+    *,
+    company: str,
+    petty_cash: PettyCashAccount,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    expense_lines: Sequence[PettyCashExpenseLine] | None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
+) -> list[dict[str, Any]]:
+    """Construye las líneas del asiento de gasto o de una rendición consolidada."""
+    petty_cash_account_code = _petty_cash_gl_account_code(petty_cash)
+    if not expense_lines:
+        _validate_petty_cash_expense_account(company, expense_account_code)
+        return [
+            {
+                "order": 1,
+                "account": expense_account_code,
+                "cost_center": cost_center_code,
+                "debit": str(amount),
+                "credit": "",
+                "currency": transaction_currency or petty_cash.currency,
+                "exchange_rate": str(exchange_rate),
+                "remarks": concept,
+            },
+            {
+                "order": 2,
+                "account": petty_cash_account_code,
+                "debit": "",
+                "credit": str(fund_amount if fund_amount is not None else amount),
+                "currency": petty_cash.currency,
+                "exchange_rate": "1",
+                "remarks": "Caja chica",
+            },
+        ]
+    total = sum((line.amount for line in expense_lines), Decimal("0"))
+    if total != amount:
+        raise ValueError(_("El total de la rendición debe coincidir con el importe del gasto."))
+    lines: list[dict[str, Any]] = []
+    for order, expense_line in enumerate(expense_lines, start=1):
+        if expense_line.amount <= 0:
+            raise ValueError(_("Cada línea de la rendición debe tener un importe mayor que cero."))
+        _validate_petty_cash_expense_account(company, expense_line.expense_account_code)
+        lines.append(
+            {
+                "order": order,
+                "account": expense_line.expense_account_code,
+                "cost_center": expense_line.cost_center_code,
+                "debit": str(expense_line.amount),
+                "credit": "",
+                "remarks": expense_line.remarks or concept,
+            }
+        )
+    lines.append(
+        {
+            "order": len(lines) + 1,
+            "account": petty_cash_account_code,
+            "debit": "",
+            "credit": str(total),
+            "remarks": "Caja chica",
+        }
+    )
+    return lines
+
+
 def post_petty_cash_expense_journal(
     *,
     company: str,
@@ -1370,41 +1501,79 @@ def post_petty_cash_expense_journal(
     actor_id: str | None = None,
     reference: str | None = None,
     commit: bool = True,
+    expense_lines: Sequence[PettyCashExpenseLine] | None = None,
+    withholding_account_id: str | None = None,
+    withholding_amount: Decimal = Decimal("0"),
+    net_cash_amount: Decimal | None = None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
 ) -> "ComprobanteContable":
-    """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor."""
+    """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
+
+    ``expense_lines`` permite que una rendición consolide varias líneas de gasto
+    en un solo comprobante; sin ellas se conserva el asiento simple histórico.
+    """
     from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
 
     if not _active_book(company):
         raise ValueError(_("La compañía no tiene un libro contable activo para postear el gasto."))
 
-    _validate_petty_cash_expense_account(company, expense_account_code)
-
-    petty_cash_account_code = _petty_cash_gl_account_code(petty_cash)
-    transaction_currency = petty_cash.currency or _company_currency(company)
+    if tax_lines:
+        journal_lines = _petty_cash_tax_journal_lines(
+            company, petty_cash, amount, expense_account_code, cost_center_code, tax_lines
+        )
+        journal_lines.append(
+            {
+                "order": len(journal_lines) + 1,
+                "account": _petty_cash_gl_account_code(petty_cash),
+                "debit": "",
+                "credit": str(amount),
+                "exchange_rate": "1",
+                "remarks": "Caja chica",
+            }
+        )
+    else:
+        journal_lines = _petty_cash_expense_journal_lines(
+            company=company,
+            petty_cash=petty_cash,
+            expense_account_code=expense_account_code,
+            concept=concept,
+            amount=amount,
+            cost_center_code=cost_center_code,
+            expense_lines=expense_lines,
+            transaction_currency=transaction_currency,
+            exchange_rate=exchange_rate,
+            fund_amount=fund_amount,
+        )
+    if withholding_amount > 0:
+        if not withholding_account_id:
+            raise ValueError(_("La retención requiere una cuenta de pasivo fiscal."))
+        net_cash = net_cash_amount if net_cash_amount is not None else amount - withholding_amount
+        for line in journal_lines:
+            if line["account"] == _petty_cash_gl_account_code(petty_cash) and line.get("credit"):
+                line["credit"] = str(net_cash)
+        journal_lines.append(
+            {
+                "order": len(journal_lines) + 1,
+                "account": database.session.get(Accounts, withholding_account_id).code,
+                "debit": "",
+                "credit": str(withholding_amount),
+                "currency": petty_cash.currency,
+                "exchange_rate": "1",
+                "remarks": "Retención fiscal",
+            }
+        )
+    journal_currency = petty_cash.currency or _company_currency(company)
 
     payload = {
         "company": company,
         "posting_date": posted_date.isoformat() if hasattr(posted_date, "isoformat") else str(posted_date),
         "reference": reference or "",
         "memo": f"{concept} (Caja Chica)",
-        "transaction_currency": transaction_currency,
-        "lines": [
-            {
-                "order": 1,
-                "account": expense_account_code,
-                "cost_center": cost_center_code,
-                "debit": str(amount),
-                "credit": "",
-                "remarks": concept,
-            },
-            {
-                "order": 2,
-                "account": petty_cash_account_code,
-                "debit": "",
-                "credit": str(amount),
-                "remarks": "Caja chica",
-            },
-        ],
+        "transaction_currency": journal_currency,
+        "lines": journal_lines,
     }
     try:
         journal = create_journal_draft(payload, user_id=actor_id or "", commit=commit)
@@ -1414,9 +1583,9 @@ def post_petty_cash_expense_journal(
     return journal
 
 
-def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccount) -> None:
+def _validate_petty_cash_expense_precision(amount: Decimal, fund: PettyCashAccount, currency_code: str | None = None) -> None:
     """Rechaza importes con más decimales que los configurados para la moneda (#2090)."""
-    currency_code = fund.currency or _company_currency(str(fund.company))
+    currency_code = currency_code or fund.currency or _company_currency(str(fund.company))
     decimals = currency_decimals(currency_code)
     # normalize() respeta la precisión del contexto Decimal (28 dígitos por
     # defecto) y puede redondear la cola antes de contarla. coerce_decimal()
@@ -1490,6 +1659,230 @@ class PettyCashExpenseDetails:
     naming_series_id: str | None = None
     allow_inactive_fund: bool = False
     overdraft_reason: str | None = None
+    expense_lines: tuple[PettyCashExpenseLine, ...] = ()
+    remainder_confirmed_by: str | None = None
+    remainder_confirmed_at: date | None = None
+    withholding_tax_rule_id: str | None = None
+    transaction_currency: str | None = None
+    exchange_rate: Decimal | None = None
+    tax_lines: tuple[PettyCashExpenseTaxLineInput, ...] = ()
+
+
+def _resolve_petty_cash_tax_account(company: str, account_ref: str) -> Accounts:
+    """Resuelve y valida la cuenta fiscal de una línea del gasto."""
+    account = (
+        database.session.get(Accounts, account_ref)
+        or database.session.execute(database.select(Accounts).filter_by(entity=company, code=account_ref)).scalar_one_or_none()
+    )
+    if account is None or account.entity != company or not account.active or not account.enabled or account.group:
+        raise ValueError(_("La cuenta fiscal de la línea no es válida para la compañía."))
+    return account
+
+
+def _petty_cash_tax_line_amounts(
+    tax_line: PettyCashExpenseTaxLineInput,
+    currency: str,
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Calcula base imponible, tasa aplicada e impuesto de una línea fiscal."""
+    base = quantize_currency_amount(tax_line.base_amount or 0, currency)
+    rate = Decimal("0") if tax_line.is_exempt else Decimal(str(tax_line.rate or 0))
+    if base <= 0 or rate < 0:
+        raise ValueError(_("La base y la tasa de la línea fiscal deben ser válidas."))
+    if tax_line.is_exempt:
+        return base, rate, Decimal("0")
+    if tax_line.is_included:
+        tax = quantize_currency_amount(base * rate / (Decimal("100") + rate), currency)
+        return base - tax, rate, tax
+    return base, rate, quantize_currency_amount(base * rate / Decimal("100"), currency)
+
+
+def _petty_cash_tax_journal_lines(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    expense_account_code: str,
+    cost_center_code: str,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput],
+) -> list[dict[str, Any]]:
+    """Descompone IVA incluido o exento en líneas de gasto e impuesto."""
+    currency = fund.currency or _company_currency(company)
+    expense_total = Decimal("0")
+    tax_total = Decimal("0")
+    lines: list[dict[str, Any]] = []
+    for order, tax_line in enumerate(tax_lines, start=1):
+        account = _resolve_petty_cash_tax_account(company, tax_line.account_id)
+        base, _rate, tax = _petty_cash_tax_line_amounts(tax_line, currency)
+        lines.append(
+            {
+                "order": order,
+                "account": expense_account_code,
+                "cost_center": cost_center_code,
+                "debit": str(base),
+                "credit": "",
+                "remarks": tax_line.concept,
+            }
+        )
+        expense_total += base
+        if tax > 0:
+            lines.append(
+                {
+                    "order": order,
+                    "account": account.code,
+                    "debit": str(tax),
+                    "credit": "",
+                    "remarks": tax_line.concept,
+                }
+            )
+            tax_total += tax
+    if expense_total + tax_total != amount:
+        raise ValueError(_("Las líneas fiscales deben cuadrar con el importe del gasto."))
+    return lines
+
+
+def _petty_cash_expense_currency(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    details: PettyCashExpenseDetails,
+    posted_date: date,
+) -> tuple[str, Decimal, Decimal]:
+    """Resuelve moneda del gasto, tasa aplicada y equivalente en moneda del fondo."""
+    fund_currency = fund.currency or _company_currency(company)
+    transaction_currency = details.transaction_currency or fund_currency
+    if transaction_currency == fund_currency:
+        return fund_currency, Decimal("1"), amount
+    currency = database.session.execute(database.select(Currency).filter_by(code=transaction_currency)).scalar_one_or_none()
+    if currency is None or currency.active is False:
+        raise ValueError(_("La moneda del gasto no existe o no está activa."))
+    from cacao_accounting.document_flow.currency_resolver import resolve_conversion_rate
+
+    rate = details.exchange_rate or resolve_conversion_rate(transaction_currency, fund_currency, posted_date)
+    if rate is None or rate <= 0:
+        raise ValueError(_("La tasa de cambio del gasto debe ser mayor que cero."))
+    return transaction_currency, rate, quantize_currency_amount(amount * rate, fund_currency)
+
+
+def _petty_cash_withholding(
+    company: str,
+    fund: PettyCashAccount,
+    amount: Decimal,
+    rule_id: str | None,
+) -> tuple[Decimal, Decimal, str | None, str | None]:
+    """Resuelve base, retención, efectivo neto y cuenta del pasivo fiscal."""
+    if not rule_id:
+        return Decimal("0"), amount, None, None
+    from cacao_accounting.database import TaxRule
+
+    rule = database.session.get(TaxRule, rule_id)
+    if rule is None or rule.company != company or rule.tax_type != "withholding" or not rule.is_active:
+        raise ValueError(_("La regla de retención seleccionada no está vigente para la compañía."))
+    account = database.session.get(Accounts, rule.account_id) if rule.account_id else None
+    if account is None or account.entity != company or not account.active or not account.enabled or account.group:
+        raise ValueError(_("La retención requiere una cuenta de pasivo fiscal activa y de detalle."))
+    rate = Decimal(str(rule.rate or 0))
+    withheld = quantize_currency_amount(amount * rate / Decimal("100"), fund.currency or _company_currency(company))
+    net = amount - withheld
+    if withheld <= 0 or net <= 0:
+        raise ValueError(_("La retención debe ser mayor que cero y menor que el importe del gasto."))
+    return withheld, net, str(account.id), str(rule.id)
+
+
+@dataclass(frozen=True)
+class _PettyCashExpensePostingData:
+    """Valores validados que alimentan el posteo contable de un gasto."""
+
+    fund: PettyCashAccount
+    voucher: PettyCashVoucher | None
+    rendition_lines: tuple[PettyCashExpenseLine, ...]
+    expense_account_code: str
+    cost_center_code: str
+    posted_date: date
+    overdraft_authorized_by: str | None
+    withholding_amount: Decimal
+    net_cash_amount: Decimal
+    withholding_account_id: str | None
+    withholding_tax_rule_id: str | None
+    transaction_currency: str
+    exchange_rate: Decimal
+
+
+def _validate_petty_cash_expense_posting(
+    *,
+    company: str,
+    petty_cash_id: str,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails,
+) -> _PettyCashExpensePostingData:
+    """Valida un gasto completo contra las reglas vigentes antes de contabilizarlo."""
+    from cacao_accounting.approval_preflight import ensure_approval_flow_supported
+
+    posted_date = details.posted_date or date.today()
+    ensure_approval_flow_supported(company)
+    fund = _validate_petty_cash_fund(
+        petty_cash_id, company, allow_inactive=details.allow_inactive_fund and details.voucher_id is not None
+    )
+    fund = database.session.execute(
+        database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
+    ).scalar_one()
+    transaction_currency, exchange_rate, fund_amount = _petty_cash_expense_currency(
+        company, fund, amount, details, posted_date
+    )
+    _validate_petty_cash_expense_precision(amount, fund, transaction_currency)
+    fund_currency = fund.currency or _company_currency(company)
+    if details.withholding_tax_rule_id and transaction_currency != fund_currency:
+        raise ValueError(_("La retención no se puede combinar con un gasto en otra moneda."))
+    withheld, net_cash, withholding_account_id, withholding_rule_id = _petty_cash_withholding(
+        company, fund, fund_amount, details.withholding_tax_rule_id
+    )
+    rendition_lines, expense_account_code, cost_center_code = _validate_expense_or_rendition_lines(
+        company=company,
+        concept=concept,
+        amount=amount,
+        expense_account_code=expense_account_code,
+        cost_center_code=cost_center_code,
+        details=details,
+    )
+    if rendition_lines and transaction_currency != fund_currency:
+        raise ValueError(_("La rendición multilínea no admite una moneda distinta a la del fondo."))
+    if details.tax_lines and transaction_currency != fund_currency:
+        raise ValueError(_("Las líneas fiscales no se pueden combinar con un gasto en otra moneda."))
+    if details.tax_lines and rendition_lines:
+        raise ValueError(_("Las líneas fiscales no se pueden combinar con una rendición multilínea."))
+    voucher = _lock_petty_cash_voucher_for_expense(
+        details=details,
+        company=company,
+        petty_cash_id=petty_cash_id,
+        amount=net_cash,
+        rendition_lines=rendition_lines,
+    )
+    overdraft_authorized_by = _validate_petty_cash_overdraft(
+        fund=fund,
+        company=company,
+        amount=net_cash,
+        posted_date=posted_date,
+        voucher=voucher,
+        overdraft_reason=details.overdraft_reason,
+        actor_id=details.actor_id,
+    )
+    _validate_expense_naming_series(company, details.naming_series_id)
+    return _PettyCashExpensePostingData(
+        fund=fund,
+        voucher=voucher,
+        rendition_lines=rendition_lines,
+        expense_account_code=expense_account_code,
+        cost_center_code=cost_center_code,
+        posted_date=posted_date,
+        overdraft_authorized_by=overdraft_authorized_by,
+        withholding_amount=withheld,
+        net_cash_amount=net_cash,
+        withholding_account_id=withholding_account_id,
+        withholding_tax_rule_id=withholding_rule_id,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+    )
 
 
 def create_petty_cash_expense(
@@ -1503,18 +1896,365 @@ def create_petty_cash_expense(
     details: PettyCashExpenseDetails | None = None,
 ) -> PettyCashExpense:
     """Crea y postea un gasto; solo el flujo de vale puede usar un fondo inactivo."""
-    from cacao_accounting.approval_preflight import ensure_approval_flow_supported
-
     details = details or PettyCashExpenseDetails()
-    posted_date = details.posted_date or date.today()
-    ensure_approval_flow_supported(company)
-    fund = _validate_petty_cash_fund(
-        petty_cash_id, company, allow_inactive=details.allow_inactive_fund and details.voucher_id is not None
+    posting = _validate_petty_cash_expense_posting(
+        company=company,
+        petty_cash_id=petty_cash_id,
+        expense_account_code=expense_account_code,
+        concept=concept,
+        amount=amount,
+        cost_center_code=cost_center_code,
+        details=details,
     )
-    fund = database.session.execute(
-        database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
-    ).scalar_one()
-    _validate_petty_cash_expense_precision(amount, fund)
+    try:
+        return _persist_petty_cash_expense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            fund=posting.fund,
+            details=details,
+            voucher=posting.voucher,
+            rendition_lines=posting.rendition_lines,
+            expense_account_code=posting.expense_account_code,
+            cost_center_code=posting.cost_center_code,
+            concept=concept,
+            amount=amount,
+            posted_date=posting.posted_date,
+            overdraft_authorized_by=posting.overdraft_authorized_by,
+            withholding_amount=posting.withholding_amount,
+            net_cash_amount=posting.net_cash_amount,
+            withholding_account_id=posting.withholding_account_id,
+            withholding_tax_rule_id=posting.withholding_tax_rule_id,
+            transaction_currency=posting.transaction_currency,
+            exchange_rate=posting.exchange_rate,
+            fund_amount=posting.net_cash_amount,
+            tax_lines=details.tax_lines,
+        )
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _validate_expense_or_rendition_lines(
+    *,
+    company: str,
+    concept: str,
+    amount: Decimal,
+    expense_account_code: str,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails,
+) -> tuple[tuple[PettyCashExpenseLine, ...], str, str]:
+    """Valida una rendición multilínea o el gasto simple histórico."""
+    rendition_lines = tuple(details.expense_lines)
+    if not rendition_lines:
+        _validate_petty_cash_expense_request(
+            company=company,
+            expense_account_code=expense_account_code,
+            concept=concept,
+            amount=amount,
+            cost_center_code=cost_center_code,
+            unit_code=details.unit_code,
+            project_code=details.project_code,
+        )
+        return rendition_lines, expense_account_code, cost_center_code
+    if details.voucher_id is None:
+        raise ValueError(_("La rendición requiere un vale de origen."))
+    if sum((line.amount for line in rendition_lines), Decimal("0")) != amount:
+        raise ValueError(_("El total de la rendición debe coincidir con el importe del gasto."))
+    for rendition_line in rendition_lines:
+        _validate_petty_cash_expense_request(
+            company=company,
+            expense_account_code=rendition_line.expense_account_code,
+            concept=concept,
+            amount=rendition_line.amount,
+            cost_center_code=rendition_line.cost_center_code,
+            unit_code=details.unit_code,
+            project_code=details.project_code,
+        )
+    return rendition_lines, rendition_lines[0].expense_account_code, rendition_lines[0].cost_center_code
+
+
+def _lock_petty_cash_voucher_for_expense(
+    *,
+    details: PettyCashExpenseDetails,
+    company: str,
+    petty_cash_id: str,
+    amount: Decimal,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+) -> PettyCashVoucher | None:
+    """Bloquea el vale y exige confirmar el remanente antes de liquidarlo."""
+    try:
+        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
+        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
+        if voucher is not None and rendition_lines:
+            remainder = Decimal(str(voucher.amount or 0)) - amount
+            if remainder > 0 and not details.remainder_confirmed_by:
+                raise ValueError(_("Confirme la devolución del remanente del vale antes de liquidarlo."))
+        return voucher
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+def _validate_expense_naming_series(company: str, naming_series_id: str | None) -> None:
+    """Rechaza una serie ajena o inactiva sin consumir el contador default."""
+    if not naming_series_id:
+        return
+    _validate_naming_series_default(
+        company=company,
+        naming_series_id=naming_series_id,
+        entity_type="petty_cash_expense",
+        error_prefix="La serie del gasto",
+        entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
+    )
+
+
+def _rendition_remarks(
+    details: PettyCashExpenseDetails,
+    voucher: PettyCashVoucher | None,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+    amount: Decimal,
+    fund: PettyCashAccount,
+    company: str,
+    posted_date: date,
+) -> str | None:
+    """Agrega a las observaciones la trazabilidad del remanente confirmado."""
+    remarks = details.remarks
+    if voucher is None or not rendition_lines:
+        return remarks
+    remainder = Decimal(str(voucher.amount or 0)) - amount
+    if remainder <= 0:
+        return remarks
+    confirmed_user = database.session.get(User, details.remainder_confirmed_by) if details.remainder_confirmed_by else None
+    confirmed_label = (
+        (confirmed_user.name or confirmed_user.user) if confirmed_user is not None else (details.remainder_confirmed_by or "")
+    )
+    trace = _("Rendición del vale %(voucher)s: remanente %(remainder)s confirmado por %(user)s el %(date)s.") % {
+        "voucher": voucher.document_no or voucher.id,
+        "remainder": quantize_currency_amount(remainder, fund.currency or _company_currency(company)),
+        "user": confirmed_label,
+        "date": details.remainder_confirmed_at or posted_date,
+    }
+    return f"{remarks}\n{trace}" if remarks else trace
+
+
+def _save_petty_cash_expense_record(
+    *,
+    company: str,
+    petty_cash_id: str,
+    fund: PettyCashAccount,
+    details: PettyCashExpenseDetails,
+    expense: PettyCashExpense | None,
+    expense_account_code: str,
+    cost_center_code: str,
+    concept: str,
+    amount: Decimal,
+    posted_date: date,
+    remarks: str | None,
+    overdraft_authorized_by: str | None,
+    withholding_amount: Decimal,
+    net_cash_amount: Decimal | None,
+    withholding_account_id: str | None,
+    withholding_tax_rule_id: str | None,
+    transaction_currency: str | None,
+    exchange_rate: Decimal,
+    journal_id: str,
+) -> PettyCashExpense:
+    """Crea o actualiza el gasto antes de asignar su identificador documental."""
+    if expense is None:
+        expense = PettyCashExpense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            voucher_id=details.voucher_id or None,
+            beneficiary=details.beneficiary or None,
+            concept=concept.strip(),
+            expense_account_code=expense_account_code,
+            amount=amount,
+            taxable_base=amount if withholding_amount > 0 else None,
+            withholding_amount=withholding_amount,
+            net_cash_amount=net_cash_amount,
+            withholding_account_id=withholding_account_id,
+            withholding_tax_rule_id=withholding_tax_rule_id,
+            cost_center_code=cost_center_code or None,
+            unit_code=details.unit_code or None,
+            project_code=details.project_code or None,
+            remarks=remarks,
+            overdraft_reason=(details.overdraft_reason or "").strip() or None,
+            overdraft_authorized_by=overdraft_authorized_by,
+            posting_date=posted_date,
+            transaction_currency=transaction_currency or fund.currency or _company_currency(company),
+            base_currency=fund.currency or _company_currency(company),
+            exchange_rate=exchange_rate,
+            journal_id=journal_id,
+            docstatus=0,
+            naming_series_id=details.naming_series_id,
+        )
+        database.session.add(expense)
+        return expense
+    expense.posting_date = posted_date
+    expense.remarks = remarks
+    expense.overdraft_authorized_by = overdraft_authorized_by
+    expense.journal_id = journal_id
+    expense.net_cash_amount = net_cash_amount
+    expense.withholding_amount = withholding_amount
+    expense.taxable_base = amount if withholding_amount > 0 else None
+    expense.withholding_account_id = withholding_account_id
+    expense.withholding_tax_rule_id = withholding_tax_rule_id
+    return expense
+
+
+def _persist_petty_cash_expense_tax_lines(
+    expense: PettyCashExpense,
+    company: str,
+    fund: PettyCashAccount,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput],
+) -> None:
+    """Persist the decomposed tax detail of a petty cash expense."""
+    from cacao_accounting.database import PettyCashExpenseTaxLine
+
+    currency = fund.currency or _company_currency(company)
+    for tax_line in tax_lines:
+        base, rate, tax = _petty_cash_tax_line_amounts(tax_line, currency)
+        tax_account = _resolve_petty_cash_tax_account(company, tax_line.account_id)
+        database.session.add(
+            PettyCashExpenseTaxLine(
+                expense_id=expense.id,
+                tax_rule_id=tax_line.tax_rule_id,
+                concept=tax_line.concept,
+                base_amount=base,
+                rate=rate,
+                amount=tax,
+                account_id=tax_account.id,
+                is_included=tax_line.is_included,
+                is_exempt=tax_line.is_exempt,
+            )
+        )
+
+
+def _persist_petty_cash_expense(
+    *,
+    company: str,
+    petty_cash_id: str,
+    fund: PettyCashAccount,
+    details: PettyCashExpenseDetails,
+    voucher: PettyCashVoucher | None,
+    rendition_lines: tuple[PettyCashExpenseLine, ...],
+    expense_account_code: str,
+    cost_center_code: str,
+    concept: str,
+    amount: Decimal,
+    posted_date: date,
+    overdraft_authorized_by: str | None,
+    withholding_amount: Decimal = Decimal("0"),
+    net_cash_amount: Decimal | None = None,
+    withholding_account_id: str | None = None,
+    withholding_tax_rule_id: str | None = None,
+    transaction_currency: str | None = None,
+    exchange_rate: Decimal = Decimal("1"),
+    fund_amount: Decimal | None = None,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
+    expense: PettyCashExpense | None = None,
+    persist_tax_lines: bool = True,
+) -> PettyCashExpense:
+    """Postea el asiento y persiste el gasto consolidado con su vale."""
+    journal = post_petty_cash_expense_journal(
+        company=company,
+        petty_cash=fund,
+        expense_account_code=expense_account_code,
+        concept=concept,
+        amount=amount,
+        cost_center_code=cost_center_code,
+        posted_date=posted_date,
+        actor_id=details.actor_id,
+        reference="",
+        commit=False,
+        expense_lines=rendition_lines or None,
+        withholding_account_id=withholding_account_id,
+        withholding_amount=withholding_amount,
+        net_cash_amount=net_cash_amount,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+        fund_amount=fund_amount,
+        tax_lines=tax_lines,
+    )
+    remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
+    expense = _save_petty_cash_expense_record(
+        company=company,
+        petty_cash_id=petty_cash_id,
+        fund=fund,
+        details=details,
+        expense=expense,
+        expense_account_code=expense_account_code,
+        cost_center_code=cost_center_code,
+        concept=concept,
+        amount=amount,
+        posted_date=posted_date,
+        remarks=remarks,
+        overdraft_authorized_by=overdraft_authorized_by,
+        withholding_amount=withholding_amount,
+        net_cash_amount=net_cash_amount,
+        withholding_account_id=withholding_account_id,
+        withholding_tax_rule_id=withholding_tax_rule_id,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+        journal_id=str(journal.id),
+    )
+    database.session.flush()
+    if tax_lines and persist_tax_lines:
+        _persist_petty_cash_expense_tax_lines(expense, company, fund, tax_lines)
+    try:
+        assign_document_identifier(
+            document=expense,
+            entity_type="petty_cash_expense",
+            posting_date_raw=posted_date,
+            naming_series_id=details.naming_series_id,
+        )
+    except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
+        pass
+    # Assign the immutable identifier while the expense is still a draft.
+    # The journal is posted in this same transaction; mark the subledger
+    # document posted only after its numbering fields are finalized.
+    expense.docstatus = 1
+    if voucher is None:
+        database.session.commit()
+        return expense
+    from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
+
+    with petty_cash_voucher_liquidation(voucher):
+        voucher.voucher_status = "liquidado"
+        voucher.expense_id = expense.id
+        database.session.commit()
+    return expense
+
+
+@dataclass(frozen=True)
+class _PettyCashExpenseDraftData:
+    """Valores validados de un gasto directo en borrador."""
+
+    fund: PettyCashAccount
+    posted_date: date
+    transaction_currency: str
+    exchange_rate: Decimal
+    withholding_amount: Decimal
+    net_cash_amount: Decimal
+    withholding_account_id: str | None
+    withholding_tax_rule_id: str | None
+
+
+def _validate_petty_cash_expense_draft(
+    *,
+    company: str,
+    petty_cash_id: str,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails,
+) -> _PettyCashExpenseDraftData:
+    """Valida los datos persistibles de un borrador de gasto directo."""
+    if details.expense_lines:
+        raise ValueError(_("La rendición multilínea se registra desde la rendición del vale."))
+    posted_date = details.posted_date or date.today()
+    fund = _validate_petty_cash_fund(petty_cash_id, company)
     _validate_petty_cash_expense_request(
         company=company,
         expense_account_code=expense_account_code,
@@ -1524,94 +2264,511 @@ def create_petty_cash_expense(
         unit_code=details.unit_code,
         project_code=details.project_code,
     )
-    try:
-        voucher = _lock_and_validate_petty_cash_voucher(details.voucher_id, company, petty_cash_id)
-        _validate_petty_cash_voucher_expense(voucher, amount, details.beneficiary)
-    except Exception:
-        database.session.rollback()
-        raise
-    overdraft_authorized_by = _validate_petty_cash_overdraft(
-        fund=fund,
-        company=company,
-        amount=amount,
-        posted_date=posted_date,
-        voucher=voucher,
-        overdraft_reason=details.overdraft_reason,
-        actor_id=details.actor_id,
+    transaction_currency, exchange_rate, fund_amount = _petty_cash_expense_currency(
+        company, fund, amount, details, posted_date
     )
-    # #1992: honrar la serie elegida en el formulario de gasto; rechazar una
-    # serie ajena o inactiva sin consumir el contador default.
-    if details.naming_series_id:
-        _validate_naming_series_default(
-            company=company,
-            naming_series_id=details.naming_series_id,
-            entity_type="petty_cash_expense",
-            error_prefix="La serie del gasto",
-            entity_type_error="La serie seleccionada debe ser para gastos de caja chica.",
-        )
+    _validate_petty_cash_expense_precision(amount, fund, transaction_currency)
+    fund_currency = fund.currency or _company_currency(company)
+    if details.withholding_tax_rule_id and transaction_currency != fund_currency:
+        raise ValueError(_("La retención no se puede combinar con un gasto en otra moneda."))
+    withheld, net_cash, withholding_account_id, withholding_rule_id = _petty_cash_withholding(
+        company, fund, fund_amount, details.withholding_tax_rule_id
+    )
+    if details.tax_lines and transaction_currency != fund_currency:
+        raise ValueError(_("Las líneas fiscales no se pueden combinar con un gasto en otra moneda."))
+    for tax_line in details.tax_lines:
+        _petty_cash_tax_line_amounts(tax_line, fund_currency)
+        _resolve_petty_cash_tax_account(company, tax_line.account_id)
+    _validate_expense_naming_series(company, details.naming_series_id)
+    if details.voucher_id:
+        voucher = database.session.get(PettyCashVoucher, details.voucher_id)
+        if voucher is None or voucher.company != company or voucher.petty_cash_id != petty_cash_id:
+            raise ValueError(_("El vale origen no pertenece a la caja chica seleccionada."))
+    return _PettyCashExpenseDraftData(
+        fund=fund,
+        posted_date=posted_date,
+        transaction_currency=transaction_currency,
+        exchange_rate=exchange_rate,
+        withholding_amount=withheld,
+        net_cash_amount=net_cash,
+        withholding_account_id=withholding_account_id,
+        withholding_tax_rule_id=withholding_rule_id,
+    )
 
+
+def _replace_petty_cash_expense_tax_lines(
+    expense: PettyCashExpense,
+    company: str,
+    fund: PettyCashAccount,
+    tax_lines: Sequence[PettyCashExpenseTaxLineInput],
+) -> None:
+    """Reemplaza el detalle fiscal mutable de un gasto en borrador."""
+    from cacao_accounting.database import PettyCashExpenseTaxLine
+
+    database.session.execute(database.delete(PettyCashExpenseTaxLine).where(PettyCashExpenseTaxLine.expense_id == expense.id))
+    database.session.flush()
+    if tax_lines:
+        _persist_petty_cash_expense_tax_lines(expense, company, fund, tax_lines)
+
+
+def _petty_cash_tax_lines_from_expense(expense_id: str) -> tuple[PettyCashExpenseTaxLineInput, ...]:
+    """Recupera las líneas fiscales persistidas de un gasto en borrador."""
+    from cacao_accounting.database import PettyCashExpenseTaxLine
+
+    rows = (
+        database.session.execute(
+            database.select(PettyCashExpenseTaxLine)
+            .where(PettyCashExpenseTaxLine.expense_id == expense_id)
+            .order_by(PettyCashExpenseTaxLine.created, PettyCashExpenseTaxLine.id)
+        )
+        .scalars()
+        .all()
+    )
+    result: list[PettyCashExpenseTaxLineInput] = []
+    for row in rows:
+        base_amount = Decimal(str(row.base_amount or 0))
+        if row.is_included and not row.is_exempt:
+            # El detalle persistido guarda la base neta; el posteo recibe la
+            # base bruta (IVA incluido) para volver a descomponerla igual.
+            base_amount += Decimal(str(row.amount or 0))
+        result.append(
+            PettyCashExpenseTaxLineInput(
+                concept=row.concept,
+                base_amount=base_amount,
+                rate=Decimal(str(row.rate or 0)),
+                account_id=str(row.account_id or ""),
+                is_included=bool(row.is_included),
+                is_exempt=bool(row.is_exempt),
+            )
+        )
+    return tuple(result)
+
+
+def _load_editable_petty_cash_expense_draft(expense_id: str, company: str) -> PettyCashExpense:
+    """Bloquea y valida un gasto directo editable en estado borrador."""
+    existing = cast(PettyCashExpense, _lock_row_for_transition(PettyCashExpense, expense_id))
+    if existing.docstatus != 0:
+        raise ValueError(_("Solo se puede editar un gasto en estado borrador."))
+    if _parse_rendition_draft(existing) is not None:
+        raise ValueError(_("El borrador de rendición se edita desde la rendición del vale."))
+    if existing.journal_id:
+        raise ValueError(_("El borrador ya tiene un comprobante contable asociado."))
+    if existing.company and existing.company != company:
+        raise ValueError(_("No se puede cambiar la compañía del gasto."))
+    return existing
+
+
+def _apply_petty_cash_expense_draft_fields(
+    expense: PettyCashExpense,
+    *,
+    company: str,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails,
+    validated: _PettyCashExpenseDraftData,
+) -> None:
+    """Copia al borrador los campos validados sin generar evidencia contable."""
+    expense.voucher_id = details.voucher_id or None
+    expense.beneficiary = details.beneficiary or None
+    expense.concept = concept.strip()
+    expense.expense_account_code = expense_account_code
+    expense.amount = amount
+    expense.cost_center_code = cost_center_code or None
+    expense.unit_code = details.unit_code or None
+    expense.project_code = details.project_code or None
+    expense.remarks = details.remarks
+    expense.overdraft_reason = (details.overdraft_reason or "").strip() or None
+    expense.overdraft_authorized_by = None
+    expense.posting_date = validated.posted_date
+    expense.transaction_currency = validated.transaction_currency
+    expense.base_currency = validated.fund.currency or _company_currency(company)
+    expense.exchange_rate = validated.exchange_rate
+    expense.naming_series_id = details.naming_series_id
+    expense.taxable_base = amount if validated.withholding_amount > 0 else None
+    expense.withholding_amount = validated.withholding_amount
+    expense.net_cash_amount = validated.net_cash_amount
+    expense.withholding_account_id = validated.withholding_account_id
+    expense.withholding_tax_rule_id = validated.withholding_tax_rule_id
+    expense.modified_by = details.actor_id
+
+
+def save_petty_cash_expense_draft(
+    *,
+    company: str,
+    petty_cash_id: str,
+    expense_account_code: str,
+    concept: str,
+    amount: Decimal,
+    cost_center_code: str,
+    details: PettyCashExpenseDetails | None = None,
+    expense_id: str | None = None,
+    commit: bool = True,
+) -> PettyCashExpense:
+    """Guarda o actualiza un gasto en borrador sin generar GL ni mover la caja.
+
+    La validación de período abierto, disponibilidad de efectivo/sobregiro y
+    bloqueo del vale se difiere hasta ``post_petty_cash_expense_draft`` para
+    que el borrador sea editable sin efectos contables.
+    """
+    details = details or PettyCashExpenseDetails()
+    if (details.remarks or "").startswith(_RENDITION_REMARKS_PREFIX):
+        raise ValueError(_("Las observaciones del gasto usan un prefijo reservado."))
     try:
-        journal = post_petty_cash_expense_journal(
+        _begin_sqlite_write_transaction()
+        existing = _load_editable_petty_cash_expense_draft(expense_id, company) if expense_id else None
+        validated = _validate_petty_cash_expense_draft(
             company=company,
-            petty_cash=fund,
+            petty_cash_id=petty_cash_id,
             expense_account_code=expense_account_code,
             concept=concept,
             amount=amount,
             cost_center_code=cost_center_code,
-            posted_date=posted_date,
-            actor_id=details.actor_id,
-            reference="",
-            commit=False,
+            details=details,
         )
-
-        expense = PettyCashExpense(
+        expense = existing or PettyCashExpense(
             company=company,
             petty_cash_id=petty_cash_id,
-            voucher_id=details.voucher_id or None,
-            beneficiary=details.beneficiary or None,
-            concept=concept.strip(),
-            expense_account_code=expense_account_code,
-            amount=amount,
-            cost_center_code=cost_center_code or None,
-            unit_code=details.unit_code or None,
-            project_code=details.project_code or None,
-            remarks=details.remarks or None,
-            overdraft_reason=(details.overdraft_reason or "").strip() or None,
-            overdraft_authorized_by=overdraft_authorized_by,
-            posting_date=posted_date,
-            transaction_currency=fund.currency or _company_currency(company),
-            journal_id=str(journal.id),
+            journal_id=None,
             docstatus=0,
-            naming_series_id=details.naming_series_id,
+            created_by=details.actor_id,
+            modified_by=details.actor_id,
         )
-        database.session.add(expense)
+        _apply_petty_cash_expense_draft_fields(
+            expense,
+            company=company,
+            expense_account_code=expense_account_code,
+            concept=concept,
+            amount=amount,
+            cost_center_code=cost_center_code,
+            details=details,
+            validated=validated,
+        )
+        if existing is None:
+            database.session.add(expense)
         database.session.flush()
-        try:
-            assign_document_identifier(
-                document=expense,
-                entity_type="petty_cash_expense",
-                posting_date_raw=posted_date,
-                naming_series_id=details.naming_series_id,
-            )
-        except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
-            pass
-        # Assign the immutable identifier while the expense is still a draft.
-        # The journal is posted in this same transaction; mark the subledger
-        # document posted only after its numbering fields are finalized.
-        expense.docstatus = 1
-        if voucher is not None:
-            from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
-
-            with petty_cash_voucher_liquidation(voucher):
-                voucher.voucher_status = "liquidado"
-                voucher.expense_id = expense.id
-                database.session.commit()
-        else:
+        _replace_petty_cash_expense_tax_lines(expense, company, validated.fund, details.tax_lines)
+        if commit:
             database.session.commit()
+        else:
+            database.session.flush()
+        return expense
     except Exception:
         database.session.rollback()
         raise
-    return expense
+
+
+def post_petty_cash_expense_draft(expense_id: str, *, actor_id: str | None = None) -> PettyCashExpense:
+    """Contabiliza un gasto directo en borrador exactamente una vez.
+
+    Repite las validaciones completas (período abierto, cuentas, impuestos,
+    sobregiro y vale) dentro de la misma transacción del asiento; si algo
+    falla no queda GL, numeración ni cambio de estado.
+    """
+    try:
+        _begin_sqlite_write_transaction()
+        expense = cast(PettyCashExpense, _lock_row_for_transition(PettyCashExpense, expense_id))
+        if expense.docstatus != 0:
+            raise ValueError(_("Solo se puede contabilizar un gasto en borrador."))
+        if _parse_rendition_draft(expense) is not None:
+            raise ValueError(_("El borrador de rendición se contabiliza desde la rendición del vale."))
+        if expense.journal_id:
+            raise ValueError(_("El borrador ya tiene un comprobante contable asociado."))
+        tax_lines = _petty_cash_tax_lines_from_expense(str(expense.id))
+        details = PettyCashExpenseDetails(
+            beneficiary=expense.beneficiary,
+            unit_code=expense.unit_code,
+            project_code=expense.project_code,
+            posted_date=expense.posting_date,
+            voucher_id=expense.voucher_id,
+            remarks=expense.remarks,
+            actor_id=actor_id,
+            naming_series_id=expense.naming_series_id,
+            overdraft_reason=expense.overdraft_reason,
+            withholding_tax_rule_id=expense.withholding_tax_rule_id,
+            transaction_currency=expense.transaction_currency,
+            exchange_rate=Decimal(str(expense.exchange_rate)) if expense.exchange_rate is not None else None,
+            tax_lines=tax_lines,
+        )
+        amount = Decimal(str(expense.amount or 0))
+        posting = _validate_petty_cash_expense_posting(
+            company=str(expense.company or ""),
+            petty_cash_id=str(expense.petty_cash_id or ""),
+            expense_account_code=expense.expense_account_code,
+            concept=expense.concept,
+            amount=amount,
+            cost_center_code=expense.cost_center_code or "",
+            details=details,
+        )
+        expense.modified_by = actor_id
+        return _persist_petty_cash_expense(
+            company=str(expense.company or ""),
+            petty_cash_id=str(expense.petty_cash_id or ""),
+            fund=posting.fund,
+            details=details,
+            voucher=posting.voucher,
+            rendition_lines=posting.rendition_lines,
+            expense_account_code=posting.expense_account_code,
+            cost_center_code=posting.cost_center_code,
+            concept=expense.concept,
+            amount=amount,
+            posted_date=posting.posted_date,
+            overdraft_authorized_by=posting.overdraft_authorized_by,
+            withholding_amount=posting.withholding_amount,
+            net_cash_amount=posting.net_cash_amount,
+            withholding_account_id=posting.withholding_account_id,
+            withholding_tax_rule_id=posting.withholding_tax_rule_id,
+            transaction_currency=posting.transaction_currency,
+            exchange_rate=posting.exchange_rate,
+            fund_amount=posting.net_cash_amount,
+            tax_lines=tax_lines,
+            expense=expense,
+            persist_tax_lines=False,
+        )
+    except Exception:
+        database.session.rollback()
+        raise
+
+
+_RENDITION_REMARKS_PREFIX = "petty-cash-rendition:"
+
+
+@dataclass(frozen=True)
+class PettyCashRenditionDraft:
+    """Borrador reabrible de rendición de un vale."""
+
+    expense_id: str
+    voucher_id: str
+    lines: tuple[PettyCashExpenseLine, ...]
+    remainder_confirmed_by: str | None
+    remainder_confirmed_at: date | None
+    remarks: str | None
+    posting_date: date | None = None
+
+
+def _serialize_rendition_draft(
+    lines: Sequence[PettyCashExpenseLine],
+    remainder_confirmed_by: str | None,
+    remainder_confirmed_at: date | None,
+    remarks: str | None,
+) -> str:
+    """Serializa el borrador en el campo de observaciones del gasto."""
+    payload = {
+        "lines": [
+            {
+                "expense_account_code": line.expense_account_code,
+                "amount": str(line.amount),
+                "cost_center_code": line.cost_center_code,
+                "remarks": line.remarks,
+            }
+            for line in lines
+        ],
+        "remainder_confirmed_by": remainder_confirmed_by,
+        "remainder_confirmed_at": remainder_confirmed_at.isoformat() if remainder_confirmed_at else None,
+        "remarks": remarks,
+    }
+    return _RENDITION_REMARKS_PREFIX + json.dumps(payload, ensure_ascii=False)
+
+
+def _parse_rendition_draft(expense: PettyCashExpense) -> PettyCashRenditionDraft | None:
+    """Lee un borrador serializado; devuelve None si la fila no lo es."""
+    raw = str(expense.remarks or "")
+    if not raw.startswith(_RENDITION_REMARKS_PREFIX):
+        return None
+    payload = json.loads(raw[len(_RENDITION_REMARKS_PREFIX) :])
+    return PettyCashRenditionDraft(
+        expense_id=str(expense.id),
+        voucher_id=str(expense.voucher_id or ""),
+        lines=tuple(
+            PettyCashExpenseLine(
+                expense_account_code=str(line["expense_account_code"]),
+                amount=Decimal(str(line["amount"])),
+                cost_center_code=str(line["cost_center_code"]),
+                remarks=line.get("remarks"),
+            )
+            for line in payload.get("lines", [])
+        ),
+        remainder_confirmed_by=payload.get("remainder_confirmed_by"),
+        remainder_confirmed_at=(
+            date.fromisoformat(payload["remainder_confirmed_at"]) if payload.get("remainder_confirmed_at") else None
+        ),
+        remarks=payload.get("remarks"),
+        posting_date=expense.posting_date,
+    )
+
+
+def _is_rendition_draft_expense_query() -> Any:
+    """Condición SQL que identifica un borrador de rendición serializado."""
+    return PettyCashExpense.remarks.like(f"{_RENDITION_REMARKS_PREFIX}%")
+
+
+def get_petty_cash_rendition_draft(voucher_id: str) -> PettyCashRenditionDraft | None:
+    """Recupera el borrador de rendición vigente de un vale."""
+    expense = database.session.execute(
+        database.select(PettyCashExpense)
+        .where(
+            PettyCashExpense.voucher_id == voucher_id,
+            PettyCashExpense.docstatus == 0,
+            _is_rendition_draft_expense_query(),
+        )
+        .order_by(PettyCashExpense.created.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _parse_rendition_draft(expense) if expense is not None else None
+
+
+def save_petty_cash_rendition_draft(
+    *,
+    voucher_id: str,
+    lines: Sequence[PettyCashExpenseLine],
+    remainder_confirmed_by: str | None = None,
+    remainder_confirmed_at: date | None = None,
+    remarks: str | None = None,
+    actor_id: str | None = None,
+    posting_date: date | None = None,
+) -> PettyCashRenditionDraft:
+    """Guarda o actualiza el borrador multilínea sin liquidar el vale.
+
+    ``posting_date`` conserva la fecha elegida por el usuario; si se omite al
+    actualizar se mantiene la fecha existente y al crear se usa la fecha actual.
+    """
+    try:
+        _begin_sqlite_write_transaction()
+        voucher = cast(PettyCashVoucher, _lock_row_for_transition(PettyCashVoucher, voucher_id))
+        if (voucher.voucher_status or "borrador") != "entregado" or voucher.expense_id:
+            raise ValueError(_("El vale origen no esta disponible para rendir."))
+        fund = _validate_petty_cash_fund(voucher.petty_cash_id, voucher.company or "")
+        rendition_lines = tuple(lines)
+        if not rendition_lines:
+            raise ValueError(_("La rendición requiere al menos una línea."))
+        total = Decimal("0")
+        for line in rendition_lines:
+            _validate_petty_cash_expense_request(
+                company=voucher.company or "",
+                expense_account_code=line.expense_account_code,
+                concept=voucher.concept or _("Rendición de vale"),
+                amount=line.amount,
+                cost_center_code=line.cost_center_code,
+                unit_code=voucher.unit_code,
+                project_code=voucher.project_code,
+            )
+            total += line.amount
+        if total > Decimal(str(voucher.amount or 0)):
+            raise ValueError(_("El importe de la rendición no puede exceder el importe del vale."))
+        expense = database.session.execute(
+            database.select(PettyCashExpense)
+            .where(
+                PettyCashExpense.voucher_id == voucher.id,
+                PettyCashExpense.docstatus == 0,
+                _is_rendition_draft_expense_query(),
+            )
+            .order_by(PettyCashExpense.created.desc())
+            .limit(1)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if expense is None:
+            expense = PettyCashExpense(
+                company=voucher.company,
+                petty_cash_id=voucher.petty_cash_id,
+                voucher_id=voucher.id,
+                beneficiary=voucher.delivered_to,
+                concept=voucher.concept or _("Rendición de vale"),
+                expense_account_code=rendition_lines[0].expense_account_code,
+                amount=total,
+                cost_center_code=rendition_lines[0].cost_center_code,
+                posting_date=posting_date or date.today(),
+                transaction_currency=fund.currency or _company_currency(str(voucher.company)),
+                docstatus=0,
+                created_by=actor_id,
+                modified_by=actor_id,
+            )
+            database.session.add(expense)
+            database.session.flush()
+        else:
+            expense.amount = total
+            expense.expense_account_code = rendition_lines[0].expense_account_code
+            expense.cost_center_code = rendition_lines[0].cost_center_code
+            if posting_date is not None:
+                expense.posting_date = posting_date
+            expense.modified_by = actor_id
+        expense.remarks = _serialize_rendition_draft(rendition_lines, remainder_confirmed_by, remainder_confirmed_at, remarks)
+        database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
+    draft = _parse_rendition_draft(expense)
+    assert draft is not None
+    return draft
+
+
+def post_petty_cash_rendition_draft(expense_id: str, *, actor_id: str | None = None) -> PettyCashExpense:
+    """Contabiliza el borrador de rendición y liquida su vale una sola vez."""
+    try:
+        _begin_sqlite_write_transaction()
+        expense = cast(PettyCashExpense, _lock_row_for_transition(PettyCashExpense, expense_id))
+        if expense.docstatus != 0:
+            raise ValueError(_("Solo se puede contabilizar una rendición en borrador."))
+        draft = _parse_rendition_draft(expense)
+        if draft is None:
+            raise ValueError(_("El borrador de rendición no es válido."))
+        company = str(expense.company or "")
+        petty_cash_id = str(expense.petty_cash_id or "")
+        fund = _validate_petty_cash_fund(petty_cash_id, company)
+        fund = database.session.execute(
+            database.select(PettyCashAccount).where(PettyCashAccount.id == fund.id).with_for_update()
+        ).scalar_one()
+        voucher = _lock_petty_cash_voucher_for_expense(
+            details=PettyCashExpenseDetails(
+                voucher_id=draft.voucher_id,
+                expense_lines=draft.lines,
+                beneficiary=expense.beneficiary,
+                remainder_confirmed_by=draft.remainder_confirmed_by,
+                remainder_confirmed_at=draft.remainder_confirmed_at,
+            ),
+            company=company,
+            petty_cash_id=petty_cash_id,
+            amount=Decimal(str(expense.amount or 0)),
+            rendition_lines=draft.lines,
+        )
+        posted_date = expense.posting_date or date.today()
+        overdraft_authorized_by = _validate_petty_cash_overdraft(
+            fund=fund,
+            company=company,
+            amount=Decimal(str(expense.amount or 0)),
+            posted_date=posted_date,
+            voucher=voucher,
+            overdraft_reason=expense.overdraft_reason,
+            actor_id=actor_id,
+        )
+        details = PettyCashExpenseDetails(
+            beneficiary=voucher.delivered_to if voucher else expense.beneficiary,
+            posted_date=posted_date,
+            voucher_id=draft.voucher_id,
+            remarks=draft.remarks,
+            actor_id=actor_id,
+            expense_lines=draft.lines,
+            remainder_confirmed_by=draft.remainder_confirmed_by,
+            remainder_confirmed_at=draft.remainder_confirmed_at,
+        )
+        return _persist_petty_cash_expense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            fund=fund,
+            details=details,
+            voucher=voucher,
+            rendition_lines=draft.lines,
+            expense_account_code=draft.lines[0].expense_account_code,
+            cost_center_code=draft.lines[0].cost_center_code,
+            concept=expense.concept,
+            amount=Decimal(str(expense.amount or 0)),
+            posted_date=posted_date,
+            overdraft_authorized_by=overdraft_authorized_by,
+            expense=expense,
+        )
+    except Exception:
+        database.session.rollback()
+        raise
 
 
 def _validate_petty_cash_expense_request(
@@ -1715,6 +2872,27 @@ def _petty_cash_replenishment_for_expense(expense: PettyCashExpense) -> PettyCas
     return database.session.get(PettyCashReplenishment, replenishment_id) if replenishment_id else None
 
 
+def _validate_petty_cash_expense_cancellation_period(
+    company: str,
+    posted_date: date | None,
+    cancellation_date: date | None,
+) -> date | None:
+    """Exige período abierto y habilitado para la fecha del gasto y su anulación."""
+    from cacao_accounting.document_identifiers import (
+        resolve_accounting_period,
+        validate_accounting_period,
+    )
+
+    if posted_date is None:
+        return cancellation_date
+    effective_date = cancellation_date or posted_date
+    validate_accounting_period(company, posted_date)
+    validate_accounting_period(company, effective_date)
+    if resolve_accounting_period(company, posted_date).id != resolve_accounting_period(company, effective_date).id:
+        raise ValueError(_("La anulación de un gasto solo se permite en el mismo periodo contable."))
+    return effective_date
+
+
 def cancel_petty_cash_expense(
     expense,
     *,
@@ -1723,6 +2901,7 @@ def cancel_petty_cash_expense(
     cancellation_date=None,
 ):
     """Anula un gasto de caja chica, revirtiendo su asiento contable (append-only)."""
+    from cacao_accounting.audit_trail_service import log_cancel
     from cacao_accounting.contabilidad.journal_service import cancel_submitted_journal
 
     try:
@@ -1735,18 +2914,11 @@ def cancel_petty_cash_expense(
             if replenishment.status == "reembolsado":
                 raise ValueError(_("No se puede anular un gasto después de reponer la Caja Chica."))
             raise ValueError(_("No se puede anular un gasto reservado en una reposición de Caja Chica."))
-        if cancellation_date is not None and hasattr(expense, "posting_date"):
-            from cacao_accounting.database import AccountingPeriod
-
-            period = (
-                database.session.query(AccountingPeriod)
-                .filter(AccountingPeriod.entity == expense.company)
-                .filter(AccountingPeriod.start <= expense.posting_date)
-                .filter(AccountingPeriod.end >= expense.posting_date)
-                .first()
-            )
-            if period and not (period.start <= cancellation_date <= period.end):
-                raise ValueError(_("La anulación de un gasto solo se permite en el mismo periodo contable."))
+        effective_date = _validate_petty_cash_expense_cancellation_period(
+            str(expense.company or ""),
+            expense.posting_date,
+            cancellation_date,
+        )
         journal = database.session.get(ComprobanteContable, expense.journal_id) if expense.journal_id else None
         if journal is None:
             raise ValueError(_("No se puede anular un gasto posteado sin un comprobante contable asociado."))
@@ -1756,15 +2928,19 @@ def cancel_petty_cash_expense(
             str(journal.id),
             user_id=actor_id,
             reason=reason or "Anulacion de gasto de caja chica",
+            cancellation_date=effective_date,
             commit=False,
         )
         expense.docstatus = 2
         expense.cancel_reason = reason or None
+        expense.cancelled_at = utcnow()
+        expense.cancelled_by = actor_id
         if expense.voucher_id:
             voucher = database.session.get(PettyCashVoucher, expense.voucher_id)
             if voucher is not None and voucher.expense_id == expense.id:
                 voucher.voucher_status = "entregado"
                 voucher.expense_id = None
+        log_cancel(expense)
         database.session.commit()
         return expense
     except Exception:
@@ -1864,6 +3040,47 @@ def _existing_petty_cash_reconciliation(
     ).scalar_one_or_none()
 
 
+def _save_petty_cash_denominations(
+    reconciliation: PettyCashReconciliation,
+    denominations: Sequence[tuple[Decimal, int]] | None,
+    currency: str,
+) -> None:
+    """Reemplaza el desglose del arqueo validando que sume el efectivo contado."""
+    if denominations is None:
+        return
+    from cacao_accounting.database import PettyCashReconciliationDenomination
+
+    database.session.execute(
+        database.delete(PettyCashReconciliationDenomination).where(
+            PettyCashReconciliationDenomination.reconciliation_id == reconciliation.id
+        )
+    )
+    if not denominations:
+        return
+    total = Decimal("0")
+    seen: set[Decimal] = set()
+    for raw_value, raw_quantity in denominations:
+        value = Decimal(str(raw_value or 0))
+        quantity = int(raw_quantity or 0)
+        if quantity <= 0:
+            continue
+        if value <= 0 or value in seen:
+            raise ValueError(_("Las denominaciones deben ser positivas y no repetirse."))
+        seen.add(value)
+        amount = quantize_currency_amount(value * quantity, currency)
+        total += amount
+        database.session.add(
+            PettyCashReconciliationDenomination(
+                reconciliation_id=reconciliation.id,
+                denomination=value,
+                quantity=quantity,
+                amount=amount,
+            )
+        )
+    if total != Decimal(str(reconciliation.counted_cash or 0)):
+        raise ValueError(_("El desglose de denominaciones debe sumar el efectivo contado."))
+
+
 def create_petty_cash_reconciliation(
     *,
     company: str,
@@ -1871,6 +3088,7 @@ def create_petty_cash_reconciliation(
     reconciliation_date,
     counted_cash: Decimal,
     explanation: str | None = None,
+    denominations: Sequence[tuple[Decimal, int]] | None = None,
 ) -> PettyCashReconciliation:
     """Crea una conciliacion en borrador sin generar asientos contables."""
     fund = _validate_petty_cash_fund(petty_cash_id, company)
@@ -1916,6 +3134,11 @@ def create_petty_cash_reconciliation(
             )
         except IdentifierConfigurationError:  # pragma: no cover - numeracion opcional
             pass
+        try:
+            _save_petty_cash_denominations(reconciliation, denominations, currency)
+        except ValueError:
+            database.session.rollback()
+            raise
         database.session.commit()
     except IntegrityError as exc:
         database.session.rollback()
@@ -1929,6 +3152,7 @@ def update_petty_cash_reconciliation(
     reconciliation_date,
     counted_cash: Decimal,
     explanation: str | None = None,
+    denominations: Sequence[tuple[Decimal, int]] | None = None,
 ) -> PettyCashReconciliation:
     """Actualiza un borrador de conciliacion recomputando sus campos derivados.
 
@@ -1964,6 +3188,15 @@ def update_petty_cash_reconciliation(
     reconciliation.explained_amount = explained_amount
     reconciliation.difference = counted_cash - expected_cash
     reconciliation.explanation = explanation or None
+    try:
+        _save_petty_cash_denominations(
+            reconciliation,
+            denominations,
+            reconciliation.transaction_currency or fund.currency or _company_currency(str(fund.company)),
+        )
+    except ValueError:
+        database.session.rollback()
+        raise
     database.session.commit()
     return reconciliation
 
@@ -2122,14 +3355,17 @@ def _post_locked_petty_cash_reconciliation_adjustment(
         journal = create_journal_draft(payload, user_id=actor_id or "", commit=False)
         submit_journal(journal.id, commit=False, user_id=actor_id or "")
         # Reserva condicional: solo el primer escritor publica el ajuste.
-        resultado = database.session.execute(
-            database.update(PettyCashReconciliation)
-            .where(
-                PettyCashReconciliation.id == reconciliation.id,
-                PettyCashReconciliation.adjustment_journal_id.is_(None),
+        from cacao_accounting.internal_control_service import petty_cash_reconciliation_adjustment
+
+        with petty_cash_reconciliation_adjustment(reconciliation, str(journal.id), str(account.id)):
+            resultado = database.session.execute(
+                database.update(PettyCashReconciliation)
+                .where(
+                    PettyCashReconciliation.id == reconciliation.id,
+                    PettyCashReconciliation.adjustment_journal_id.is_(None),
+                )
+                .values(adjustment_account_id=account.id, adjustment_journal_id=str(journal.id))
             )
-            .values(adjustment_account_id=account.id, adjustment_journal_id=str(journal.id))
-        )
         actualizado = int(getattr(resultado, "rowcount", 0) or 0)
         if actualizado != 1:
             database.session.rollback()
@@ -2330,7 +3566,80 @@ def _petty_cash_boundary_amount(fund: PettyCashAccount, transaction_type: str, r
         raise ValueError(_("Liquide o cancele los vales abiertos antes de cerrar la caja chica."))
     if amount <= 0 or amount != current["expected_cash"]:
         raise ValueError(_("La conciliación vigente debe cuadrar con el efectivo contado antes del cierre."))
+    if current["pending_expenses"] != 0:
+        raise ValueError(_("Complete o cancele los gastos pendientes antes de cerrar la caja chica."))
     return amount
+
+
+def _petty_cash_fund_increase(
+    fund: PettyCashAccount,
+    selected_expenses_total: Decimal,
+    request_date: date,
+) -> Decimal:
+    """Calcula el incremento permanente necesario para llegar al fondo autorizado.
+
+    El saldo del fondo se mide como efectivo esperado más vales abiertos, que
+    es exactamente el ``ledger_balance``: el vale entregado sigue formando
+    parte del fondo y no es un déficit que deba reponerse (#2808). Se
+    descuentan los gastos seleccionados y las solicitudes de reposición aún
+    vigentes para no reponer dos veces el mismo importe. Si el incremento se
+    paga con gastos pendientes sin seleccionar, esos gastos podrían reponerse
+    después otra vez, por lo que se exige seleccionarlos todos.
+    """
+    from cacao_accounting.ledger_queries import PrimaryLedgerUnavailableError
+
+    try:
+        derived = _petty_cash_reconciliation_derived_values(fund, request_date)
+    except PrimaryLedgerUnavailableError:
+        # Sin libro activo no hay saldo contable que comparar; se conserva el
+        # comportamiento histórico de registrar únicamente los gastos elegidos.
+        return Decimal("0")
+    pending_replenishments = Decimal(
+        str(
+            database.session.execute(
+                database.select(database.func.coalesce(database.func.sum(PettyCashReplenishment.amount), 0)).where(
+                    PettyCashReplenishment.petty_cash_id == fund.id,
+                    PettyCashReplenishment.status.in_(("borrador", "solicitado", "aprobado")),
+                )
+            ).scalar()
+            or 0
+        )
+    )
+    available = (
+        Decimal(str(fund.float_amount or 0)) - derived["ledger_balance"] - selected_expenses_total - pending_replenishments
+    )
+    if available <= 0:
+        return Decimal("0")
+    if derived["pending_expenses"] > selected_expenses_total:
+        raise ValueError(_("Seleccione todos los gastos pendientes antes de incrementar el fondo."))
+    return quantize_currency_amount(available, petty_cash_fund_currency(fund))
+
+
+def _petty_cash_movement_amount(
+    fund: PettyCashAccount,
+    transaction_type: str,
+    ids: list[str],
+    company: str,
+    petty_cash_id: str,
+    request_date: date,
+) -> tuple[list[PettyCashExpense], Decimal]:
+    """Resuelve los gastos vinculados y el importe de una reposición o frontera."""
+    if transaction_type == "replenishment":
+        expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date) if ids else []
+        selected_total = sum(
+            (
+                Decimal(str(expense.net_cash_amount if expense.net_cash_amount is not None else expense.amount or 0))
+                for expense in expenses
+            ),
+            Decimal("0"),
+        )
+        fund_increase = _petty_cash_fund_increase(fund, selected_total, request_date)
+        if not expenses and fund_increase <= 0:
+            raise ValueError(_("Seleccione al menos un gasto para reponer."))
+        return expenses, selected_total + fund_increase
+    if ids:
+        raise ValueError(_("La apertura y el cierre no pueden incluir gastos de reposición."))
+    return [], _petty_cash_boundary_amount(fund, transaction_type, request_date)
 
 
 def create_petty_cash_replenishment(
@@ -2368,14 +3677,7 @@ def create_petty_cash_replenishment(
             entity_type_error="La serie seleccionada debe ser para reposiciones de caja chica.",
         )
     ids = list(dict.fromkeys(str(item) for item in expense_ids if item))
-    if transaction_type == "replenishment":
-        expenses = _validate_petty_cash_replenishment_expenses(ids, company, petty_cash_id, request_date)
-        amount = sum((Decimal(str(expense.amount or 0)) for expense in expenses), Decimal("0"))
-    else:
-        if ids:
-            raise ValueError(_("La apertura y el cierre no pueden incluir gastos de reposición."))
-        expenses = []
-        amount = _petty_cash_boundary_amount(fund, transaction_type, request_date)
+    expenses, amount = _petty_cash_movement_amount(fund, transaction_type, ids, company, petty_cash_id, request_date)
     replenishment = PettyCashReplenishment(
         company=company,
         petty_cash_id=petty_cash_id,
@@ -2514,6 +3816,7 @@ def _validate_petty_cash_bank_target(
     replenishment: PettyCashReplenishment,
     transaction_type: str,
     bank_account_id: str,
+    valuation_date: date | None = None,
 ) -> tuple[PettyCashAccount, BankAccount, Decimal, Decimal, str | None]:
     """Validate the fund and bank, then resolve the amount in bank currency."""
     fund = _validate_petty_cash_fund(
@@ -2542,12 +3845,52 @@ def _validate_petty_cash_bank_target(
         fund_currency,
         bank.currency,
         base_currency,
-        replenishment.request_date,
+        valuation_date or replenishment.request_date,
     )
     return fund, bank, bank_amount, exchange_rate, base_currency
 
 
-def _create_petty_cash_bank_payment(
+def _normalize_petty_cash_payment_mode(mode_of_payment: str | None) -> str:
+    """Normaliza la forma de pago de un movimiento bancario de caja chica.
+
+    Conserva ``transferencia`` como valor histórico por defecto y acepta los
+    alias ``transfer``, ``cheque`` y ``check``. Cualquier otro valor se rechaza
+    para no registrar un medio de pago no operativo.
+    """
+    raw = (mode_of_payment or "").strip().lower()
+    if raw in {"", "transferencia", "transfer"}:
+        return "transferencia"
+    if raw in {"cheque", "check"}:
+        return "check"
+    raise ValueError(_("La forma de pago seleccionada no es válida."))
+
+
+def _resolve_petty_cash_payment_numbering(
+    payment: PaymentEntry,
+    payment_mode: str,
+    *,
+    external_counter_id: str | None,
+    external_number: str | None,
+    naming_series_id: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Resuelve serie, chequera y número de cheque de un movimiento de caja chica."""
+    resolved_series_id, resolved_counter_id = _resolve_payment_numbering(
+        {
+            "naming_series_id": (str(naming_series_id or "").strip()) or None,
+            "external_counter_id": (str(external_counter_id or "").strip()) or None,
+        },
+        payment,
+        payment_mode,
+    )
+    if payment_mode != "check":
+        return resolved_series_id, None, None
+    if not resolved_counter_id:
+        raise ValueError(_("Seleccione una chequera activa para emitir el cheque de caja chica."))
+    resolved_number = (str(external_number or "").strip()) or None
+    return resolved_series_id, resolved_counter_id, resolved_number
+
+
+def _build_petty_cash_bank_payment(
     replenishment: PettyCashReplenishment,
     fund: PettyCashAccount,
     bank: BankAccount,
@@ -2555,8 +3898,10 @@ def _create_petty_cash_bank_payment(
     exchange_rate: Decimal,
     base_currency: str | None,
     transaction_type: str,
+    posting_date: date,
+    payment_mode: str,
 ) -> PaymentEntry:
-    """Create and post the bank debit/credit note for a petty-cash movement."""
+    """Construye la nota bancaria (débito/crédito) del movimiento de caja chica."""
     is_closing = transaction_type == "closing"
     payment_type = "credit_note" if is_closing else "debit_note"
     payment = PaymentEntry(
@@ -2572,9 +3917,9 @@ def _create_petty_cash_bank_payment(
         unallocated_amount=bank_amount,
         paid_from_account_id=fund.account_id if is_closing else None,
         paid_to_account_id=None if is_closing else fund.account_id,
-        posting_date=replenishment.request_date,
+        posting_date=posting_date,
         reference_no=replenishment.document_no,
-        mode_of_payment="transferencia",
+        mode_of_payment=payment_mode,
         remarks={
             "opening": _("Apertura de Caja Chica"),
             "replenishment": _("Reposición de Caja Chica"),
@@ -2585,20 +3930,86 @@ def _create_petty_cash_bank_payment(
     from cacao_accounting.document_flow.payment import update_payment_amounts
 
     update_payment_amounts(payment, payment_type, bank_amount)
-    database.session.add(payment)
-    database.session.flush()
-    assign_document_identifier(
-        document=payment,
-        entity_type="bank_credit_note" if is_closing else "bank_debit_note",
-        posting_date_raw=replenishment.request_date,
-        naming_series_id=None,
+    return payment
+
+
+def _apply_petty_cash_treasury_offset(
+    payment: PaymentEntry,
+    fund: PettyCashAccount,
+    replenishment: PettyCashReplenishment,
+) -> None:
+    """Fija el importe documental exacto del fondo cuando ambos usan su moneda."""
+    fund_account = database.session.get(Accounts, fund.account_id) if fund.account_id else None
+    uses_fund_currency = (
+        (not fund_account.currency or fund_account.currency == fund.currency) if fund_account is not None else False
     )
+    if payment.payment_type == "debit_note" and fund.currency and fund_account is not None and uses_fund_currency:
+        # La caja chica debe recibir el importe documental exacto; el residuo de
+        # cuantización entre banco y fondo se contabiliza como redondeo.
+        setattr(payment, "_treasury_offset_amount", Decimal(str(replenishment.amount or 0)))
+
+
+def _create_petty_cash_bank_payment(
+    replenishment: PettyCashReplenishment,
+    fund: PettyCashAccount,
+    bank: BankAccount,
+    bank_amount: Decimal,
+    exchange_rate: Decimal,
+    base_currency: str | None,
+    transaction_type: str,
+    disbursement_date: date | None = None,
+    *,
+    mode_of_payment: str | None = None,
+    external_counter_id: str | None = None,
+    external_number: str | None = None,
+    naming_series_id: str | None = None,
+) -> PaymentEntry:
+    """Create and post the bank debit/credit note for a petty-cash movement.
+
+    El movimiento puede fondearse por transferencia (valor histórico) o por
+    cheque; en este último caso se resuelven y validan la chequera y el número
+    de cheque con las mismas reglas de numeración bancaria (#2807).
+    """
+    is_closing = transaction_type == "closing"
+    payment_mode = _normalize_petty_cash_payment_mode(mode_of_payment)
+    payment = _build_petty_cash_bank_payment(
+        replenishment,
+        fund,
+        bank,
+        bank_amount,
+        exchange_rate,
+        base_currency,
+        transaction_type,
+        disbursement_date or replenishment.request_date,
+        payment_mode,
+    )
+    resolved_series_id, resolved_counter_id, resolved_number = _resolve_petty_cash_payment_numbering(
+        payment,
+        payment_mode,
+        external_counter_id=external_counter_id,
+        external_number=external_number,
+        naming_series_id=naming_series_id,
+    )
+    _apply_petty_cash_treasury_offset(payment, fund, replenishment)
     from cacao_accounting.contabilidad.posting_service import submit_document
 
     try:
+        database.session.add(payment)
+        database.session.flush()
+        assign_document_identifier(
+            document=payment,
+            entity_type="bank_credit_note" if is_closing else "bank_debit_note",
+            posting_date_raw=payment.posting_date,
+            naming_series_id=resolved_series_id,
+            external_counter_id=resolved_counter_id,
+            external_number=resolved_number,
+            external_context=_payment_identifier_context(payment, payment_mode),
+        )
         submit_document(payment)
     except Exception as exc:
         database.session.rollback()
+        if isinstance(exc, ValueError):
+            raise
         raise ValueError(str(exc)) from exc
     return payment
 
@@ -2608,8 +4019,19 @@ def replenish_petty_cash(
     *,
     bank_account_id: str,
     actor_id: str | None = None,
+    disbursement_date: date | None = None,
+    mode_of_payment: str | None = None,
+    external_counter_id: str | None = None,
+    external_number: str | None = None,
+    naming_series_id: str | None = None,
 ) -> PettyCashReplenishment:
-    """Post the bank movement for an approved petty-cash boundary or replenishment."""
+    """Post the bank movement for an approved petty-cash boundary or replenishment.
+
+    ``mode_of_payment`` acepta transferencia (predeterminada) o cheque. Para
+    cheque se validan la chequera y el número de cheque; todo el movimiento es
+    atómico: un error de numeración deja la solicitud aprobada sin pago, GL ni
+    cambio en el fondo (#2807).
+    """
     _begin_sqlite_write_transaction()
     replenishment = cast(PettyCashReplenishment, _lock_row_for_transition(PettyCashReplenishment, replenishment.id))
     transaction_type = str(replenishment.transaction_type or "replenishment")
@@ -2630,24 +4052,44 @@ def replenish_petty_cash(
     if transaction_type not in {"opening", "replenishment", "closing"}:
         raise ValueError(_("El tipo de transacción de caja chica no es válido."))
     fund, bank, bank_amount, exchange_rate, base_currency = _validate_petty_cash_bank_target(
-        replenishment, transaction_type, bank_account_id
+        replenishment,
+        transaction_type,
+        bank_account_id,
+        valuation_date=disbursement_date or replenishment.request_date,
     )
-    payment = _create_petty_cash_bank_payment(
-        replenishment, fund, bank, bank_amount, exchange_rate, base_currency, transaction_type
-    )
-    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+    try:
+        payment = _create_petty_cash_bank_payment(
+            replenishment,
+            fund,
+            bank,
+            bank_amount,
+            exchange_rate,
+            base_currency,
+            transaction_type,
+            disbursement_date,
+            mode_of_payment=mode_of_payment,
+            external_counter_id=external_counter_id,
+            external_number=external_number,
+            naming_series_id=naming_series_id,
+        )
+        from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
 
-    is_closing = transaction_type == "closing"
-    with petty_cash_replenishment_settlement(replenishment):
-        replenishment.bank_account_id = bank.id
-        replenishment.bank_debit_note_id = str(payment.id)
-        replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[transaction_type]
-        replenishment.replenished_by = actor_id
-        if transaction_type == "opening":
-            fund.is_active = True
-        elif is_closing:
-            fund.is_active = False
-        database.session.commit()
+        is_closing = transaction_type == "closing"
+        with petty_cash_replenishment_settlement(replenishment):
+            replenishment.bank_account_id = bank.id
+            replenishment.bank_debit_note_id = str(payment.id)
+            replenishment.status = {"opening": "abierto", "replenishment": "reembolsado", "closing": "cerrado"}[
+                transaction_type
+            ]
+            replenishment.replenished_by = actor_id
+            if transaction_type == "opening":
+                fund.is_active = True
+            elif is_closing:
+                fund.is_active = False
+            database.session.commit()
+    except Exception:
+        database.session.rollback()
+        raise
     return replenishment
 
 
@@ -3730,8 +5172,9 @@ def _resolve_payment_checkbook(
     naming_series_id: str | None,
     config: BankAccountNumberingConfig | None,
 ) -> str | None:
-    """Resolve and validate a checkbook only for cheque payments."""
-    if mode_of_payment != "check" or payment.payment_type != "pay":
+    """Resolve and validate a checkbook for payments that issue company checks."""
+    payment_type = str(payment.payment_type or "pay")
+    if mode_of_payment != "check" or payment_type not in CHECKBOOK_PAYMENT_TYPES:
         return None
     external_counter_id = (str(payload.get("external_counter_id") or "").strip()) or None
     explicit = external_counter_id is not None
@@ -3740,7 +5183,7 @@ def _resolve_payment_checkbook(
     if external_counter_id is None:
         _legacy_series_id, legacy_counter_id = _payment_numbering_defaults(payment.bank_account_id)
         external_counter_id = legacy_counter_id
-    if external_counter_id and (explicit or config is not None):
+    if external_counter_id:
         _validate_payment_checkbook(
             counter_id=external_counter_id,
             company=str(getattr(payment, "company", "") or ""),
@@ -3748,6 +5191,7 @@ def _resolve_payment_checkbook(
             naming_series_id=naming_series_id,
             party_type=getattr(payment, "party_type", None),
             config=config,
+            payment_type=payment_type,
             strict=explicit and getattr(payment, "company", None) is not None,
         )
     return external_counter_id
@@ -3768,6 +5212,7 @@ def _payment_checkbook_mapping_matches(
     naming_series_id: str,
     bank_account_id: str | None,
     party_type: str | None,
+    payment_type: str = "pay",
 ) -> bool:
     """Busca un mapeo serie-contador compatible con el contexto de cheque."""
     mappings = database.session.execute(
@@ -3776,14 +5221,21 @@ def _payment_checkbook_mapping_matches(
             external_counter_id=counter_id,
         )
     ).scalars()
-    context = {
-        "payment_method": "check",
-        "mode_of_payment": "check",
-        "payment_type": "pay",
-        "party_type": party_type or "",
-        "bank_account_id": bank_account_id or "",
-    }
-    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings)
+    contexts = [
+        {
+            "payment_method": "check",
+            "mode_of_payment": "check",
+            "payment_type": payment_type,
+            "party_type": party_type or "",
+            "bank_account_id": bank_account_id or "",
+        }
+    ]
+    if payment_type != "pay":
+        # Compatibilidad con mapeos creados para pagos por cheque (#2807):
+        # la chequera de la compañía puede reutilizarse en notas bancarias,
+        # pero nunca en un cheque recibido (que ni siquiera llega aquí).
+        contexts.append({**contexts[0], "payment_type": "pay"})
+    return any(_payment_counter_conditions_match(mapping, context) for mapping in mappings for context in contexts)
 
 
 def _validate_configured_payment_checkbook(
@@ -3800,6 +5252,20 @@ def _validate_configured_payment_checkbook(
     return True
 
 
+def _checkbook_matches_config_or_default(
+    *,
+    config: BankAccountNumberingConfig | None,
+    bank_account_id: str | None,
+    counter_id: str,
+    payment_type: str,
+) -> bool:
+    """Indica si la chequera es la configurada o la predeterminada de la cuenta."""
+    if config is not None and (config.use_external_counter or payment_type == "pay"):
+        return _validate_configured_payment_checkbook(config, counter_id)
+    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
+    return bool(bank_account and bank_account.default_external_counter_id == counter_id)
+
+
 def _validate_payment_checkbook(
     *,
     counter_id: str,
@@ -3808,6 +5274,7 @@ def _validate_payment_checkbook(
     naming_series_id: str | None,
     party_type: str | None,
     config: BankAccountNumberingConfig | None,
+    payment_type: str = "pay",
     strict: bool = False,
 ) -> None:
     """Require a compatible active checkbook for an issued check."""
@@ -3825,10 +5292,12 @@ def _validate_payment_checkbook(
         company = str(bank_account.company) if bank_account else ""
     if not counter.is_active or counter.counter_type != "checkbook" or (company and counter.company != company):
         raise ValueError(_("La chequera seleccionada no está activa o no corresponde a la compañía."))
-    if _validate_configured_payment_checkbook(config, counter_id):
-        return
-    bank_account = database.session.get(BankAccount, bank_account_id) if bank_account_id else None
-    if bank_account and bank_account.default_external_counter_id == counter_id:
+    if _checkbook_matches_config_or_default(
+        config=config,
+        bank_account_id=bank_account_id,
+        counter_id=counter_id,
+        payment_type=payment_type,
+    ):
         return
     if not naming_series_id:
         raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
@@ -3837,6 +5306,7 @@ def _validate_payment_checkbook(
         naming_series_id=naming_series_id,
         bank_account_id=bank_account_id,
         party_type=party_type,
+        payment_type=payment_type,
     ):
         return
     raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
@@ -4606,7 +6076,7 @@ def _payment_identifier_context(payment: PaymentEntry, mode_of_payment: str) -> 
     context = {
         "payment_type": payment.payment_type,
         "mode_of_payment": mode_of_payment,
-        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type == "pay"),
+        "disable_external_counter": not (mode_of_payment == "check" and payment.payment_type in CHECKBOOK_PAYMENT_TYPES),
     }
     if mode_of_payment == "check":
         context["bank_account_id"] = str(payment.bank_account_id or "")
@@ -4665,9 +6135,32 @@ def _payment_source_rows_from_request() -> list[dict[str, object]]:
     )
 
 
+def _reopen_petty_cash_replenishment_for_cancelled_payment(payment: PaymentEntry) -> None:
+    """Devuelve la reposición a aprobada si su nota bancaria fue anulada."""
+    replenishment = database.session.execute(
+        database.select(PettyCashReplenishment)
+        .where(PettyCashReplenishment.bank_debit_note_id == payment.id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if replenishment is None or replenishment.status not in {"reembolsado", "abierto", "cerrado"}:
+        return
+    from cacao_accounting.internal_control_service import petty_cash_replenishment_settlement
+
+    with petty_cash_replenishment_settlement(replenishment):
+        replenishment.status = "aprobado"
+        replenishment.bank_account_id = None
+        replenishment.bank_debit_note_id = None
+        replenishment.replenished_by = None
+        # El flush debe ocurrir dentro del contexto que autoriza la transición:
+        # el guard de inmutabilidad evalúa los cambios al vaciar la sesión y el
+        # commit del llamador ya no tendría la autorización activa.
+        database.session.flush()
+
+
 def _apply_payment_cancellation_hooks(payment: PaymentEntry) -> None:
     """Revert payment relations and bank reconciliation links atomically."""
     _cancel_advance_settlement_journals(payment)
+    _reopen_petty_cash_replenishment_for_cancelled_payment(payment)
     payment.unallocated_amount = Decimal("0")
     revert_relations_for_target("payment_entry", payment.id, reason="payment_cancelled")
     # #1228: el pago puede participar en varias partidas del mismo movimiento;

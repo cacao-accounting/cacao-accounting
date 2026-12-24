@@ -39,6 +39,7 @@ from cacao_accounting.database import (
     PartyGroup,
     PettyCashAccount,
     PaymentTerms,
+    PurchaseOrder,
     PriceList,
     Project,
     SeriesExternalCounterMap,
@@ -196,6 +197,12 @@ def _external_counter_label(counter: ExternalCounter) -> str:
 def _tax_template_label(template: TaxTemplate) -> str:
     """Etiqueta legible de una plantilla de impuestos."""
     return template.name
+
+
+def _purchase_order_label(order: PurchaseOrder) -> str:
+    """Build a stable selector label from the order number and supplier."""
+    document_number = str(order.document_no or order.id)
+    return f"{document_number} - {order.supplier_name}" if order.supplier_name else document_number
 
 
 def _price_list_label(price_list: PriceList) -> str:
@@ -406,6 +413,15 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         allowed_filters={"company": "entity", "is_primary": "is_primary"},
         default_filters={},
     ),
+    "book_id": SearchSelectSpec(
+        doctype="book_id",
+        model=Book,
+        search_fields=("code", "name"),
+        value_field="id",
+        label_builder=_book_label,
+        allowed_filters={"company": "entity", "is_primary": "is_primary"},
+        default_filters={},
+    ),
     "accounting_period": SearchSelectSpec(
         doctype="accounting_period",
         model=AccountingPeriod,
@@ -568,6 +584,15 @@ _SEARCH_SELECT_REGISTRY: dict[str, SearchSelectSpec] = {
         label_builder=_party_label,
         allowed_filters={"company": "company", "role": "role", "party_type": "role", "is_active": "is_active"},
         default_filters={"role": "supplier", "is_active": True},
+    ),
+    "purchase_order": SearchSelectSpec(
+        doctype="purchase_order",
+        model=PurchaseOrder,
+        search_fields=("document_no", "supplier_name", "remarks"),
+        value_field="id",
+        label_builder=_purchase_order_label,
+        allowed_filters={"company": "company"},
+        default_filters={},
     ),
     "item": SearchSelectSpec(
         doctype="item",

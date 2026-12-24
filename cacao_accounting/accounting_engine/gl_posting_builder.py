@@ -20,6 +20,7 @@ from cacao_accounting.contabilidad.posting import (
     _lookup_exchange_rate,
 )
 from cacao_accounting.contabilidad.posting_service import (
+    ROUNDING_REFERENCE,
     LedgerContext,
     create_book_currency_rounding_entry,
     resolve_rounding_account_id,
@@ -82,7 +83,14 @@ def _rounding_entries_if_needed(
         return []
 
     source_difference = sum((line.debit - line.credit for line in proforma.lines), Decimal("0"))
-    if source_difference != 0:
+    try:
+        source_difference_at_book_precision = quantize_money(
+            source_difference,
+            currency_decimals(ledger_context.company_currency),
+        )
+    except CurrencyPrecisionError as exc:
+        raise PostingError(_("La moneda de destino requiere precisión decimal configurada.")) from exc
+    if source_difference_at_book_precision != 0:
         raise PostingError(_("El asiento pro-forma no balancea antes de cuantizarlo."))  # type: ignore[misc]
 
     quantized_line_count = sum(1 for line in proforma.lines if line.debit or line.credit)
@@ -180,7 +188,7 @@ def _gl_entry_from_line(
         LedgerContext,
         replace(persistence_context, transaction_currency=source_currency),
     )
-    return _create_gl_entry(  # type: ignore[misc]
+    entry = _create_gl_entry(  # type: ignore[misc]
         context=line_context,
         params=GLEntryParams(
             account_id=account_id,
@@ -198,8 +206,10 @@ def _gl_entry_from_line(
             project_code=line.project_id,
             entry_remarks=line.description or proforma.memo,
             is_internal_fx_difference=line.is_internal_fx_difference,
+            reference_type=ROUNDING_REFERENCE if line.is_rounding_difference else line.reference_type,
         ),
     )
+    return entry
 
 
 def _validate_rounding_account(account_id: str, company: str) -> None:
@@ -398,7 +408,12 @@ def _reference_carrying_in_ledger(
     if not ledger_id:
         return None
     reference_type = str(reference.reference_type or "")
-    if "invoice" not in reference_type and "credit_note" not in reference_type and "debit_note" not in reference_type:
+    if (
+        "invoice" not in reference_type
+        and "credit_note" not in reference_type
+        and "debit_note" not in reference_type
+        and reference_type != "sales_return"
+    ):
         return None
     model = PurchaseInvoice if reference_type.startswith("purchase_") else SalesInvoice
     invoice = database.session.get(model, reference.reference_id)

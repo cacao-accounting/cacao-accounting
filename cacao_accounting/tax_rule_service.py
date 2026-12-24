@@ -277,7 +277,9 @@ def _to_context(rule: TaxRule) -> TaxRuleContext:
         order=int(rule.sequence or 0),
         accounting_treatment=rule.accounting_treatment,
         recognition_event=rule.recognition_event,
-        affects_inventory=bool(rule.affects_inventory or rule.affects_cost),
+        # `affects_cost` no implica capitalizar inventario: el flag explicito
+        # `affects_inventory` y el tratamiento contable gobiernan la valuacion.
+        affects_inventory=bool(rule.affects_inventory),
         affects_document_total=bool(rule.affects_document_total),
         level=rule.level,
         merge_strategy=rule.merge_strategy,

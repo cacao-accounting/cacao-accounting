@@ -173,6 +173,92 @@ describe('transaction-form', function () {
     assert.strictEqual(component.submitError, '');
   });
 
+  it('synchronizes selected currency from the submitted hidden input before validation', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'inventory.stock_entry',
+      initialHeader: { currency: '' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.$root = {
+      querySelector(selector) {
+        return selector === '[name="currency"]' ? { value: 'NIO' } : null;
+      },
+    };
+
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    component.prepareSubmit(event);
+
+    assert.strictEqual(event.prevented, false);
+    assert.strictEqual(component.header.currency, 'NIO');
+  });
+
+  it('preserves a selected item code from its hidden smart-select input on submit', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'inventory.stock_entry',
+      requiresLines: true,
+      initialHeader: { currency: 'NIO' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.$root = {
+      querySelector(selector) {
+        if (selector === '[name="item_code_0"]') {
+          return { value: 'ITEM-000001', dispatchEvent() {} };
+        }
+        return null;
+      },
+    };
+
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    component.prepareSubmit(event);
+
+    assert.strictEqual(event.prevented, false);
+    assert.strictEqual(component.lines[0].item_code, 'ITEM-000001');
+  });
+
+  it('omits zero-quantity lines from the submitted grid on returns', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_receipt',
+      allowZeroQty: true,
+      initialHeader: { currency: 'NIO' },
+      items: [],
+      uoms: [],
+      defaultRows: 2,
+    });
+    component.init();
+    component.lines[0].item_code = 'ITEM-A';
+    component.lines[0].qty = '0';
+    component.lines[1].item_code = 'ITEM-B';
+    component.lines[1].qty = '5';
+    const inputs = {
+      item_code_0: { value: 'ITEM-A', dispatchEvent() {} },
+      qty_0: { value: '0', dispatchEvent() {} },
+      item_code_1: { value: 'ITEM-B', dispatchEvent() {} },
+      qty_1: { value: '5', dispatchEvent() {} },
+    };
+    component.$root = {
+      querySelector(selector) {
+        const match = selector.match(/\[name="([^"]+)"\]/);
+        return match ? inputs[match[1]] || null : null;
+      },
+    };
+
+    component.syncLineInputs();
+
+    assert.strictEqual(inputs.item_code_0.value, '');
+    assert.strictEqual(inputs.qty_0.value, '');
+    assert.strictEqual(inputs.item_code_1.value, 'ITEM-B');
+    assert.strictEqual(inputs.qty_1.value, '5');
+  });
+
   it('sends the purchase transaction currency to the fiscal preview', function () {
     const create = loadTransactionForm();
     const component = create({
@@ -675,6 +761,34 @@ describe('transaction-form', function () {
     );
   });
 
+  it('limits configured purchase receipt selection to one source document', function () {
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'purchases.purchase_invoice',
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+      initialSourceType: 'purchase_receipt',
+      singleSourceDocumentTypes: ['purchase_receipt'],
+    });
+    component.sourceDocuments = [
+      { source_id: 'PR-1', selected: true },
+      { source_id: 'PR-2', selected: false },
+    ];
+
+    assert.strictEqual(component.singleSourceDocumentSelectionActive(), true);
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[0]), false);
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), true);
+    component.sourceDocuments = [
+      { source_id: 'PR-1', selected: false },
+      { source_id: 'PR-2', selected: false },
+    ];
+    component.lines = [{ source_type: 'purchase_receipt', source_id: 'PR-1' }];
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), true);
+    component.searchCriteria.source_type = 'purchase_order';
+    assert.strictEqual(component.isSourceDocumentSelectionDisabled(component.sourceDocuments[1]), false);
+  });
+
   it('opens line detail with existing analytical values and saves edits back to the row', function () {
     const create = loadTransactionForm();
     const component = create({
@@ -783,7 +897,7 @@ describe('transaction-form', function () {
     component.taxCharges.summary = { subtotal: '100', document_tax_total: '15', grand_total: '115' };
     component.taxCharges.lines = [
       { concept: 'Old computed tax', amount: 15, manual: false },
-      { concept: 'Manual freight', amount: 3, manual: true, type: 'charge' },
+      { concept: 'Manual freight', amount: 3, manual: true, type: 'charge', base_amount: 40 },
     ];
 
     await component.fetchTaxPreview();
@@ -795,6 +909,7 @@ describe('transaction-form', function () {
     assert.strictEqual(component.taxCharges.summary.grand_total, '103');
     assert.strictEqual(component.taxCharges.loading, false);
     assert.deepStrictEqual(component.mapTaxLinesToPayload().map((line) => line.concept), ['Manual freight']);
+    assert.strictEqual(component.mapTaxLinesToPayload()[0].base_amount, '40');
   });
 
   it('adds manual tax or charge lines and updates fiscal totals', function () {
@@ -1456,6 +1571,130 @@ describe('transaction-form', function () {
     assert.strictEqual(component.loadingSource, false);
   });
 
+  it('filters source documents by the selected source type', async function () {
+    const requests = [];
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          source_documents: [{ source_type: 'delivery_note', source_id: 'DN-A', document_no: 'DN-A' }],
+        }),
+      };
+    };
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.searchCriteria.source_type = 'delivery_note';
+
+    await component.fetchSourceDocuments();
+
+    assert.match(requests[0], /target_type=sales_invoice/);
+    assert.match(requests[0], /source_type=delivery_note/);
+    assert.deepStrictEqual(component.sourceDocuments.map((doc) => doc.source_id), ['DN-A']);
+  });
+
+  it('loads the same item from multiple selected delivery notes', async function () {
+    const requests = [];
+    globalThis.fetch = async (url) => {
+      requests.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          header: { warehouse: 'BOD01' },
+          conflicts: [],
+          items: [
+            {
+              source_type: 'delivery_note',
+              source_id: 'DN-A',
+              source_item_id: 'ROW-A',
+              item_code: 'ART01',
+              item_name: 'Cacao',
+              qty: '3',
+              rate: '100',
+              warehouse: 'BOD01',
+            },
+            {
+              source_type: 'delivery_note',
+              source_id: 'DN-B',
+              source_item_id: 'ROW-B',
+              item_code: 'ART01',
+              item_name: 'Cacao',
+              qty: '2',
+              rate: '100',
+              warehouse: 'BOD01',
+            },
+          ],
+        }),
+      };
+    };
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+    component.lines = [];
+    component.sourceDocuments = [
+      { source_type: 'delivery_note', source_id: 'DN-A', selected: true },
+      { source_type: 'delivery_note', source_id: 'DN-B', selected: true },
+    ];
+
+    await component.fetchSourceItems();
+
+    const params = new URL(requests[0], 'http://localhost').searchParams;
+    assert.strictEqual(params.get('source_type'), 'delivery_note');
+    assert.deepStrictEqual(params.getAll('source_id'), ['DN-A', 'DN-B']);
+    assert.strictEqual(component.header.warehouse, 'BOD01');
+    component.applySource();
+    assert.deepStrictEqual(component.lines.map((line) => line.item_code), ['ART01', 'ART01']);
+    assert.deepStrictEqual(component.lines.map((line) => line.source_id), ['DN-A', 'DN-B']);
+    assert.deepStrictEqual(component.lines.map((line) => line.qty), ['3', '2']);
+  });
+
+  it('applies the warehouse returned during URL source hydration', async function () {
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        header: { warehouse: 'BOD01' },
+        items: [
+          {
+            source_type: 'delivery_note',
+            source_id: 'DN-A',
+            source_item_id: 'ROW-A',
+            item_code: 'ART01',
+            item_name: 'Cacao',
+            qty: '3',
+            rate: '100',
+          },
+        ],
+      }),
+    });
+    const create = loadTransactionForm();
+    const component = create({
+      formKey: 'sales.sales_invoice',
+      initialHeader: { company: 'cacao', party_type: 'customer', party: 'customer-1' },
+      items: [],
+      uoms: [],
+      defaultRows: 1,
+    });
+    component.init();
+
+    const loaded = await component.loadSourceFromUrl('/api/document-flow/pending-lines?source_type=delivery_note');
+
+    assert.strictEqual(loaded, true);
+    assert.strictEqual(component.header.warehouse, 'BOD01');
+  });
+
   it('invalidates loaded source documents and lines when the party context changes', function () {
     const create = loadTransactionForm();
     const component = create({
@@ -1791,6 +2030,8 @@ describe('transaction-form', function () {
       qty: '2',
       uom: 'UND',
       rate: '5',
+      discount_percentage: '20',
+      discount_amount: '0',
       warehouse: 'BOD01',
       cost_center_code: 'CC1',
       unit_code: 'U1',
@@ -1804,6 +2045,8 @@ describe('transaction-form', function () {
     assert.strictEqual(line.cost_center, 'CC1');
     assert.strictEqual(line.unit, 'U1');
     assert.strictEqual(line.project, 'P1');
+    assert.strictEqual(line.discount_percentage, '20');
+    assert.strictEqual(line.amount, '8');
   });
 
   it('ignores URL source errors from an obsolete party context', async function () {

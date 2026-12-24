@@ -284,6 +284,7 @@ def test_stock_entry_edit_renderer_reuses_rejected_post_lines(app):
 
         parser = TransactionFormParser()
         parser.feed(response)
+        assert "/static/js/transaction-form.js?v=20261220-1" in response
         rendered_config = json.loads(parser.config[parser.config.index("(") + 1 : -1])
         assert rendered_config["initialHeader"]["remarks"] == "Rejected draft"
         assert rendered_config["initialHeader"]["naming_series"] == "SERIES-2"
@@ -464,6 +465,9 @@ def test_stock_entry_update_preserves_uncontrolled_header_values(app, monkeypatc
         "to_warehouse": "BOD01",
         "remarks": "Existing note",
     }
+    assert "initialValue: header.from_warehouse" in response
+    assert "initialValue: header.to_warehouse" in response
+    assert "selectedValue !== line.item_code" in response
 
 
 def test_reconciliation_edit_preserves_remarks_when_form_omits_them(app, monkeypatch):

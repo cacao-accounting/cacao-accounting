@@ -455,3 +455,100 @@ def test_plantilla_inclusiva_deductiva_con_inactivo_previo(entorno_contable_aisl
         for libro in libros:
             assert _asientos(venta_id, libro) == esperado_venta
             assert _asientos(compra_id, libro) == esperado_compra
+
+
+def test_factura_venta_con_iva_inclusivo_descompone_gl_y_snapshot(entorno_contable_aislado):
+    """#2690: el IVA incluido en el precio se separa en base, impuesto y GL."""
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        libros = (
+            database.session.execute(select(Book.id).where(Book.entity == "cacao", Book.status == "activo")).scalars().all()
+        )
+        sufijo = uuid4().hex[:6]
+        cliente = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+        actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+        uom = database.session.execute(select(UOM).filter_by(code="UND")).scalar_one()
+        ingreso = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
+        iva = database.session.execute(select(Accounts).filter_by(entity="cacao", code="2105")).scalar_one()
+        impuesto = Tax(
+            id=f"INC-ADD-{sufijo}",
+            name="IVA incluido",
+            rate=15,
+            tax_type="percentage",
+            applies_to="both",
+            is_active=True,
+            account_id=iva.id,
+        )
+        plantilla = TaxTemplate(
+            name=f"Plantilla IVA incluido {sufijo}",
+            company="cacao",
+            template_type="selling",
+            currency="NIO",
+            is_active=True,
+        )
+        database.session.add_all([impuesto, plantilla])
+        database.session.flush()
+        database.session.add(
+            TaxTemplateItem(
+                tax_template_id=plantilla.id,
+                tax_id=impuesto.id,
+                sequence=10,
+                calculation_base="net_document",
+                behavior="additive",
+                is_inclusive=True,
+            )
+        )
+        venta = SalesInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            document_date=date(2026, 5, 15),
+            document_no=f"PVI-{sufijo}",
+            customer_id=cliente.id,
+            customer_name=cliente.name,
+            tax_template_id=plantilla.id,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+        )
+        database.session.add(venta)
+        database.session.flush()
+        item_venta = SalesInvoiceItem(
+            sales_invoice_id=venta.id,
+            item_code=item.code,
+            item_name=item.name,
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom=uom.code,
+            rate=Decimal("115"),
+            amount=Decimal("115"),
+            base_amount=Decimal("115"),
+            income_account_id=ingreso.id,
+        )
+        database.session.add(item_venta)
+        database.session.flush()
+
+        total = calculate_document_total_with_taxes(venta, Decimal("115"), [item_venta])
+        assert total == Decimal("115")
+        venta.total = venta.base_total = venta.grand_total = venta.base_grand_total = total
+        venta.outstanding_amount = venta.base_outstanding_amount = total
+        database.session.commit()
+
+        with audit_actor(actor.id, actor.name):
+            with approved_execution(venta, actor.id):
+                submit_document(venta)
+        database.session.commit()
+        venta_id = venta.id
+        database.session.remove()
+        venta_persistida = database.session.get(SalesInvoice, venta_id)
+        assert venta_persistida is not None
+        assert venta_persistida.docstatus == 1
+        assert venta_persistida.grand_total == Decimal("115.0000")
+
+        esperado = {
+            "4101": (Decimal("0"), Decimal("100")),
+            "2105": (Decimal("0"), Decimal("15")),
+            "1105": (Decimal("115"), Decimal("0")),
+        }
+        for libro in libros:
+            assert _asientos(venta_id, libro) == esperado

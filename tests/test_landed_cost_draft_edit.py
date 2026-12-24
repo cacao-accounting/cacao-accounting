@@ -25,6 +25,7 @@ from cacao_accounting.database import (
     Currency,
     DocumentRelation,
     Entity,
+    GLEntry,
     ImportLandedCost,
     ImportLandedCostCharge,
     ImportLandedCostItem,
@@ -219,15 +220,15 @@ def _client(application):
     return client
 
 
-def test_nuevo_expediente_solo_ofrece_orden_de_compra(landed_cost_edit_scenario):
-    """Opening the new form directly offers the only supported source."""
+def test_nuevo_expediente_ofrece_orden_o_factura_como_origen(landed_cost_edit_scenario):
+    """Opening the new form offers the approved order and invoice sources."""
     application, _ids = landed_cost_edit_scenario
     response = _client(application).get("/buying/import-landed-cost/new")
 
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert 'name="from_order"' in html
-    assert 'name="from_invoice"' not in html
+    assert 'name="from_invoice"' in html
     assert 'name="from_receipt"' not in html
     assert _transaction_config(html)["initialHeader"]["currency"] == "NIO"
 
@@ -430,8 +431,60 @@ def test_edicion_http_actualiza_el_mismo_documento(landed_cost_edit_scenario):
             Decimal("200"),
         )
         assert (cargo.amount, cargo.base_amount) == (Decimal("20"), Decimal("20"))
+        assert cargo.allocation_method is None
         assert actualizado.grand_total == Decimal("220")
         assert actualizado.total_inventory_value == Decimal("220")
+
+
+def test_edicion_http_conserva_metodo_de_prorrateo_por_cargo(landed_cost_edit_scenario):
+    """El GET serializa el método por cargo y el POST lo conserva al recrear los cargos."""
+    application, ids = landed_cost_edit_scenario
+    with application.app_context():
+        cargo = database.session.execute(
+            database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=ids["landed"])
+        ).scalar_one()
+        cargo.allocation_method = "by_current_value"
+        database.session.commit()
+
+    client = _client(application)
+    response = client.get(f"/buying/import-landed-cost/{ids['landed']}/edit")
+    assert response.status_code == 200
+    assert '<option value="by_current_value" selected>Por Valor Corriente</option>' in response.get_data(as_text=True)
+
+    form = {
+        "version": str(ids["version"]),
+        "company": "cacao",
+        "posting_date": FECHA.isoformat(),
+        "allocation_method": "by_quantity",
+        "remarks": "Round-trip del método por cargo",
+        "item_item_code_0": "ART01",
+        "item_item_name_0": "Articulo importado",
+        "item_qty_0": "2",
+        "item_uom_0": "UND",
+        "item_rate_0": "100",
+        "item_amount_0": "200",
+        "item_source_type_0": "purchase_order",
+        "item_source_id_0": ids["order"],
+        "item_source_item_id_0": ids["order_line"],
+        "charge_concept_0": "Flete",
+        "charge_type_0": "charge",
+        "charge_amount_0": "20",
+        "charge_allocation_method_0": "by_current_value",
+        "charge_accounting_treatment_0": "capitalizable_inventory_cost",
+        "charge_supplier_id_0": ids["supplier"],
+        "charge_support_reference_0": "SOPORTE-1752",
+    }
+
+    post = client.post(f"/buying/import-landed-cost/{ids['landed']}/edit", data=form)
+
+    assert post.status_code == 302
+    with application.app_context():
+        actualizado = database.session.get(ImportLandedCost, ids["landed"])
+        cargo = database.session.execute(
+            database.select(ImportLandedCostCharge).filter_by(import_landed_cost_id=ids["landed"])
+        ).scalar_one()
+        assert actualizado.allocation_method == "by_quantity"
+        assert cargo.allocation_method == "by_current_value"
 
 
 def test_edicion_http_rechaza_documento_aprobado(landed_cost_edit_scenario):
@@ -526,3 +579,39 @@ def test_descartar_estimado_conserva_original_y_motivo(landed_cost_edit_scenario
     html = _client(application).get(f"/buying/purchase-order/{ids['order']}").get_data(as_text=True)
     assert "Descartado" in html
     assert "No se incurrió" in html
+
+
+def test_descartar_estimado_en_orden_aprobada_sin_romper_inmutabilidad(landed_cost_edit_scenario):
+    """#2801: el descarte informativo tras aprobar no genera asientos ni abre edición financiera."""
+    application, ids = landed_cost_edit_scenario
+    application.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    from cacao_accounting.internal_control_service import landed_cost_estimate_discard_scope
+
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        with landed_cost_estimate_discard_scope(str(order.id)):
+            order.landed_cost_estimates_json = '[{"concept":"Seguro","amount":"40","currency":"NIO"}]'
+            database.session.commit()
+
+    response = _client(application).post(
+        f"/buying/purchase-order/{ids['order']}/landed-cost-estimate/0/discard",
+        data={"reason": "Póliza no contratada"},
+    )
+
+    assert response.status_code == 302
+    with application.app_context():
+        order = database.session.get(PurchaseOrder, ids["order"])
+        assert json.loads(order.landed_cost_estimates_json) == [
+            {
+                "concept": "Seguro",
+                "amount": "40",
+                "currency": "NIO",
+                "discarded": True,
+                "discard_reason": "Póliza no contratada",
+            }
+        ]
+        assert database.session.execute(database.select(GLEntry)).all() == []
+        order.grand_total = Decimal("999")
+        with pytest.raises(ValueError, match="inmutables"):
+            database.session.flush()
+        database.session.rollback()

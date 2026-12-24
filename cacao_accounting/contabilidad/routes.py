@@ -612,14 +612,14 @@ def _reject_delete_with_dependencies(label: str, checks: list[tuple[str, Any]]) 
     dependencies = [name for name, query in checks if database.session.execute(query.limit(1)).first()]
     if not dependencies:
         return False
-    flash(
-        _(
-            "No se puede eliminar %(label)s: existen dependencias (%(dependencies)s). "
-            "Desactive el registro para conservar la trazabilidad."
-        )
-        % {"label": label, "dependencies": ", ".join(dependencies)},
-        "danger",
-    )
+    message = _(
+        "No se puede eliminar %(label)s: existen dependencias (%(dependencies)s). "
+        "Desactive el registro para conservar la trazabilidad."
+    ) % {
+        "label": str(label),
+        "dependencies": ", ".join(str(name) for name in dependencies),
+    }
+    flash(str(message), "danger")
     return True
 
 
@@ -1562,6 +1562,7 @@ def editar_libro(id_libro):
     libro = database.session.execute(database.select(Book).filter_by(code=id_libro)).scalar_one_or_none()
     if libro is None:
         return redirect(url_for(CONTABILIDAD_LIBROS))
+    exige_acceso_compania("accounting", libro.entity, "editar")
 
     formulario = FormularioLibro(obj=libro)
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -1576,6 +1577,7 @@ def editar_libro(id_libro):
     TITULO = _("Contabilidad | Editar Libro de Contabilidad") + " - " + APPNAME
 
     if formulario.validate_on_submit():
+        exige_acceso_compania("accounting", formulario.entidad.data, "editar")
         try:
             _validate_active_entity_submission(formulario.entidad.data)
         except ValueError as error:
@@ -1690,6 +1692,7 @@ def nuevo_libro():
     formulario.moneda.choices = obtener_lista_monedas_activas()
     TITULO = _("Crear Nuevo Libro de Contabilidad") + " - " + APPNAME
     if formulario.validate_on_submit():
+        exige_acceso_compania("accounting", formulario.entidad.data, "crear")
         try:
             _validate_active_entity_submission(formulario.entidad.data)
             ensure_unique_code("book", formulario.entidad.data, formulario.id.data)
@@ -3134,8 +3137,7 @@ def accounting_period_delete(period_id):
             ],
         ):
             return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
-        database.session.delete(period)
-        database.session.commit()
+        _reject_sensitive_delete(_("Período contable"), period.name)
     return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
 
 

@@ -398,7 +398,7 @@ def _subledger_document_query(filters: SubledgerFilters, effective_as_of: date) 
                 SalesInvoice.reversal_of.is_(None),
                 SalesInvoice.reversal_of == "",
                 SalesInvoice.is_return.is_(True),
-                SalesInvoice.document_type.in_(("sales_credit_note", "sales_return")),
+                SalesInvoice.document_type.in_(("sales_credit_note", "sales_debit_note", "sales_return")),
             )
         )
         if filters.party_id:
@@ -1527,6 +1527,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
                     "outgoing_qty": outgoing,
                     "balance_qty": running_qty,
                     "valuation_rate": running_value / running_qty if running_qty > 0 else Decimal("0"),
+                    "movement_valuation_rate": abs(value_change / qty) if qty else None,
                     "value_change": value_change,
                     "stock_value": running_value,
                 }
@@ -1547,6 +1548,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
             "outgoing_qty",
             "balance_qty",
             "valuation_rate",
+            "movement_valuation_rate",
             "value_change",
             "stock_value",
         ],
@@ -4206,7 +4208,8 @@ def _process_balance_sheet_entries(
 
 def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport:
     """Balance general por clasificación Activo/Pasivo/Patrimonio."""
-    _, period_end, period_obj = _report_period_bounds(filters)
+    period_bounds = _report_period_bounds(filters)
+    period_end, period_obj = period_bounds[1], period_bounds[2]
     fiscal_year_start = _fiscal_year_start_for_period(period_obj)
     selected_ledger = _resolve_ledger(filters.company, filters.ledger)
     if selected_ledger is None:
@@ -4243,7 +4246,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
             values={
                 "section": "equity",
                 "account_code": None,
-                "account_name": "period_profit_summary",
+                "account_name": _("Utilidad del período"),
                 "amount": period_profit,
             }
         )
@@ -4254,7 +4257,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
                 values={
                     "section": "equity",
                     "account_code": None,
-                    "account_name": "retained_earnings_summary",
+                    "account_name": _("Utilidad acumulada"),
                     "amount": retained_earnings,
                 }
             )

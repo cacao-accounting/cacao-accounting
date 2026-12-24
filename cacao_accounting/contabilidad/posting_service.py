@@ -70,7 +70,11 @@ from cacao_accounting.warehouse_accounting import (
     warehouse_inventory_account_id,
 )
 
-from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
+from cacao_accounting.contabilidad.default_accounts import (
+    CAPITALIZED_INVENTORY_REFERENCE,
+    DefaultAccountError,
+    validate_gl_account_usage,
+)
 from cacao_accounting.contabilidad.journal_constants import JOURNAL_REVERSAL_RETRY_PREFIX
 
 from cacao_accounting.contabilidad.cancellation_service import (
@@ -764,9 +768,18 @@ def _assert_ledger_balances(ledger_entries: list[GLEntry]) -> None:
 
 
 def _build_currency_groups(ledger_entries: list[GLEntry]) -> dict[str, list[GLEntry]]:
-    """Group ledger entries by account currency."""
+    """Group ledger entries by account currency.
+
+    Las líneas de redondeo son el ajuste del libro en su moneda funcional, no
+    un movimiento de la moneda de transacción: se excluyen del grupo para no
+    partir en dos lados una pata que en origen es de un solo lado (p. ej. fondo
+    NIO 100 con banco USD 2,70 y redondeo NIO 0,10). El balance por libro sigue
+    incluyéndolas y se valida aparte.
+    """
     currency_groups: dict[str, list[GLEntry]] = {}
     for entry in ledger_entries:
+        if entry.reference_type == ROUNDING_REFERENCE:
+            continue
         curr = getattr(entry, "account_currency", None)
         if curr is not None:
             currency_groups.setdefault(curr, []).append(entry)
@@ -827,6 +840,9 @@ def _to_company_currency(amount: Decimal, exchange_rate: Decimal, target_currenc
     return quantize_money(amount * exchange_rate, decimals)
 
 
+ROUNDING_REFERENCE = "rounding_adjustment"
+
+
 def resolve_rounding_account_id(company: str) -> str | None:
     """Return the configured rounding account for a company, if any."""
     defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company=company)).scalar_one_or_none()
@@ -878,6 +894,7 @@ def create_book_currency_rounding_entry(
             debit_in_account_currency=amount if is_debit else None,
             credit_in_account_currency=None if is_debit else amount,
             exchange_rate=Decimal("1"),
+            reference_type=ROUNDING_REFERENCE,
             entry_remarks=remarks or _("Ajuste de redondeo"),
         ),
     )
@@ -1078,7 +1095,7 @@ def _add_entries(entries: list[GLEntry]) -> list[GLEntry]:
     _assert_entries_balance(entries)
     for entry in entries:
         try:
-            validate_gl_account_usage(entry.account_id, entry.voucher_type)
+            validate_gl_account_usage(entry.account_id, entry.voucher_type, entry.reference_type)
         except DefaultAccountError as exc:
             raise PostingError(str(exc)) from exc
     _lock_bank_candidate_scopes(entries)
@@ -1531,6 +1548,13 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar una factura de compra aprobada."))
+    if getattr(document, "import_landed_cost_id", None) and getattr(document, "document_type", None) != "purchase_credit_note":
+        from cacao_accounting.compras.landed_cost_closure import shipment_is_administratively_closed
+
+        if shipment_is_administratively_closed(str(document.import_landed_cost_id)):
+            raise PostingError(
+                _("El expediente está cerrado administrativamente; no se pueden agregar nuevas facturas de cargos.")
+            )
 
     company = _company_for(document)
     payable_account_id = _require_account(
@@ -1548,7 +1572,11 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
     tax_result = _tax_result_for_document(document, items)
     item_amount_total = _invoice_items_total(items, document)
     amount_total = item_amount_total + _signed_tax_delta(document, tax_result)
-    if getattr(document, "purchase_receipt_id", None) or getattr(document, "purchase_order_id", None):
+    if (
+        getattr(document, "purchase_receipt_id", None)
+        or getattr(document, "purchase_order_id", None)
+        or _purchase_invoice_receipt_ids(document)
+    ):
         _record_purchase_reconciliation(document, abs(item_amount_total))
     if getattr(document, "purchase_order_id", None) and not getattr(document, "purchase_receipt_id", None):
         # A 2-way invoice may be approved after one or more partial receipts.
@@ -1608,7 +1636,7 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
     return result
 
 
-def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None = None) -> list[GLEntry]:
+def post_import_landed_cost(document: ImportLandedCost) -> list[GLEntry]:
     """Genera GL para un costo de importacion aprobado."""
     from cacao_accounting.approval_engine import assert_execution_authorized
 
@@ -1622,6 +1650,9 @@ def post_import_landed_cost(document: ImportLandedCost, ledger_code: str | None 
         raise PostingError(_("El tratamiento contable del cargo de importación no es válido."))
     if not getattr(document, "purchase_order_id", None):
         raise PostingError(_("El costo de importación requiere una orden de compra."))
+    from cacao_accounting.compras.services import link_existing_receipts_to_landed_cost
+
+    link_existing_receipts_to_landed_cost(document)
     # Los costos del expediente de embarque se reconocen cuando la
     # mercancía se recibe físicamente; aprobar sus respaldos no crea GL,
     # CxP ni movimientos de inventario.
@@ -2119,12 +2150,27 @@ def _remaining_receipt_landed_costs(layer: StockValuationLayer, posting_date: da
         .distinct()
     ).scalars()
     remaining: dict[str, Decimal] = {}
+    stock_values: dict[str, Decimal] = {}
     for warehouse in warehouses:
         queue = _valuation_queue(layer.company, layer.item_code, warehouse, as_of_date=posting_date)
         amount = sum((_decimal_value(entry[3].get(str(layer.id))) for entry in queue), Decimal("0"))
         if amount:
             remaining[str(warehouse)] = amount
-    return remaining
+        value = sum((_decimal_value(entry[1]) * _decimal_value(entry[2]) for entry in queue), Decimal("0"))
+        if value > 0:
+            stock_values[str(warehouse)] = value
+    receipt_cost = _receipt_layer_landed_costs([layer]).get(str(layer.id), Decimal("0"))
+    total_value = sum(stock_values.values(), Decimal("0"))
+    original_value = abs(_decimal_value(layer.remaining_stock_value)) or abs(_decimal_value(layer.stock_value_difference))
+    if len(stock_values) <= 1 or receipt_cost <= 0 or total_value <= 0 or original_value <= 0:
+        return remaining
+    # Decisión del propietario en #2748: el cargo sigue la bodega de la
+    # recepción. Un traslado no se redistribuye a la bodega de destino; el
+    # responsable de almacén lo regulariza con la herramienta de ajuste de
+    # valores. El cociente conserva la porción consumida (vendida) en el
+    # cálculo del cierre.
+    remaining_total = receipt_cost * min(total_value / original_value, Decimal("1"))
+    return {str(layer.warehouse): remaining_total}
 
 
 def _queue_landed_cost_totals(queue: list[list]) -> dict[str, Decimal]:
@@ -2960,6 +3006,89 @@ def _persist_landed_cost_allocation_record(
     )
 
 
+def _consume_outgoing_layers(
+    document: Any,
+    line: Any,
+    warehouse: str,
+    qty_change: Decimal,
+    valuation_rate: Decimal,
+    value_change: Decimal,
+) -> tuple[Decimal, Decimal, Any, str | None]:
+    """Consume capas para una salida y resuelve su costo publicado.
+
+    Sin capas suficientes se usa la tasa de respaldo cuando el artículo
+    admite stock negativo; de lo contrario la salida se rechaza. Devuelve la
+    tasa, el valor, las capas consumidas y la capa origen fijada.
+    """
+    item = _stock_item_for(line)
+    consumed_layers = None
+    source_layer_id = None
+    try:
+        cost_amount, cost_rate, consumed_source_layer, consumed_layers = _consume_stock_valuation_layers(
+            company=document.company,
+            item_code=line.item_code,
+            warehouse=warehouse,
+            quantity=abs(qty_change),
+            batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
+        )
+        source_layer_id = consumed_source_layer
+        valuation_rate = quantize_scale(cost_rate, 9)
+        value_change = -cost_amount
+        line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
+        line._consumed_layers = consumed_layers
+    except PostingError:
+        if not item.allow_negative_stock:
+            raise PostingError(_negative_stock_message(item.name, warehouse))
+        cost_rate = _consume_available_layers_for_negative_stock(
+            company=document.company,
+            item_code=line.item_code,
+            warehouse=warehouse,
+            total_qty=abs(qty_change),
+            fallback_rate=_line_rate(line),
+            batch_id=getattr(line, "batch_id", None),
+            as_of_date=getattr(document, "posting_date", None),
+        )
+        cost_amount = cost_rate * abs(qty_change)
+        line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
+        valuation_rate = quantize_scale(cost_rate, 9)
+        value_change = -cost_amount
+        consumed_layers = []
+        line._consumed_layers = consumed_layers
+    return valuation_rate, value_change, consumed_layers, source_layer_id
+
+
+def _reject_backdated_stock_movement(document: Any, item_code: str, warehouse: str) -> None:
+    """Rechaza un movimiento anterior a otro ya contabilizado (#2701).
+
+    El kardex es append-only: un movimiento retroactivo no puede recalcular los
+    snapshots ni el costo de salidas ya publicadas. La historia se congela
+    cerrando el período contable, no reescribiendo evidencia.
+    """
+    posting_date = getattr(document, "posting_date", None)
+    company = getattr(document, "company", None)
+    if posting_date is None or not company or not item_code:
+        return
+    later_movement = database.session.execute(
+        select(StockLedgerEntry.id)
+        .where(
+            StockLedgerEntry.company == company,
+            StockLedgerEntry.item_code == item_code,
+            StockLedgerEntry.warehouse == warehouse,
+            StockLedgerEntry.is_cancelled.is_(False),
+            StockLedgerEntry.posting_date > posting_date,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if later_movement is not None:
+        raise PostingError(
+            _(
+                "No se puede registrar un movimiento de inventario con fecha anterior a movimientos ya "
+                "contabilizados; use la fecha vigente o cierre el período."
+            )
+        )
+
+
 def _create_stock_movement(
     *,
     document: Any,
@@ -2977,6 +3106,7 @@ def _create_stock_movement(
 
     if not warehouse:
         raise PostingError(_ERROR_INVENTARIO_REQUIERE_ALMACEN)
+    _reject_backdated_stock_movement(document, str(getattr(line, "item_code", "") or ""), warehouse)
     # La tasa es un snapshot de la columna Numeric(20, 9): se cuantiza en la
     # frontera de persistencia sin alterar el valor ni el costo consumido.
     valuation_rate = quantize_scale(_decimal_value(valuation_rate), 9)
@@ -2999,39 +3129,9 @@ def _create_stock_movement(
     # no la actualizacion de StockBin. Ver docstring de _upsert_stock_bin.
     consumed_layers = None
     if qty_change < 0 and not _skip_layer_consumption:
-        item = _stock_item_for(line)
-        try:
-            cost_amount, cost_rate, consumed_source_layer, consumed_layers = _consume_stock_valuation_layers(
-                company=document.company,
-                item_code=line.item_code,
-                warehouse=warehouse,
-                quantity=abs(qty_change),
-                batch_id=getattr(line, "batch_id", None),
-                as_of_date=getattr(document, "posting_date", None),
-            )
-            source_layer_id = consumed_source_layer
-            valuation_rate = quantize_scale(cost_rate, 9)
-            value_change = -cost_amount
-            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
-            line._consumed_layers = consumed_layers
-        except PostingError:
-            if not item.allow_negative_stock:
-                raise PostingError(_negative_stock_message(item.name, warehouse))
-            cost_rate = _consume_available_layers_for_negative_stock(
-                company=document.company,
-                item_code=line.item_code,
-                warehouse=warehouse,
-                total_qty=abs(qty_change),
-                fallback_rate=_line_rate(line),
-                batch_id=getattr(line, "batch_id", None),
-                as_of_date=getattr(document, "posting_date", None),
-            )
-            cost_amount = cost_rate * abs(qty_change)
-            line._inventory_cost_amount = _quantize_inventory_value(document, cost_amount)
-            valuation_rate = quantize_scale(cost_rate, 9)
-            value_change = -cost_amount
-            consumed_layers = []
-            line._consumed_layers = consumed_layers
+        valuation_rate, value_change, consumed_layers, source_layer_id = _consume_outgoing_layers(
+            document, line, warehouse, qty_change, valuation_rate, value_change
+        )
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
     if qty_change > 0 and getattr(document, "purpose", "") == "material_transfer":
@@ -3273,6 +3373,7 @@ def _create_stock_reconciliation_movement(document: StockEntry, line: StockEntry
     from cacao_accounting.inventario.service import update_serial_state
 
     warehouse = _reconciliation_warehouse(document, line)
+    _reject_backdated_stock_movement(document, str(getattr(line, "item_code", "") or ""), warehouse)
     snapshot = _reconciliation_snapshot(document, line, warehouse)
     if snapshot is None:
         return None
@@ -4136,6 +4237,41 @@ def _purchase_return_landed_cost_per_unit(document: Any, line: Any, warehouse: s
     ).quantize(Decimal("0.000000001"))
 
 
+def _purchase_return_commercial_unit_rate(line: Any, source: Any) -> Decimal:
+    """Tasa comercial por unidad base según las facturas de la recepción origen."""
+    from cacao_accounting.database import PurchaseInvoice, PurchaseInvoiceItem
+
+    invoice_ids = set(
+        database.session.execute(
+            select(PurchaseInvoice.id).where(
+                PurchaseInvoice.purchase_receipt_id == source.id,
+                PurchaseInvoice.docstatus == 1,
+            )
+        ).scalars()
+    )
+    if not invoice_ids:
+        return Decimal("0")
+    total_amount, total_qty = database.session.execute(
+        select(
+            func.coalesce(func.sum(PurchaseInvoiceItem.amount), 0),
+            func.coalesce(func.sum(PurchaseInvoiceItem.qty_in_base_uom), 0),
+        ).where(
+            PurchaseInvoiceItem.purchase_invoice_id.in_(invoice_ids),
+            PurchaseInvoiceItem.item_code == line.item_code,
+            PurchaseInvoiceItem.is_superseded.is_(False),
+        )
+    ).one()
+    qty = _decimal_value(total_qty)
+    return _decimal_value(total_amount) / qty if qty > 0 else Decimal("0")
+
+
+def _purchase_return_bridge_split(return_cost: Decimal, commercial_value: Decimal) -> tuple[Decimal, Decimal]:
+    """Divide el costo devuelto entre crédito comercial a puente y gasto no recuperado."""
+    cost = _decimal_value(return_cost)
+    commercial = min(max(_decimal_value(commercial_value), Decimal("0")), cost)
+    return commercial, cost - commercial
+
+
 def _prepare_purchase_return_inventory_costs(document: Any) -> None:
     """Compute historical return values before building GL context."""
     for line in _document_items(document):
@@ -4437,11 +4573,29 @@ def _create_stock_ledger_for_document_type(
 
 def _should_reconcile_purchase_receipt(document: PurchaseInvoice) -> bool:
     """Check if purchase receipt should be reconciled and validate it."""
-    purchase_receipt_id = getattr(document, "purchase_receipt_id", None)
-    if purchase_receipt_id:
-        _validate_purchase_receipt_for_reconciliation(document, purchase_receipt_id)
+    receipt_ids = _purchase_invoice_receipt_ids(document)
+    if receipt_ids:
+        for purchase_receipt_id in receipt_ids:
+            _validate_purchase_receipt_for_reconciliation(document, purchase_receipt_id)
         return True
     return bool(getattr(document, "purchase_order_id", None))
+
+
+def _purchase_invoice_receipt_ids(document: PurchaseInvoice) -> list[str]:
+    """Return receipt sources linked to an invoice line or header."""
+    receipt_ids = set(
+        database.session.execute(
+            select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == document.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+    )
+    if document.purchase_receipt_id:
+        receipt_ids.add(str(document.purchase_receipt_id))
+    return sorted(receipt_ids)
 
 
 def _validate_purchase_receipt_for_reconciliation(document: PurchaseInvoice, purchase_receipt_id: str) -> None:
@@ -4477,10 +4631,11 @@ def _record_purchase_reconciliation(document: PurchaseInvoice, matched_amount: D
 
     try:
         result = reconcile_purchase_invoice(document.id)
-        if isinstance(document, PurchaseInvoice) and getattr(document, "purchase_receipt_id", None):
+        if isinstance(document, PurchaseInvoice):
             from cacao_accounting.compras.purchase_reconciliation_service import allocate_purchase_invoice_receipt_lines
 
-            allocate_purchase_invoice_receipt_lines(document.purchase_receipt_id, document.id)
+            for receipt_id in _purchase_invoice_receipt_ids(document):
+                allocate_purchase_invoice_receipt_lines(receipt_id, document.id)
     except PurchaseReconciliationError as exc:
         raise PostingError(str(exc)) from exc
     if result.matching_result == MatchingResult.MATCH_FAILED.value:
@@ -5811,7 +5966,7 @@ def post_document_to_gl(document: Any, ledger_code: str | None = None) -> list[G
     elif isinstance(document, ComprobanteContable):
         entries = post_comprobante_contable(document, ledger_code=ledger_code)
     elif isinstance(document, ImportLandedCost):
-        entries = post_import_landed_cost(document, ledger_code=ledger_code)
+        entries = post_import_landed_cost(document)
     else:
         raise PostingError(_("Tipo de documento no soportado para posting contable."))
     _post_document_ar_ap(document, entries)
@@ -5905,6 +6060,73 @@ def cancel_document(
     )
 
 
+def assert_purchase_receipt_cancellation_allowed(document: PurchaseReceipt) -> None:
+    """Block receipt cancellation while an associated import charge closure is posted."""
+    landed_cost_ids = {str(document.import_landed_cost_id)} if document.import_landed_cost_id else set()
+    relation_ids = database.session.execute(
+        select(DocumentRelation.source_id).where(
+            DocumentRelation.source_type == "import_landed_cost",
+            DocumentRelation.target_type == "purchase_receipt",
+            DocumentRelation.target_id == document.id,
+            DocumentRelation.status == "active",
+        )
+    ).scalars()
+    landed_cost_ids.update(str(source_id) for source_id in relation_ids if source_id)
+    if not landed_cost_ids:
+        return
+
+    charge_ids = list(
+        database.session.execute(
+            select(ImportLandedCostCharge.id).where(ImportLandedCostCharge.import_landed_cost_id.in_(landed_cost_ids))
+        ).scalars()
+    )
+    if not charge_ids:
+        return
+
+    posted_closure = database.session.execute(
+        select(ImportLandedCostChargeClosure.id)
+        .where(
+            ImportLandedCostChargeClosure.charge_id.in_(charge_ids),
+            ImportLandedCostChargeClosure.docstatus == 1,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if posted_closure is not None:
+        raise PostingError(_("Anule primero el cierre contabilizado del cargo de importación antes de cancelar la recepción."))
+
+
+def _assert_document_cancellation_dependencies(document: Any) -> None:
+    """Reject cancellation when another posted document still depends on the source."""
+    if isinstance(document, PurchaseReceipt):
+        from cacao_accounting.database import PurchaseReceiptReturnAllocation
+
+        active_return = database.session.execute(
+            database.select(PurchaseReceiptReturnAllocation.id).where(
+                PurchaseReceiptReturnAllocation.original_receipt_item_id.in_(
+                    database.select(PurchaseReceiptItem.id).where(PurchaseReceiptItem.purchase_receipt_id == document.id)
+                ),
+                PurchaseReceiptReturnAllocation.status == "active",
+            )
+        ).first()
+        if active_return is not None:
+            raise PostingError(_("No se puede cancelar la recepción porque tiene devoluciones activas."))
+        assert_purchase_receipt_cancellation_allowed(document)
+
+    if isinstance(document, PurchaseInvoice) and getattr(document, "import_landed_cost_id", None):
+        from cacao_accounting.compras.landed_cost_closure import _charge_invoice_closure_ids
+
+        if _charge_invoice_closure_ids(str(document.id)):
+            raise PostingError(_("Anule primero el cierre de facturación del cargo antes de cancelar esta factura."))
+
+    if type(document).__name__ == "ComprobanteContable":
+        if getattr(document, "voucher_type", None) == "Capitalización Automática de Proyecto":
+            raise PostingError(_("No se puede anular un comprobante de capitalización automática."))
+        if getattr(document, "capitalized_by_id", None) is not None:
+            raise PostingError(
+                _("No se puede anular una transacción que ya ha sido capitalizada. Bloquear anular pero permitir revertir.")
+            )
+
+
 def _cancel_document(
     document: Any,
     *,
@@ -5924,26 +6146,7 @@ def _cancel_document(
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede cancelar un documento aprobado."))
 
-    if type(document).__name__ == "PurchaseReceipt":
-        from cacao_accounting.database import PurchaseReceiptItem, PurchaseReceiptReturnAllocation
-
-        active_return = database.session.execute(
-            database.select(PurchaseReceiptReturnAllocation.id).where(
-                PurchaseReceiptReturnAllocation.original_receipt_item_id.in_(
-                    database.select(PurchaseReceiptItem.id).where(PurchaseReceiptItem.purchase_receipt_id == document.id)
-                ),
-                PurchaseReceiptReturnAllocation.status == "active",
-            )
-        ).first()
-        if active_return is not None:
-            raise PostingError(_("No se puede cancelar la recepción porque tiene devoluciones activas."))
-
-    if type(document).__name__ == "PurchaseInvoice" and getattr(document, "import_landed_cost_id", None):
-        from cacao_accounting.compras.landed_cost_closure import _charge_invoice_closure_ids
-
-        closed = _charge_invoice_closure_ids(str(document.id))
-        if closed:
-            raise PostingError(_("Anule primero el cierre de facturación del cargo antes de cancelar esta factura."))
+    _assert_document_cancellation_dependencies(document)
 
     if getattr(document, "is_fiscal_year_closing", False):
         return _cancel_fiscal_year_closing_document(
@@ -5953,14 +6156,6 @@ def _cancel_document(
             cancellation_date=cancellation_date,
             requested_at=requested_at,
         )
-
-    if type(document).__name__ == "ComprobanteContable":
-        if getattr(document, "voucher_type", None) == "Capitalización Automática de Proyecto":
-            raise PostingError(_("No se puede anular un comprobante de capitalización automática."))
-        if getattr(document, "capitalized_by_id", None) is not None:
-            raise PostingError(
-                _("No se puede anular una transacción que ya ha sido capitalizada. Bloquear anular pero permitir revertir.")
-            )
 
     voucher_type = _get_voucher_type(document)
     voucher_id = _get_voucher_id(document)
@@ -5983,7 +6178,7 @@ def _cancel_document(
 
     from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE
 
-    token = _LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))
+    token = _LEDGER_CANCELLATION_ACTIVE.set(frozenset({(voucher_type, voucher_id)}))
     try:
         with database.session.begin_nested():
             _record_cancellation_transition(document, cancellation_context)
@@ -6092,7 +6287,7 @@ def _cancel_fiscal_year_closing_document(
 
     from cacao_accounting.internal_control_service import _LEDGER_CANCELLATION_ACTIVE
 
-    token = _LEDGER_CANCELLATION_ACTIVE.set((voucher_type, voucher_id))
+    token = _LEDGER_CANCELLATION_ACTIVE.set(frozenset({(voucher_type, voucher_id)}))
     try:
         with database.session.begin_nested():
             document.docstatus = 2
@@ -6165,7 +6360,9 @@ def _get_original_gl_entries(company: str, voucher_type: str, voucher_id: str, d
         .scalars()
         .all()
     )
-    if not original_entries and not isinstance(document, StockEntry):
+    # Un expediente aprobado puede no haber generado GL todavía (sin recepción
+    # ni facturación); su anulación no tiene asientos que reversar.
+    if not original_entries and not isinstance(document, (StockEntry, ImportLandedCost)):
         raise PostingError(_("El documento no tiene entradas GL para reversar."))
     return original_entries
 
@@ -6203,28 +6400,32 @@ def _create_gl_reversals(
             exchange_rate=entry.exchange_rate,
             document_remarks=getattr(document, "remarks", None),
         )
-        reversals.append(
-            _create_gl_entry(
-                context=context,
-                params=GLEntryParams(
-                    account_id=entry.account_id,
-                    debit=_decimal_value(entry.credit),
-                    credit=_decimal_value(entry.debit),
-                    debit_in_account_currency=entry.credit_in_account_currency,
-                    credit_in_account_currency=entry.debit_in_account_currency,
-                    party_type=entry.party_type,
-                    party_id=entry.party_id,
-                    cost_center_code=entry.cost_center_code,
-                    unit_code=entry.unit_code,
-                    project_code=entry.project_code,
-                    bank_account_id=entry.bank_account_id,
-                    entry_remarks="Reversion " + (entry.remarks or ""),
-                    is_reversal=True,
-                    reversal_of=entry.id,
-                    is_fiscal_year_closing=entry.is_fiscal_year_closing,
+        reversal = _create_gl_entry(
+            context=context,
+            params=GLEntryParams(
+                account_id=entry.account_id,
+                debit=_decimal_value(entry.credit),
+                credit=_decimal_value(entry.debit),
+                debit_in_account_currency=entry.credit_in_account_currency,
+                credit_in_account_currency=entry.debit_in_account_currency,
+                party_type=entry.party_type,
+                party_id=entry.party_id,
+                cost_center_code=entry.cost_center_code,
+                unit_code=entry.unit_code,
+                project_code=entry.project_code,
+                bank_account_id=entry.bank_account_id,
+                entry_remarks="Reversion " + (entry.remarks or ""),
+                is_reversal=True,
+                reversal_of=entry.id,
+                is_fiscal_year_closing=entry.is_fiscal_year_closing,
+                reference_type=(
+                    entry.reference_type
+                    if entry.reference_type in {ROUNDING_REFERENCE, CAPITALIZED_INVENTORY_REFERENCE}
+                    else None
                 ),
-            )
+            ),
         )
+        reversals.append(reversal)
         entry.is_cancelled = True
     return reversals
 
@@ -6386,7 +6587,10 @@ def _cancel_import_landed_cost_invoice_adjustments(
         for allocation in allocations
     ]
     _validate_landed_cost_invoice_reversal_bins(prepared, company)
-    reversal_entries = _append_landed_cost_invoice_adjustment_reversals(document, prepared, cancellation_date)
+    from cacao_accounting.internal_control_service import ledger_cancellation_scope
+
+    with ledger_cancellation_scope((custom_type, str(document.id))):
+        reversal_entries = _append_landed_cost_invoice_adjustment_reversals(document, prepared, cancellation_date)
     stock_reversals = [entry for entry in reversal_entries if isinstance(entry, StockLedgerEntry)]
     gl_entries = [entry for entry in reversal_entries if isinstance(entry, GLEntry)]
     if stock_reversals:
@@ -6617,6 +6821,7 @@ def _append_landed_cost_invoice_stock_reversal(
         is_reversal=True,
         reversal_of=source_movement.id,
     )
+    source_movement.is_cancelled = True
     database.session.add(reversal)
     database.session.flush()
     return reversal

@@ -94,6 +94,19 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
             transaction_currency="NIO",
             docstatus=1,
         )
+        expenses_for_pagination = [
+            PettyCashExpense(
+                company="cacao",
+                petty_cash_id=fund.id,
+                posting_date=date(2026, 5, 1),
+                concept=f"Gasto paginado {number}",
+                expense_account_code=f"51{number:02d}",
+                amount=Decimal("1.00000000"),
+                transaction_currency="NIO",
+                docstatus=1,
+            )
+            for number in range(1, 11)
+        ]
         replenishment = PettyCashReplenishment(
             company="cacao",
             petty_cash_id=fund.id,
@@ -115,7 +128,9 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
             status="borrador",
             docstatus=0,
         )
-        database.session.add_all([voucher, delivered_voucher, expense, replenishment, reconciliation])
+        database.session.add_all(
+            [voucher, delivered_voucher, expense, *expenses_for_pagination, replenishment, reconciliation]
+        )
         database.session.commit()
         admin_id = str(admin.id)
         fund_id = str(fund.id)
@@ -130,6 +145,11 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
     edicion = client.get(f"/cash_management/petty-cash/{fund_id}/edit").get_data(as_text=True)
     vale_edicion = client.get(f"/cash_management/petty-cash-voucher/{voucher_id}/edit").get_data(as_text=True)
     gastos = client.get("/cash_management/petty-cash-expense/list").get_data(as_text=True)
+    gastos_pagina_dos = client.get("/cash_management/petty-cash-expense/list?page=2").get_data(as_text=True)
+    gastos_filtrados = client.get("/cash_management/petty-cash-expense/list?search=5201").get_data(as_text=True)
+    gastos_sin_resultados = client.get("/cash_management/petty-cash-expense/list?search=sin-coincidencias").get_data(
+        as_text=True
+    )
     reposiciones = client.get("/cash_management/petty-cash-replenishment/list").get_data(as_text=True)
     conciliaciones = client.get("/cash_management/petty-cash-reconciliation/list").get_data(as_text=True)
     conciliacion_edicion = client.get(f"/cash_management/petty-cash-reconciliation/{reconciliation_id}/edit").get_data(
@@ -150,6 +170,12 @@ def test_pantallas_de_caja_chica_no_muestran_decimal_crudo(entorno_contable_aisl
     assert "100.00" in vales
     assert 'value="100.00"' in vale_edicion
     assert "250.00" in gastos
+    assert 'name="search"' in gastos
+    assert "250.00" in gastos_filtrados
+    assert "No se encontraron gastos para los filtros seleccionados." in gastos_sin_resultados
+    assert "Página 1 de 2" in gastos
+    assert "Página 2 de 2" in gastos_pagina_dos
+    assert "Gasto paginado" in gastos_pagina_dos
     assert "300.00" in reposiciones
     assert "1,340.00" in conciliaciones
     assert "1,300.00" in conciliaciones

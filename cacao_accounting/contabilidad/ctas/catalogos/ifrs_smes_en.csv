@@ -260,57 +260,57 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 52.01.02,Subcontractors — Services,52,0,Cost,,
 52.01.03,Direct Materials and Supplies — Services,52,0,Cost,,
 52.01.09,Other Direct Service Costs,52,0,Cost,,
-6,Operating Expenses,,1,Expense,,
-61,Selling and Distribution Expenses,6,1,Expense,,
+6,Operating Expenses,,1,Expense,,expense
+61,Selling and Distribution Expenses,6,1,Expense,,expense
 61.01.01,Advertising and Marketing Expense,61,0,Expense,,expense
-61.02.01,Sales Commissions,61,0,Expense,,
-61.03.01,Outbound Freight and Delivery,61,0,Expense,,
-61.04.01,Selling Salaries and Employee Benefits,61,0,Expense,,
-61.05.01,Selling Travel and Representation,61,0,Expense,,
-61.09.01,Other Selling and Distribution Expenses,61,0,Expense,,
-62,Administrative Expenses,6,1,Expense,,
-62.01.01,Salaries and Wages — Administrative,62,0,Expense,,
-62.02.01,Employee Benefits — Administrative,62,0,Expense,,
-62.03.01,Rent and Operating Lease Expense,62,0,Expense,,
-62.04.01,Utilities,62,0,Expense,,
-62.05.01,Insurance Expense,62,0,Expense,,
-62.06.01,Professional Fees,62,0,Expense,,
-62.07.01,"Information Technology, Software and Subscriptions",62,0,Expense,,
-62.08.01,Office Supplies,62,0,Expense,,
-62.09.01,Repairs and Maintenance,62,0,Expense,,
-62.10.01,Travel Expense,62,0,Expense,,
-62.11.01,Training Expense,62,0,Expense,,
-62.12.01,Licences and Permits,62,0,Expense,,
-62.13.01,Bank Service Charges,62,0,Expense,,
-62.14.01,Share-based Payment Expense,62,0,Expense,,
+61.02.01,Sales Commissions,61,0,Expense,,expense
+61.03.01,Outbound Freight and Delivery,61,0,Expense,,expense
+61.04.01,Selling Salaries and Employee Benefits,61,0,Expense,,expense
+61.05.01,Selling Travel and Representation,61,0,Expense,,expense
+61.09.01,Other Selling and Distribution Expenses,61,0,Expense,,expense
+62,Administrative Expenses,6,1,Expense,,expense
+62.01.01,Salaries and Wages — Administrative,62,0,Expense,,expense
+62.02.01,Employee Benefits — Administrative,62,0,Expense,,expense
+62.03.01,Rent and Operating Lease Expense,62,0,Expense,,expense
+62.04.01,Utilities,62,0,Expense,,expense
+62.05.01,Insurance Expense,62,0,Expense,,expense
+62.06.01,Professional Fees,62,0,Expense,,expense
+62.07.01,"Information Technology, Software and Subscriptions",62,0,Expense,,expense
+62.08.01,Office Supplies,62,0,Expense,,expense
+62.09.01,Repairs and Maintenance,62,0,Expense,,expense
+62.10.01,Travel Expense,62,0,Expense,,expense
+62.11.01,Training Expense,62,0,Expense,,expense
+62.12.01,Licences and Permits,62,0,Expense,,expense
+62.13.01,Bank Service Charges,62,0,Expense,,expense
+62.14.01,Share-based Payment Expense,62,0,Expense,,expense
 62.19.01,Other Administrative Expenses,62,0,Expense,,expense
-63,Depreciation and Amortisation,6,1,Expense,,
-63.01.01,"Depreciation — Property, Plant and Equipment",63,0,Expense,,
-63.02.01,Depreciation — Investment Property,63,0,Expense,,
-63.03.01,Amortisation — Intangible Assets,63,0,Expense,,
-63.04.01,Amortisation — Goodwill,63,0,Expense,,
-63.05.01,Amortisation — Contract Fulfilment Costs,63,0,Expense,,
-63.06.01,Depreciation — Biological Assets,63,0,Expense,,
-64,Impairment and Provision Expenses,6,1,Expense,,
-64.01.01,Impairment Loss — Receivables and Financial Assets,64,0,Expense,,
-64.02.01,"Impairment Loss — Property, Plant and Equipment",64,0,Expense,,
-64.03.01,Impairment Loss — Intangible Assets,64,0,Expense,,
-64.04.01,Impairment Loss — Goodwill,64,0,Expense,,
-64.05.01,Impairment Loss — Investment Property,64,0,Expense,,
-64.06.01,Impairment Loss — Biological Assets,64,0,Expense,,
-64.07.01,Warranty Provision Expense,64,0,Expense,,
-64.08.01,Onerous Contract Provision Expense,64,0,Expense,,
-64.09.01,Restructuring Provision Expense,64,0,Expense,,
-64.10.01,Legal Claims Provision Expense,64,0,Expense,,
-64.11.01,Decommissioning and Restoration Provision Expense,64,0,Expense,,
-65,"Research, Development and Start-up Expenses",6,1,Expense,,
-65.01.01,Research and Development Expense,65,0,Expense,,
-65.02.01,Start-up and Pre-opening Expense,65,0,Expense,,
-65.03.01,Relocation and Reorganisation Expense,65,0,Expense,,
-69,System and Miscellaneous Operating Expenses,6,1,Expense,,
+63,Depreciation and Amortisation,6,1,Expense,,expense
+63.01.01,"Depreciation — Property, Plant and Equipment",63,0,Expense,,expense
+63.02.01,Depreciation — Investment Property,63,0,Expense,,expense
+63.03.01,Amortisation — Intangible Assets,63,0,Expense,,expense
+63.04.01,Amortisation — Goodwill,63,0,Expense,,expense
+63.05.01,Amortisation — Contract Fulfilment Costs,63,0,Expense,,expense
+63.06.01,Depreciation — Biological Assets,63,0,Expense,,expense
+64,Impairment and Provision Expenses,6,1,Expense,,expense
+64.01.01,Impairment Loss — Receivables and Financial Assets,64,0,Expense,,expense
+64.02.01,"Impairment Loss — Property, Plant and Equipment",64,0,Expense,,expense
+64.03.01,Impairment Loss — Intangible Assets,64,0,Expense,,expense
+64.04.01,Impairment Loss — Goodwill,64,0,Expense,,expense
+64.05.01,Impairment Loss — Investment Property,64,0,Expense,,expense
+64.06.01,Impairment Loss — Biological Assets,64,0,Expense,,expense
+64.07.01,Warranty Provision Expense,64,0,Expense,,expense
+64.08.01,Onerous Contract Provision Expense,64,0,Expense,,expense
+64.09.01,Restructuring Provision Expense,64,0,Expense,,expense
+64.10.01,Legal Claims Provision Expense,64,0,Expense,,expense
+64.11.01,Decommissioning and Restoration Provision Expense,64,0,Expense,,expense
+65,"Research, Development and Start-up Expenses",6,1,Expense,,expense
+65.01.01,Research and Development Expense,65,0,Expense,,expense
+65.02.01,Start-up and Pre-opening Expense,65,0,Expense,,expense
+65.03.01,Relocation and Reorganisation Expense,65,0,Expense,,expense
+69,System and Miscellaneous Operating Expenses,6,1,Expense,,expense
 69.01.01,Bank Reconciliation Differences,69,0,Expense,,bank_difference
 69.02.01,Rounding Differences,69,0,Expense,,rounding
-69.09.01,Other Miscellaneous Operating Expenses,69,0,Expense,,
+69.09.01,Other Miscellaneous Operating Expenses,69,0,Expense,,expense
 7,Other Income and Gains,,1,Income,,
 71,Finance and Investment Income,7,1,Income,,
 71.01.01,Interest Income,71,0,Income,,
@@ -330,28 +330,28 @@ codigo,nombre,padre,grupo,rubro,tipo,account_type
 73.08.01,Impairment Reversal Gain,73,0,Income,,
 73.09.01,Government Grant Income,73,0,Income,,
 73.19.01,Other Gains,73,0,Income,,
-8,Finance Costs and Other Expenses,,1,Expense,,
-81,Finance Costs,8,1,Expense,,
-81.01.01,Interest Expense — Borrowings,81,0,Expense,,
-81.02.01,Finance Charges — Finance Leases,81,0,Expense,,
-81.03.01,Effective Interest and Financing Costs,81,0,Expense,,
-81.04.01,Foreign Exchange Differences Treated as Borrowing Costs,81,0,Expense,,
-81.09.01,Other Finance Costs,81,0,Expense,,
-82,Share of Loss of Associates and Jointly Controlled Entities,8,1,Expense,,
-82.01.01,Share of Loss — Associates,82,0,Expense,,
-82.02.01,Share of Loss — Jointly Controlled Entities,82,0,Expense,,
-83,Other Losses,8,1,Expense,,
+8,Finance Costs and Other Expenses,,1,Expense,,expense
+81,Finance Costs,8,1,Expense,,expense
+81.01.01,Interest Expense — Borrowings,81,0,Expense,,expense
+81.02.01,Finance Charges — Finance Leases,81,0,Expense,,expense
+81.03.01,Effective Interest and Financing Costs,81,0,Expense,,expense
+81.04.01,Foreign Exchange Differences Treated as Borrowing Costs,81,0,Expense,,expense
+81.09.01,Other Finance Costs,81,0,Expense,,expense
+82,Share of Loss of Associates and Jointly Controlled Entities,8,1,Expense,,expense
+82.01.01,Share of Loss — Associates,82,0,Expense,,expense
+82.02.01,Share of Loss — Jointly Controlled Entities,82,0,Expense,,expense
+83,Other Losses,8,1,Expense,,expense
 83.01.01,Realised Foreign Exchange Loss,83,0,Expense,,exchange_loss
 83.02.01,Unrealised Foreign Exchange Loss,83,0,Expense,,unrealized_exchange_loss
-83.03.01,Loss on Disposal of Non-current Assets,83,0,Expense,,
-83.04.01,Fair Value Loss — Investment Property,83,0,Expense,,
-83.05.01,Fair Value Loss — Financial Instruments,83,0,Expense,,
-83.06.01,Fair Value Loss — Biological Assets,83,0,Expense,,
-83.09.01,Other Losses,83,0,Expense,,
+83.03.01,Loss on Disposal of Non-current Assets,83,0,Expense,,expense
+83.04.01,Fair Value Loss — Investment Property,83,0,Expense,,expense
+83.05.01,Fair Value Loss — Financial Instruments,83,0,Expense,,expense
+83.06.01,Fair Value Loss — Biological Assets,83,0,Expense,,expense
+83.09.01,Other Losses,83,0,Expense,,expense
 83.09.02,Purchase Settlement Variances,83,0,Expense,,purchase_settlement_variance
-9,Income Tax Expense,,1,Expense,,
-91,Current Income Tax Expense,9,1,Expense,,
-91.01.01,Current Income Tax Expense,91,0,Expense,,
-91.02.01,Prior-period Current Tax Adjustments,91,0,Expense,,
-92,Deferred Income Tax Expense,9,1,Expense,,
-92.01.01,Deferred Income Tax Expense or Benefit,92,0,Expense,,
+9,Income Tax Expense,,1,Expense,,expense
+91,Current Income Tax Expense,9,1,Expense,,expense
+91.01.01,Current Income Tax Expense,91,0,Expense,,expense
+91.02.01,Prior-period Current Tax Adjustments,91,0,Expense,,expense
+92,Deferred Income Tax Expense,9,1,Expense,,expense
+92.01.01,Deferred Income Tax Expense or Benefit,92,0,Expense,,expense

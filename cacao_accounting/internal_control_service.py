@@ -47,6 +47,7 @@ _ACTOR: ContextVar[tuple[str | None, str] | None] = ContextVar("icfr_actor", def
 _USER_COMPANY_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_user_company_access_transition", default=frozenset()
 )
+_ROLE_ACCESS_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_role_access_transition", default=frozenset())
 _APPROVAL_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_approval_transition", default=frozenset())
 _FLOW_TRANSITION: ContextVar[frozenset[int]] = ContextVar("icfr_flow_transition", default=frozenset())
 _PETTY_CASH_REPLENISHMENT_ASSOCIATION: ContextVar[frozenset[int]] = ContextVar(
@@ -64,6 +65,9 @@ _PETTY_CASH_REPLENISHMENT_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
 _PETTY_CASH_REPLENISHMENT_SETTLEMENT: ContextVar[frozenset[int]] = ContextVar(
     "icfr_petty_cash_replenishment_settlement", default=frozenset()
 )
+_PETTY_CASH_RECONCILIATION_ADJUSTMENT: ContextVar[tuple[str, str, str] | None] = ContextVar(
+    "icfr_petty_cash_reconciliation_adjustment", default=None
+)
 _BANK_RECONCILIATION_TRANSITION: ContextVar[frozenset[int]] = ContextVar(
     "icfr_bank_reconciliation_transition", default=frozenset()
 )
@@ -72,6 +76,9 @@ _PAYMENT_RECONCILIATION_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
 )
 _PAYMENT_EXTERNAL_REFERENCE_INSERT: ContextVar[frozenset[tuple[int, str]]] = ContextVar(
     "icfr_payment_external_reference_insert", default=frozenset()
+)
+_LANDED_COST_ESTIMATE_DISCARD: ContextVar[frozenset[str]] = ContextVar(
+    "icfr_landed_cost_estimate_discard", default=frozenset()
 )
 _SOURCING_LINK_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_transition", default=frozenset())
 _SOURCING_LINK_COMPANIES: ContextVar[frozenset[str]] = ContextVar("icfr_sourcing_link_companies", default=frozenset())
@@ -82,7 +89,9 @@ _CONFIG_VALUE_TRANSITION: ContextVar[frozenset[str]] = ContextVar("icfr_config_v
 _AUDIT_TRAIL_INSERT_ACTIVE: ContextVar[bool] = ContextVar("icfr_audit_trail_insert_active", default=False)
 _SUPPRESSED_CREATED_EVENTS: ContextVar[frozenset[int]] = ContextVar("icfr_suppressed_created_events", default=frozenset())
 _ORM_FLUSH_ACTIVE: ContextVar[bool] = ContextVar("icfr_orm_flush_active", default=False)
-_LEDGER_CANCELLATION_ACTIVE: ContextVar[tuple[str, str] | None] = ContextVar("icfr_ledger_cancellation_active", default=None)
+_LEDGER_CANCELLATION_ACTIVE: ContextVar[frozenset[tuple[str, str]]] = ContextVar(
+    "icfr_ledger_cancellation_active", default=frozenset()
+)
 _BALANCE_CONFIRMATION_RESPONSE_TRANSITION: ContextVar[frozenset[str]] = ContextVar(
     "icfr_balance_confirmation_response_transition", default=frozenset()
 )
@@ -263,12 +272,55 @@ def audit_actor(user_id: str | None, name: str) -> Iterator[None]:
         _ACTOR.reset(token)
 
 
+@contextmanager
+def landed_cost_estimate_discard_scope(order_id: str) -> Iterator[None]:
+    """Authorize discarding an informational estimate on a posted purchase order.
+
+    The scope allows only the estimates JSON column on the exact order, so the
+    general immutability guard keeps protecting all posted financial fields
+    (#2801).
+    """
+    token = _LANDED_COST_ESTIMATE_DISCARD.set(_LANDED_COST_ESTIMATE_DISCARD.get() | {str(order_id)})
+    try:
+        yield
+    finally:
+        _LANDED_COST_ESTIMATE_DISCARD.reset(token)
+
+
+def _is_authorized_landed_cost_estimate_discard(target: Any, changed: set[str]) -> bool:
+    """Check whether an estimate discard belongs to the audited service scope."""
+    from cacao_accounting.database import PurchaseOrder
+
+    return (
+        isinstance(target, PurchaseOrder)
+        and "landed_cost_estimates_json" in changed
+        and changed.issubset({"landed_cost_estimates_json", "version", "modified", "modified_by"})
+        and str(target.id) in _LANDED_COST_ESTIMATE_DISCARD.get()
+    )
+
+
+@contextmanager
+def ledger_cancellation_scope(*voucher_keys: tuple[str, str]) -> Iterator[None]:
+    """Authorize cancellation of the exact ledger vouchers in this audited scope.
+
+    Composite documents may append inventory or GL counterlines under a related
+    technical voucher type while cancelling the source document; the scope keeps
+    the allow-list limited to those explicit ``(voucher_type, voucher_id)`` keys.
+    """
+    normalized = frozenset((str(voucher_type), str(voucher_id)) for voucher_type, voucher_id in voucher_keys)
+    token = _LEDGER_CANCELLATION_ACTIVE.set(_LEDGER_CANCELLATION_ACTIVE.get() | normalized)
+    try:
+        yield
+    finally:
+        _LEDGER_CANCELLATION_ACTIVE.reset(token)
+
+
 def _ledger_cancellation_is_authorized(target: Any) -> bool:
     """Check whether the private cancellation scope matches this exact ledger row."""
-    return _LEDGER_CANCELLATION_ACTIVE.get() == (
+    return (
         str(getattr(target, "voucher_type", "")),
         str(getattr(target, "voucher_id", "")),
-    )
+    ) in _LEDGER_CANCELLATION_ACTIVE.get()
 
 
 @contextmanager
@@ -282,6 +334,21 @@ def user_company_access_transition(*assignments: UserCompanyAccess) -> Iterator[
         yield
     finally:
         _USER_COMPANY_ACCESS_TRANSITION.reset(token)
+
+
+@contextmanager
+def role_access_transition(*permissions: Any) -> Iterator[None]:
+    """Authorize deletion of exact persisted role-permission rows during replacement."""
+    from cacao_accounting.database import RolesAccess
+
+    if any(not isinstance(row, RolesAccess) or not inspect(row).persistent for row in permissions):
+        raise ValueError("A role-access transition requires persisted RolesAccess rows")
+    allowed = _ROLE_ACCESS_TRANSITION.get().union(id(row) for row in permissions)
+    token = _ROLE_ACCESS_TRANSITION.set(frozenset(allowed))
+    try:
+        yield
+    finally:
+        _ROLE_ACCESS_TRANSITION.reset(token)
 
 
 @contextmanager
@@ -344,6 +411,54 @@ def petty_cash_replenishment_settlement(replenishment: Any) -> Iterator[None]:
         _PETTY_CASH_REPLENISHMENT_SETTLEMENT.reset(token)
 
 
+@contextmanager
+def petty_cash_reconciliation_adjustment(reconciliation: Any, journal_id: str, account_id: str) -> Iterator[None]:
+    """Authorize the one-time journal and account links for a posted reconciliation."""
+    from cacao_accounting.database import PettyCashReconciliation
+
+    if (
+        not isinstance(reconciliation, PettyCashReconciliation)
+        or not inspect(reconciliation).persistent
+        or reconciliation.docstatus != 1
+        or reconciliation.status != "conciliado"
+        or reconciliation.adjustment_journal_id
+        or not journal_id
+        or not account_id
+    ):
+        raise ValueError("A petty cash adjustment transition requires an unadjusted posted reconciliation")
+    if _PETTY_CASH_RECONCILIATION_ADJUSTMENT.get() is not None:
+        raise ValueError("A petty cash adjustment transition is already active")
+    token = _PETTY_CASH_RECONCILIATION_ADJUSTMENT.set((str(reconciliation.id), str(journal_id), str(account_id)))
+    try:
+        yield
+    finally:
+        _PETTY_CASH_RECONCILIATION_ADJUSTMENT.reset(token)
+
+
+def _petty_cash_reconciliation_adjustment_statement_authorized(clause: Any, parameters: dict[str, Any]) -> bool:
+    """Match one conditional Core update to the exact active adjustment scope."""
+    scope = _PETTY_CASH_RECONCILIATION_ADJUSTMENT.get()
+    if scope is None or getattr(getattr(clause, "table", None), "name", None) != "petty_cash_reconciliation":
+        return False
+    reconciliation_id, journal_id, account_id = scope
+    values = _statement_values_for_parameters(clause, parameters, clause.table)
+    if set(values) != {"adjustment_account_id", "adjustment_journal_id"}:
+        return False
+    if str(values.get("adjustment_journal_id") or "") != journal_id:
+        return False
+    if str(values.get("adjustment_account_id") or "") != account_id:
+        return False
+    if _equality_target_values(clause, "id", parameters) != {reconciliation_id}:
+        return False
+    return any(
+        isinstance(criterion, BinaryExpression)
+        and getattr(criterion.left, "key", None) == "adjustment_journal_id"
+        and criterion.operator is operators.is_
+        and (getattr(criterion.right, "__visit_name__", None) == "null" or _bound_value(criterion.right, parameters) is None)
+        for criterion in getattr(clause, "_where_criteria", ())
+    )
+
+
 def _is_authorized_petty_cash_replenishment_settlement(target: Any, changed: set[str]) -> bool:
     """Allow the bank link and the matching settled state, never the financial figures."""
     if not isinstance(target, PettyCashReplenishment) or id(target) not in _PETTY_CASH_REPLENISHMENT_SETTLEMENT.get():
@@ -351,6 +466,9 @@ def _is_authorized_petty_cash_replenishment_settlement(target: Any, changed: set
     if not changed or not changed.issubset(_PETTY_CASH_REPLENISHMENT_SETTLEMENT_FIELDS):
         return False
     expected_status = _PETTY_CASH_REPLENISHMENT_SETTLEMENT_STATUS.get(str(target.transaction_type or "replenishment"))
+    if target.status == "aprobado" and not target.bank_debit_note_id:
+        # Reapertura tras anular la nota bancaria del desembolso.
+        return "status" in changed
     return bool(target.bank_account_id) and bool(target.bank_debit_note_id) and target.status == expected_status
 
 
@@ -1086,6 +1204,7 @@ def _guard_flush(session: Session, flush_context: Any, instances: Any) -> None:
             and not (target not in session.deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (target not in session.deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
+            and not (target not in session.deleted and _is_authorized_landed_cost_estimate_discard(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -1106,6 +1225,7 @@ def _guard_desktop_financial_flush(session: Session) -> None:
             and not (not deleted and _is_authorized_petty_cash_voucher_cancellation(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_transition(target, changed))
             and not (not deleted and _is_authorized_petty_cash_replenishment_settlement(target, changed))
+            and not (not deleted and _is_authorized_landed_cost_estimate_discard(target, changed))
         ):
             raise ValueError(_(LOS_DATOS_FINANCIEROS_POSTEADOS_SON_INMUTABLES_U))
         _guard_line(session, target, changed)
@@ -1167,6 +1287,7 @@ def _clear_transaction_posted_documents(session: Session, transaction: Any) -> N
     """Clear posting allowances after the outer database transaction ends."""
     if transaction.parent is None:
         session.info.pop(_POSTED_DOCUMENTS_IN_TRANSACTION, None)
+        session.info.pop("icfr_balance_confirmation_creation_ids", None)
 
 
 def _posted_in_current_transaction(session: Session, target: Any) -> bool:
@@ -1190,6 +1311,8 @@ def _guard_sensitive_delete(target: Any, deleted: bool) -> None:
         return
     if isinstance(target, UserCompanyAccess) and id(target) in _USER_COMPANY_ACCESS_TRANSITION.get():
         return
+    if target.__table__.name == "roles_access" and id(target) in _ROLE_ACCESS_TRANSITION.get():
+        return
     raise ValueError(_(LOS_CAMBIOS_SENSIBLES_DEBEN_REALIZARSE_MEDIANTE_))
 
 
@@ -1205,6 +1328,9 @@ def _guard_authorized_transition(target: Any, table: str, changed: set[str]) -> 
 
 def _guard_balance_confirmation_flush(session: Session, target: Any, changed: set[str], deleted: bool) -> None:
     """Preserve confirmation snapshots and allow a single authorized response."""
+    creation_ids = session.info.get("icfr_balance_confirmation_creation_ids", set())
+    if not deleted and changed == {"document_no"} and str(target.id) in creation_ids:
+        return
     if deleted or changed.intersection(BALANCE_CONFIRMATION_SNAPSHOT_FIELDS):
         raise ValueError(_("La evidencia de confirmación de saldos es inmutable."))
     response_fields_changed = bool(changed.intersection(BALANCE_CONFIRMATION_RESPONSE_FIELDS))
@@ -1297,19 +1423,77 @@ def _reconciliation_receipt(
     invoice_receipt_id: str,
 ) -> tuple[bool, Any | None]:
     """Resolve and validate the receipt branch of the match row."""
-    from cacao_accounting.database import PurchaseReceipt
+    from cacao_accounting.database import DocumentRelation, PurchaseReceipt
 
     receipt_id = str(getattr(target, "purchase_receipt_id", None) or "")
     raw_matching_type = getattr(target, "matching_type", None)
     matching_type = str(getattr(raw_matching_type, "value", raw_matching_type) or "")
     if not receipt_id:
-        return matching_type == "2-way" and not invoice_receipt_id, None
-    if matching_type != "3-way" or invoice_receipt_id != receipt_id:
+        if matching_type == "3-way":
+            return (_invoice_has_linked_receipt(session, invoice), None)
+        if matching_type != "2-way":
+            return False, None
+        if not invoice_receipt_id:
+            return True, None
+        receipt = _two_way_source_receipt(session, invoice, invoice_receipt_id)
+        if receipt is None:
+            return False, None
+        return True, receipt
+    if matching_type != "3-way":
         return False, None
     receipt = session.get(PurchaseReceipt, receipt_id)
     if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
         return False, None
+    linked_receipt_ids = {
+        str(source_id)
+        for source_id in session.execute(
+            select(DocumentRelation.source_id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == invoice.id,
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+        if source_id
+    }
+    if invoice_receipt_id:
+        linked_receipt_ids.add(invoice_receipt_id)
+    if str(receipt_id) not in linked_receipt_ids:
+        return False, None
     return True, receipt
+
+
+def _invoice_has_linked_receipt(session: Session, invoice: Any) -> bool:
+    """Check that a 3-way invoice keeps at least one linked receipt."""
+    from cacao_accounting.database import DocumentRelation, PurchaseReceipt
+
+    if getattr(invoice, "purchase_receipt_id", None) and session.get(PurchaseReceipt, str(invoice.purchase_receipt_id)):
+        return True
+    return (
+        session.execute(
+            select(DocumentRelation.id).where(
+                DocumentRelation.source_type == "purchase_receipt",
+                DocumentRelation.target_type == "purchase_invoice",
+                DocumentRelation.target_id == str(invoice.id),
+                DocumentRelation.status == "active",
+            )
+        ).first()
+        is not None
+    )
+
+
+def _two_way_source_receipt(session: Session, invoice: Any, receipt_id: str) -> Any | None:
+    """Validate the optional source receipt retained by a 2-way invoice."""
+    from cacao_accounting.database import PurchaseReceipt
+
+    receipt = session.get(PurchaseReceipt, receipt_id)
+    if receipt is None or str(receipt.company or "") != str(invoice.company or ""):
+        return None
+    receipt_order_id = str(getattr(receipt, "purchase_order_id", None) or "")
+    invoice_order_id = str(getattr(invoice, "purchase_order_id", None) or "")
+    if not receipt_order_id or (invoice_order_id and invoice_order_id != receipt_order_id):
+        return None
+    return receipt
 
 
 def _reconciliation_posting_documents(session: Session, target: Any) -> tuple[Any, Any | None] | None:
@@ -1336,10 +1520,12 @@ def _reconciliation_order_matches(invoice: Any, receipt: Any | None, target: Any
 def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any, parent: Any) -> bool:
     """Allow its append-only match row under the exact documents being posted.
 
-    Cubre matching 3-way (factura + recepción posteadas) y 2-way (factura contra
-    una OC posteada, sin recepción). La fila solo puede insertarse durante el
-    posting de su propia factura y contra el documento exacto ya vinculado;
-    fuera de ese scope los inserts bajo padres posteados siguen rechazados.
+    Cubre matching 3-way (factura + recepcion posteadas) y 2-way (factura contra
+    una OC posteada). Si una factura 2-way conserva su recepcion de origen,
+    esta debe pertenecer a la misma OC, pero no se usa como destino del match.
+    La fila solo puede insertarse durante el posting de su propia factura y
+    contra el documento exacto ya vinculado; fuera de ese scope los inserts
+    bajo padres posteados siguen rechazados.
     """
     from cacao_accounting.database import PurchaseInvoice, PurchaseOrder, PurchaseReceipt
 
@@ -1350,7 +1536,7 @@ def _is_reconciliation_for_current_invoice_posting(session: Session, target: Any
     if isinstance(parent, PurchaseInvoice):
         return str(parent.id) == str(invoice.id)
     if isinstance(parent, PurchaseReceipt):
-        return receipt is not None and str(parent.id) == str(receipt.id)
+        return bool(target.purchase_receipt_id) and receipt is not None and str(parent.id) == str(receipt.id)
     if not isinstance(parent, PurchaseOrder):
         return False
     return _reconciliation_order_matches(invoice, receipt, target, parent)
@@ -1954,6 +2140,12 @@ def _parameter_sets(multiparams: Any, params: Any) -> list[dict[str, Any]]:
 def _guard_core_financial_write(connection: Any, clause: Any, multiparams: Any, params: Any) -> None:
     """Apply posted-parent checks to direct Core updates and deletes."""
     table = clause.table
+    if isinstance(clause, Update) and table.name == "petty_cash_reconciliation":
+        parameter_sets = _parameter_sets(multiparams, params)
+        if parameter_sets and all(
+            _petty_cash_reconciliation_adjustment_statement_authorized(clause, row) for row in parameter_sets
+        ):
+            return
     if _require_sourcing_scope(connection, clause, multiparams, params):
         return
     _reject_open_item_original_amount(table, clause, multiparams, params)
@@ -2233,11 +2425,25 @@ def _bulk_posted_predicate(table: Any, parents: dict[str, Any]) -> Any:
     return or_(*predicates) if predicates else None
 
 
+def _is_authorized_petty_cash_adjustment_bulk_update(state: Any) -> bool:
+    """Check whether a bulk update matches the active one-time adjustment scope."""
+    statement = state.statement
+    table = getattr(statement, "table", None)
+    return bool(
+        state.is_update
+        and table is not None
+        and table.name == "petty_cash_reconciliation"
+        and _petty_cash_reconciliation_adjustment_statement_authorized(statement, state.parameters or {})
+    )
+
+
 def _guard_financial_bulk(state: Any) -> None:
     """Check persisted parents before allowing a bulk financial document write."""
     statement = state.statement
     table = getattr(statement, "table", None)
     if table is None:
+        return
+    if _is_authorized_petty_cash_adjustment_bulk_update(state):
         return
     if table.name in SOURCING_LINK_TABLES and _require_sourcing_scope(
         state.session.connection(), statement, None, state.parameters or {}

@@ -22,6 +22,7 @@ from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
     Modules,
     Roles,
+    RolesAccess,
     RolesUser,
     User,
     database,
@@ -187,6 +188,34 @@ def test_admin_route_replaces_roles_without_server_error(roles_integrity_scenari
     assert revoked.status_code == 302
     assert _active_roles(app, ids["target"]) == set()
     assert set(_assignments(app, ids["target"])) == {roles["role_a"], roles["role_b"]}
+
+
+def test_admin_route_can_revoke_last_module_permission(roles_integrity_scenario):
+    """#2754: replacing a module permission with an empty selection removes its row."""
+    app, ids = roles_integrity_scenario
+    client = _authenticated_client(app, ids["admin"])
+    with app.app_context():
+        module = database.session.execute(database.select(Modules).filter_by(module="admin")).scalar_one()
+        role_id = ids["roles"]["role_a"]
+        path = f"/settings/roles/{role_id}/permissions"
+
+    created = client.post(path, data={f"perm_{module.id}_access": "on"})
+    assert created.status_code == 302
+    with app.app_context():
+        permission = database.session.execute(
+            database.select(RolesAccess).filter_by(rol_id=role_id, module_id=module.id)
+        ).scalar_one()
+        assert permission.access is True
+
+    revoked = client.post(path, data={})
+    assert revoked.status_code == 302
+    with app.app_context():
+        assert (
+            database.session.execute(
+                database.select(RolesAccess).filter_by(rol_id=role_id, module_id=module.id)
+            ).scalar_one_or_none()
+            is None
+        )
 
 
 def test_concurrent_replacements_do_not_mix_permissions(roles_integrity_scenario):

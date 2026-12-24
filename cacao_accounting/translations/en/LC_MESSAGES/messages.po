@@ -8365,6 +8365,12 @@ msgstr "Amount"
 msgid "Centro de costo"
 msgstr "Cost Center"
 
+msgid "Buscar por documento, beneficiario, concepto o cuenta..."
+msgstr "Search by document, beneficiary, concept, or account..."
+
+msgid "No se encontraron gastos para los filtros seleccionados."
+msgstr "No expenses matched the selected filters."
+
 #: cacao_accounting/bancos/forms.py:81 cacao_accounting/bancos/forms.py:99
 #: cacao_accounting/bancos/templates/bancos/caja_chica_gasto_nuevo.html:119
 #: cacao_accounting/bancos/templates/bancos/caja_chica_gasto_nuevo.html:123
@@ -12014,6 +12020,23 @@ msgstr "Apportionment Method"
 #: cacao_accounting/compras/forms.py:142
 msgid "Por Valor"
 msgstr "By Value"
+
+#: cacao_accounting/compras/forms.py:142
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:109
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:165
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:227
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:143
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:205
+msgid "Por Valor Corriente"
+msgstr "By Current Value"
+
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:107
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:163
+#: cacao_accounting/compras/templates/compras/import_landed_cost_editar.html:225
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:141
+#: cacao_accounting/compras/templates/compras/import_landed_cost_nuevo.html:203
+msgid "Método del embarque"
+msgstr "Shipment method"
 
 #: cacao_accounting/compras/forms.py:143
 msgid "Por Cantidad"
@@ -16924,6 +16947,9 @@ msgstr "Template amounts must be valid numbers."
 msgid "Los importes de la plantilla deben ser números finitos."
 msgstr "Template amounts must be finite numbers."
 
+msgid "Los impuestos incluidos en el precio superan el importe de las líneas del documento."
+msgstr "Taxes included in the price exceed the document line amount."
+
 #: cacao_accounting/contabilidad/recurring_journal_service.py:109
 #, python-format
 msgid "La línea %(line)s de la plantilla no puede tener importes negativos."
@@ -17830,6 +17856,9 @@ msgstr "The specified entity is inactive."
 #: cacao_accounting/contabilidad/services.py:235
 msgid "No se puede desactivar la única entidad activa en modo escritorio."
 msgstr "You cannot deactivate the only active entity in desktop mode."
+
+msgid "No se puede desactivar la Ãºnica entidad activa."
+msgstr "You cannot deactivate the only active entity."
 
 #: cacao_accounting/contabilidad/services.py:276
 #: cacao_accounting/contabilidad/services.py:292
@@ -26668,6 +26697,12 @@ msgstr "Receipts"
 msgid "Pagos"
 msgstr "Payments"
 
+msgid "Importe del submayor"
+msgstr "Subledger Amount"
+
+msgid "Importe de control del mayor"
+msgstr "General Ledger Control Amount"
+
 msgid "Nombre del artículo"
 msgstr "Item Name"
 
@@ -26679,6 +26714,12 @@ msgstr "Incoming Quantity"
 
 msgid "Cantidad saliente"
 msgstr "Outgoing Quantity"
+
+msgid "Tasa de valorización del saldo"
+msgstr "Balance Valuation Rate"
+
+msgid "Costo unitario del movimiento"
+msgstr "Movement Unit Cost"
 
 msgid "Variación de valor"
 msgstr "Value Change"
@@ -29161,6 +29202,9 @@ msgstr "The document currency requires configured decimal precision."
 msgid "La moneda del documento o del libro requiere precisión decimal configurada."
 msgstr "The document or book currency requires configured decimal precision."
 
+msgid "La moneda del libro requiere precisión decimal configurada."
+msgstr "The book currency requires configured decimal precision."
+
 msgid "No se pudo construir el contexto contable del documento."
 msgstr "The document accounting context could not be built."
 
@@ -29881,8 +29925,8 @@ msgstr "Select treatment"
 msgid "Documento de origen"
 msgstr "Source document"
 
-msgid "Seleccione una orden de compra como origen para los costos de importación."
-msgstr "Select a purchase order as the source of the import costs."
+msgid "Seleccione una orden de compra o una factura de compra como origen para los costos de importación."
+msgstr "Select a purchase order or purchase invoice as the source of the import costs."
 
 msgid "Presupuesto, confirmado y facturado"
 msgstr "Budgeted, confirmed and invoiced"
@@ -30067,6 +30111,12 @@ msgstr "Create Import Cost Invoice"
 msgid "Articulos de la Orden de Compra"
 msgstr "Purchase Order Items"
 
+msgid "Articulos de la Factura de Compra"
+msgstr "Purchase Invoice Items"
+
+msgid "Seleccione una sola factura u orden de compra como origen del expediente."
+msgstr "Select exactly one purchase invoice or purchase order as the shipment source."
+
 msgid "Cada artículo del expediente debe estar vinculado a su orden de compra."
 msgstr "Each shipment file item must be linked to its purchase order."
 
@@ -30247,6 +30297,105 @@ msgstr "All receipt lines must belong to the shipment file."
 msgid "importe facturado"
 msgstr "invoiced amount"
 
+msgid "La factura no puede consolidar varias recepciones de compra; seleccione una sola recepción."
+msgstr "A purchase invoice cannot consolidate multiple purchase receipts; select one receipt."
+
+msgid "Para esta factura, seleccione una sola recepción de compra."
+msgstr "Select only one purchase receipt for this invoice."
+
+msgid "El presupuesto debe estar aprobado para generar el reporte."
+msgstr "The budget must be approved to generate the report."
+
+msgid "Partidas del libro pendientes de conciliar"
+msgstr "Pending book items to reconcile"
+
+msgid "Pagos y asientos del banco aún no aplicados a una línea del extracto."
+msgstr "Payments and bank entries not yet applied to a statement line."
+
+msgid "No hay partidas del libro pendientes."
+msgstr "There are no pending book items."
+
+msgid "La Orden de Compra no tiene recepciones o facturas aprobadas para cerrar su remanente."
+msgstr "The Purchase Order has no approved receipts or invoices to close its remaining balance."
+
+msgid "Cierre del remanente de la Orden de Compra."
+msgstr "Closing of the remaining Purchase Order balance."
+
+msgid "Remanente de la Orden de Compra cerrado correctamente."
+msgstr "Purchase Order remaining balance closed successfully."
+
+msgid "¿Cerrar el remanente pendiente de esta Orden de Compra?"
+msgstr "Close the pending balance of this Purchase Order?"
+
+msgid "Cerrar remanente"
+msgstr "Close remaining balance"
+
+msgid "Rendición de vale contabilizada correctamente."
+msgstr "Voucher rendition posted successfully."
+
+msgid "Rendición guardada como borrador."
+msgstr "Rendition saved as draft."
+
+msgid "Rendición de Vale de Caja Chica"
+msgstr "Petty Cash Voucher Rendition"
+
+msgid "Cada línea de la rendición requiere cuenta e importe."
+msgstr "Each rendition line requires an account and an amount."
+
+msgid "El importe de la rendición no es válido."
+msgstr "The rendition amount is not valid."
+
+msgid "La rendición requiere al menos una línea."
+msgstr "The rendition requires at least one line."
+
+msgid "Rendición del vale"
+msgstr "Voucher rendition"
+
+msgid "Importe entregado"
+msgstr "Amount delivered"
+
+msgid "Total rendido"
+msgstr "Total rendered"
+
+msgid "Remanente"
+msgstr "Remainder"
+
+msgid "El vale ya no está disponible para rendición."
+msgstr "The voucher is no longer available for rendition."
+
+msgid "Líneas de la rendición"
+msgstr "Rendition lines"
+
+msgid "Confirmo la devolución del remanente a la caja"
+msgstr "I confirm the return of the remainder to the cash box"
+
+msgid "Contabilizar rendición"
+msgstr "Post rendition"
+
+msgid "El importe de la rendición no puede exceder el importe del vale."
+msgstr "The rendition amount cannot exceed the voucher amount."
+
+msgid "El borrador de rendición no es válido."
+msgstr "The rendition draft is not valid."
+
+msgid "Solo se puede contabilizar una rendición en borrador."
+msgstr "Only a draft rendition can be posted."
+
+msgid "El vale origen no esta disponible para rendir."
+msgstr "The source voucher is not available for rendition."
+
+msgid "El cambio de custodio requiere una conciliación aprobada de la caja chica para la fecha de entrega."
+msgstr "Changing the custodian requires an approved petty cash reconciliation for the handover date."
+
+msgid "Cambio de custodio con arqueo aprobado."
+msgstr "Custodian change with approved cash count."
+
+msgid "Complete o cancele los gastos pendientes antes de cerrar la caja chica."
+msgstr "Complete or cancel pending expenses before closing the petty cash fund."
+
+msgid "Sin condiciones"
+msgstr "No terms"
+
 msgid "Condiciones de Pago"
 msgstr "Payment Terms"
 
@@ -30304,5 +30453,320 @@ msgstr "Payment term saved successfully."
 msgid "Las condiciones de pago seleccionadas no existen."
 msgstr "The selected payment terms do not exist."
 
+msgid "Las condiciones de pago seleccionadas están inactivas."
+msgstr "The selected payment terms are inactive."
+
+msgid "Retención fiscal"
+msgstr "Tax withholding"
+
+msgid "La regla de retención seleccionada no está vigente para la compañía."
+msgstr "The selected withholding rule is not valid for the company."
+
+msgid "La retención requiere una cuenta de pasivo fiscal activa y de detalle."
+msgstr "The withholding requires an active detail tax liability account."
+
+msgid "La retención debe ser mayor que cero y menor que el importe del gasto."
+msgstr "The withholding must be greater than zero and less than the expense amount."
+
+msgid "La retención requiere una cuenta de pasivo fiscal."
+msgstr "The withholding requires a tax liability account."
+
+msgid "La moneda del gasto no existe o no está activa."
+msgstr "The expense currency does not exist or is inactive."
+
+msgid "La tasa de cambio del gasto debe ser mayor que cero."
+msgstr "The expense exchange rate must be greater than zero."
+
+msgid "La retención no se puede combinar con un gasto en otra moneda."
+msgstr "Withholding cannot be combined with an expense in another currency."
+
+msgid "La rendición multilínea no admite una moneda distinta a la del fondo."
+msgstr "A multi-line rendition does not support a currency different from the fund."
+
+msgid "Desglose de denominaciones"
+msgstr "Denomination breakdown"
+
+msgid "Denominación"
+msgstr "Denomination"
+
+msgid "La suma del desglose debe coincidir con el efectivo contado."
+msgstr "The breakdown total must match the counted cash."
+
+msgid "Las denominaciones deben ser positivas y no repetirse."
+msgstr "Denominations must be positive and unique."
+
+msgid "El desglose de denominaciones debe sumar el efectivo contado."
+msgstr "The denomination breakdown must add up to the counted cash."
+
+msgid "La denominación o su cantidad no es válida."
+msgstr "The denomination or its quantity is not valid."
+
+msgid "El descuento de la línea no es válido."
+msgstr "The line discount is not valid."
+
+msgid "Líneas fiscales"
+msgstr "Tax lines"
+
+msgid "IVA incluido"
+msgstr "VAT included"
+
+msgid "Exento"
+msgstr "Exempt"
+
+msgid "Código de cuenta"
+msgstr "Account code"
+
+msgid "La cuenta fiscal de la línea no es válida para la compañía."
+msgstr "The tax account of the line is not valid for the company."
+
+msgid "La base y la tasa de la línea fiscal deben ser válidas."
+msgstr "The base and rate of the tax line must be valid."
+
+msgid "Las líneas fiscales deben cuadrar con el importe del gasto."
+msgstr "Tax lines must match the expense amount."
+
+msgid "La base o la tasa de la línea fiscal no es válida."
+msgstr "The tax line base or rate is not valid."
+
+msgid "Moneda del gasto"
+msgstr "Expense currency"
+
+msgid "Moneda del fondo"
+msgstr "Fund currency"
+
+msgid "Automática si se deja vacía"
+msgstr "Automatic when left empty"
+
+msgid "Las líneas fiscales no se pueden combinar con un gasto en otra moneda."
+msgstr "Tax lines cannot be combined with an expense in another currency."
+
+msgid "Las líneas fiscales no se pueden combinar con una rendición multilínea."
+msgstr "Tax lines cannot be combined with a multi-line rendition."
+
+msgid "La generación de PDF no está disponible en este entorno; verifique WeasyPrint y sus dependencias."
+msgstr "PDF generation is not available in this environment; check WeasyPrint and its dependencies."
+
+msgid "Seleccione una sola recepción por factura de compra."
+msgstr "Select a single purchase receipt per purchase invoice."
+
+msgid "Cada línea de la factura debe conservar una relación activa con su documento origen."
+msgstr "Each invoice line must keep an active relation with its source document."
+
+msgid "La fecha fin no puede ser anterior a la fecha inicio."
+msgstr "The end date cannot be earlier than the start date."
+
 msgid "Las condiciones de pago seleccionadas no están activas."
 msgstr "The selected payment terms are not active."
+
+msgid "Existe una factura en borrador del cargo; apruébela o cancélela antes de preparar el cierre o utilice el cierre administrativo."
+msgstr "A draft invoice exists for the charge; approve or cancel it before preparing the closure or use the administrative closure."
+
+msgid "El cierre está obsoleto; existe una factura en borrador del cargo. Apruébela o cancélela, o utilice el cierre administrativo."
+msgstr "The closure is stale; a draft invoice exists for the charge. Approve or cancel it, or use the administrative closure."
+
+msgid "Falta la cuenta de gasto del artículo de servicio para registrar la diferencia de facturación."
+msgstr "The service item's expense account is missing to record the billing difference."
+
+msgid "Diferencia de factura final"
+msgstr "Final invoice difference"
+
+msgid "El expediente está cerrado administrativamente; no se pueden agregar nuevas facturas de cargos."
+msgstr "The shipment file is administratively closed; new charge invoices cannot be added."
+
+msgid "El cierre administrativo requiere la moneda funcional de la compañía."
+msgstr "The administrative closure requires the company's functional currency."
+
+msgid "El cierre administrativo requiere un expediente de importación aprobado."
+msgstr "The administrative closure requires an approved import shipment file."
+
+msgid "El cierre administrativo requiere un motivo."
+msgstr "The administrative closure requires a reason."
+
+msgid "El expediente ya está cerrado administrativamente."
+msgstr "The shipment file is already administratively closed."
+
+msgid "Existen obligaciones o cargos pendientes en el expediente; confirme expresamente que no habrá factura u obligación para cerrarlo administrativamente."
+msgstr "There are pending obligations or charges in the shipment file; expressly confirm that there will be no invoice or obligation to close it administratively."
+
+msgid "El cierre administrativo no pertenece a un expediente de importación válido."
+msgstr "The administrative closure does not belong to a valid import shipment file."
+
+msgid "Solo se puede contabilizar un cierre administrativo en borrador."
+msgstr "Only a draft administrative closure can be posted."
+
+msgid "El cierre administrativo debe pertenecer a un expediente aprobado de la misma compañía."
+msgstr "The administrative closure must belong to an approved shipment file of the same company."
+
+msgid "El cierre administrativo está obsoleto; prepárelo nuevamente con el estado actual del expediente."
+msgstr "The administrative closure is stale; prepare it again with the current shipment file state."
+
+msgid "Falta la cuenta de gasto del artículo de servicio para la nota de crédito del cargo de importación."
+msgstr "The service item's expense account is missing for the import charge credit note."
+
+msgid "Cierre administrativo contabilizado correctamente."
+msgstr "Administrative closure posted successfully."
+
+msgid "Cierre administrativo preparado; requiere aprobación de un usuario distinto."
+msgstr "Administrative closure prepared; it requires approval by a different user."
+
+msgid "Solo se puede aprobar un cierre administrativo en borrador."
+msgstr "Only a draft administrative closure can be approved."
+
+msgid "El cierre administrativo debe ser aprobado por un usuario distinto de quien lo preparó."
+msgstr "The administrative closure must be approved by a user other than the one who prepared it."
+
+msgid "Cierre administrativo del expediente"
+msgstr "Shipment file administrative closure"
+
+msgid "Expediente cerrado administrativamente el"
+msgstr "Shipment file administratively closed on"
+
+msgid "Responsable:"
+msgstr "Responsible:"
+
+msgid "Aprobado por:"
+msgstr "Approved by:"
+
+msgid "Motivo:"
+msgstr "Reason:"
+
+msgid "Se confirmó expresamente que no habrá factura u obligación."
+msgstr "It was expressly confirmed that there will be no invoice or obligation."
+
+msgid "Aprobar cierre administrativo"
+msgstr "Approve administrative closure"
+
+msgid "El cierre administrativo es explícito y auditable. No asume que una factura pendiente tenga importe definitivo cero: requerirá confirmar expresamente que no habrá factura u obligación cuando existan cargos o borradores pendientes."
+msgstr "The administrative closure is explicit and auditable. It does not assume a pending invoice has a final zero amount: it will require expressly confirming that there will be no invoice or obligation when charges or drafts are pending."
+
+msgid "Obligaciones y cargos identificados:"
+msgstr "Identified obligations and charges:"
+
+msgid "Reconocido:"
+msgstr "Recognized:"
+
+msgid "Facturado:"
+msgstr "Invoiced:"
+
+msgid "Ajuste pendiente:"
+msgstr "Pending adjustment:"
+
+msgid "Factura en borrador"
+msgstr "Draft invoice"
+
+msgid "Facturas en borrador:"
+msgstr "Draft invoices:"
+
+msgid "Fecha de cierre"
+msgstr "Closure date"
+
+msgid "Motivo del cierre administrativo"
+msgstr "Administrative closure reason"
+
+msgid "Confirmo expresamente que no habrá factura u obligación pendiente para este expediente."
+msgstr "I expressly confirm that there will be no pending invoice or obligation for this shipment file."
+
+msgid "Cerrar administrativamente"
+msgstr "Close administratively"
+
+msgid "Tasa manual opcional del par cargo a moneda funcional; si se omite se consulta el catálogo a la fecha del expediente"
+msgstr "Optional manual rate for the charge-to-functional-currency pair; when omitted, the catalog rate for the shipment date is looked up"
+
+msgid "Moneda del cargo"
+msgstr "Charge currency"
+
+msgid "Opcional: tasa del par cargo a moneda funcional"
+msgstr "Optional: rate for the charge-to-functional-currency pair"
+
+msgid "tasa de cambio del cargo"
+msgstr "charge exchange rate"
+
+msgid "Total Cargos (base)"
+msgstr "Total Charges (base)"
+
+msgid "Tasa y conversión"
+msgstr "Rate and conversion"
+
+msgid "Fuente"
+msgstr "Source"
+
+msgid "Catálogo de tasas"
+msgstr "Exchange rate catalog"
+
+msgid "Tasa manual"
+msgstr "Manual rate"
+
+msgid "Seleccione cargos de una sola moneda para facturar."
+msgstr "Select charges in a single currency to invoice."
+
+msgid "El cargo de importación requiere una moneda explícita."
+msgstr "The import charge requires an explicit currency."
+
+msgid "La moneda del cargo de importación no existe o no está activa."
+msgstr "The import charge currency does not exist or is not active."
+
+msgid "La tasa de cambio no aplica cuando el cargo está en la moneda funcional."
+msgstr "The exchange rate does not apply when the charge is in the functional currency."
+
+msgid "Los cargos seleccionados tienen monedas distintas; seleccione cargos de una sola moneda."
+msgstr "The selected charges use different currencies; select charges in a single currency."
+
+msgid "La moneda de la factura debe coincidir con la moneda de los cargos seleccionados."
+msgstr "The invoice currency must match the currency of the selected charges."
+
+msgid "No existe tipo de cambio registrado para %(origin)s -> %(destination)s en la fecha %(at_date)s."
+msgstr "No exchange rate is recorded for %(origin)s -> %(destination)s on %(at_date)s."
+
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Activos"
+msgstr "Assets"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Pasivos"
+msgstr "Liabilities"
+
+#: cacao_accounting/reportes/helpers.py
+#: cacao_accounting/reportes/services.py
+msgid "Utilidad del período"
+msgstr "Period Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Costos"
+msgstr "Costs"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Utilidad bruta"
+msgstr "Gross Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Utilidad neta"
+msgstr "Net Profit"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Ajustes de operación"
+msgstr "Operating Adjustments"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Financiación"
+msgstr "Financing"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Cambio neto de efectivo"
+msgstr "Net Change Cash"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Efectivo inicial"
+msgstr "Cash Opening"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Efectivo final"
+msgstr "Cash Closing"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Moneda de transacción"
+msgstr "Transaction Currency"
+
+#: cacao_accounting/reportes/services.py
+msgid "Utilidad acumulada"
+msgstr "Retained Earnings"

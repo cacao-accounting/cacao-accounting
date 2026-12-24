@@ -234,7 +234,7 @@
           locked_expr="typeof isFlowFieldLocked === 'function' && isFlowFieldLocked('currency')",
           x_model="header.currency"
       ) }}
-      <div class="invalid-feedback d-block" x-show="!header.currency" x-cloak>{{ _('La moneda transaccional es obligatoria.') }}</div>
+      <div class="invalid-feedback" :class="{'d-block': !header.currency}" x-cloak>{{ _('La moneda transaccional es obligatoria.') }}</div>
     </div>
     {% endif %}
     <div class="col-md-6">
@@ -251,7 +251,7 @@
 </div>
 {% endmacro %}
 
-{% macro transaction_grid(source_api_url=None, title=None, include_line_account=true, include_line_unit=true, include_taxes=true) %}
+{% macro transaction_grid(source_api_url=None, title=None, include_line_account=true, include_line_unit=true, include_taxes=true, source_selector=false) %}
 {% set title = title if title is not none else _('Líneas de detalle') %}
 <section class="border rounded-2 p-3 mt-3"
          {% if source_api_url %}x-init='loadSourceFromUrl({{ source_api_url | tojson }}).then((loaded) => { if (loaded) applySource(); })'{% endif %}>
@@ -262,7 +262,7 @@
       <button class="btn btn-sm btn-outline-secondary" type="button"
               x-show="availableSourceTypes.length > 0"
               data-bs-toggle="modal" data-bs-target="#modalAutofill"
-              @click='fetchSource({{ (source_api_url or "") | tojson }})'>
+              @click='fetchSource({{ ((none if source_selector else source_api_url) or "") | tojson }})'>
         <i class="bi bi-arrow-repeat"></i> {{ _('Actualizar Elementos') }}
       </button>
       <button class="btn btn-sm btn-outline-secondary" type="button" @click="addMultipleRows(5)">
@@ -335,6 +335,7 @@
                         error: "{{ _('No se pudo buscar') }}"
                       }
                     })'>
+                    <div x-effect="if (line.item_code && selectedValue !== line.item_code) { selectedValue = line.item_code; selectedLabel = line.item_name || line.item_code; search = line.item_name || line.item_code; }"></div>
                     <input type="hidden" :name="'item_code_' + index" x-model="selectedValue">
                     <div class="ca-smart-select-input-wrap">
                       <input class="form-control form-control-sm ca-smart-select-input" type="text" x-model="search" role="combobox" aria-autocomplete="list" :aria-expanded="open" :aria-controls="name + '-listbox'" :aria-activedescendant="open && highlightedIndex >= 0 ? name + '-option-' + highlightedIndex : null" @input="onInput"
@@ -509,7 +510,7 @@
                   </select>
                 </template>
                 <template x-if="column.field === 'qty'">
-                  <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0.0001"
+                  <input class="form-control form-control-sm text-end" type="number" step="0.0001" :min="allowZeroQty ? 0 : 0.0001"
                     :name="'qty_' + index" x-model="line.qty" @input="calcAmount(line); refreshCatalogPrice(line)">
                 </template>
                 <template x-if="column.field === 'rate'">
@@ -535,6 +536,18 @@
                   </div>
                 </template>
               </td>
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'rate')">
+              <input type="hidden" :name="'rate_' + index" :value="line.rate">
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'amount')">
+              <input type="hidden" :name="'amount_' + index" :value="line.amount">
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'discount_percentage')">
+              <input type="hidden" :name="'discount_percentage_' + index" :value="line.discount_percentage">
+            </template>
+            <template x-if="!visibleColumns.some((column) => column.field === 'discount_amount')">
+              <input type="hidden" :name="'discount_amount_' + index" :value="line.discount_amount">
             </template>
             <td>
               <div class="ca-journal-actions">
@@ -709,11 +722,14 @@
 
           <div x-show="!loadingSource">
             <p class="text-muted small mb-2">{{ _('Elementos disponibles en el documento de origen para traerlos al detalle actual.') }}</p>
+            <p class="text-info small mb-2" x-show="singleSourceDocumentSelectionActive()">
+              {{ _('Para esta factura, seleccione una sola recepción de compra.') }}
+            </p>
             <table class="table table-sm ca-table">
               <caption>{{ _("Documentos origen disponibles") }}</caption>
               <thead>
                 <tr>
-                  <th style="width:5%"><input type="checkbox" @change="sourceDocuments.forEach(d => d.selected = $event.target.checked)"></th>
+                  <th style="width:5%"><input type="checkbox" x-show="!singleSourceDocumentSelectionActive()" @change="sourceDocuments.forEach(d => d.selected = $event.target.checked)"></th>
                   <th>{{ _('No. Documento') }}</th>
                   <th>{{ _('Fecha') }}</th>
                   <th>{{ _('Líneas Pendientes') }}</th>
@@ -722,7 +738,7 @@
               <tbody>
                 <template x-for="doc in sourceDocuments" :key="doc.source_id">
                   <tr>
-                    <td><input type="checkbox" x-model="doc.selected"></td>
+                    <td><input type="checkbox" x-model="doc.selected" :disabled="isSourceDocumentSelectionDisabled(doc)"></td>
                     <td x-text="doc.document_no"></td>
                     <td x-text="doc.posting_date"></td>
                     <td x-text="doc.pending_lines"></td>

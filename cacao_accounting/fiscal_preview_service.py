@@ -251,6 +251,7 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         company_currency,
         company_country,
         fiscal_document_payable_delta,
+        fiscal_rounding_policy,
     )
 
     document_type = str(payload.get("document_type") or "").strip()
@@ -306,9 +307,18 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         company_currency=company_currency_value,
         items=item_contexts,
         tax_rules=tax_rules,
+        rounding_policy=fiscal_rounding_policy(currency),
         references=AccountingReferences(country=company_country(company)),
     )
     result = FiscalEngine().calculate(context)
+    has_document_tax = any(line.affects_document_total and line.type != "withholding" for line in result.tax_lines)
+    has_capitalizable = any(line.affects_inventory for line in result.tax_lines)
+    has_separate = any(
+        line.accounting_treatment == "separate_tax_account" and not line.affects_inventory for line in result.tax_lines
+    )
+    has_withholding = any(line.type == "withholding" for line in result.tax_lines)
+    has_included = any(line.included_in_price for line in result.tax_lines)
+    has_payable_delta = any(line.affects_document_total and not line.included_in_price for line in result.tax_lines)
     tax_lines = [
         {
             "line_id": line.line_id,
@@ -319,7 +329,7 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
             "calculation_method": line.calculation_method,
             "base_amount": str(line.base_amount),
             "rate": str(line.rate),
-            "amount": str(line.amount),
+            "amount": _preview_decimal_text(line.amount, eight_places=True),
             "accounting_treatment": line.accounting_treatment,
             "allocation_method": line.allocation_method or "",
             "affects_inventory": bool(line.affects_inventory),
@@ -335,7 +345,10 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
         }
         for line in result.tax_lines
     ]
-    grand_total = subtotal + fiscal_document_payable_delta(result)
+    gross_subtotal = subtotal
+    if has_included:
+        subtotal = result.net_goods_total
+    grand_total = gross_subtotal + fiscal_document_payable_delta(result)
     return {
         "profile": {
             "document_type": profile.document_type,
@@ -348,17 +361,22 @@ def fiscal_preview(payload: dict[str, Any]) -> dict[str, Any]:
             "required_fields": list(profile.required_fields),
         },
         "summary": {
-            "subtotal": str(subtotal),
-            "document_tax_total": str(result.document_tax_total),
-            "capitalizable_tax_total": str(result.capitalizable_tax_total),
-            "separate_tax_total": str(result.separate_tax_total),
-            "withholding_total": str(result.withholding_total),
-            "grand_total": str(grand_total),
+            "subtotal": _preview_decimal_text(subtotal, eight_places=has_included),
+            "document_tax_total": _preview_decimal_text(result.document_tax_total, eight_places=has_document_tax),
+            "capitalizable_tax_total": _preview_decimal_text(result.capitalizable_tax_total, eight_places=has_capitalizable),
+            "separate_tax_total": _preview_decimal_text(result.separate_tax_total, eight_places=has_separate),
+            "withholding_total": _preview_decimal_text(result.withholding_total, eight_places=has_withholding),
+            "grand_total": _preview_decimal_text(grand_total, eight_places=has_payable_delta),
         },
         "tax_lines": tax_lines,
         "errors": result.errors,
         "warnings": result.warnings,
     }
+
+
+def _preview_decimal_text(value: Decimal, *, eight_places: bool) -> str:
+    """Conserva la escala histórica de 8 decimales del JSON de preview fiscal."""
+    return f"{value:.8f}" if eight_places else str(value)
 
 
 def _build_item_contexts(lines_payload: list[dict[str, Any]]) -> list[ItemContext]:

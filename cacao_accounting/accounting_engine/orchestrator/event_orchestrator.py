@@ -58,8 +58,7 @@ class BusinessEventOrchestrator:
                 and (
                     not is_invoice
                     or (
-                        line_item.type == "tax"
-                        and f"rule:{line_item.source_rule_id}" not in already_capitalized
+                        f"rule:{line_item.source_rule_id}" not in already_capitalized
                         and f"concept:{line_item.concept}" not in already_capitalized
                     )
                 )
@@ -83,7 +82,11 @@ class BusinessEventOrchestrator:
             settlement_amount = context.settlement_amount or Decimal("0")
             settlement_exchange_rate = context.references.get("settlement_exchange_rate", context.exchange_rate)
             results["settlement"] = self.settlement_engine.calculate(
-                document_total=sum((item_item.net_amount for item_item in context.items), Decimal("0"))
+                document_total=(
+                    fiscal_result.net_goods_total
+                    if any(line.included_in_price for line in fiscal_result.tax_lines)
+                    else sum((item_item.net_amount for item_item in context.items), Decimal("0"))
+                )
                 + fiscal_result.document_tax_total,
                 open_balance=context.references.get("open_balance", Decimal("0")),
                 settlement_amount=settlement_amount,

@@ -102,7 +102,7 @@ def _aceptado_por_flush(objeto) -> None:
 
 
 def test_todas_las_tablas_docbase_declaran_el_check_de_vocabulario(escenario_checks):
-    """Las 21 tablas DocBase llevan su CHECK de vocabulario; la plantilla no."""
+    """Las 22 tablas DocBase llevan su CHECK de vocabulario; la plantilla no."""
     tablas_docbase = {
         table.name
         for table in database.metadata.tables.values()
@@ -114,7 +114,7 @@ def test_todas_las_tablas_docbase_declaran_el_check_de_vocabulario(escenario_che
         if any(getattr(constraint, "name", None) == f"ck_{table.name}_docstatus_vocab" for constraint in table.constraints)
     }
 
-    assert len(tablas_docbase) == 21
+    assert len(tablas_docbase) == 22
     assert con_check == tablas_docbase
     # El CHECK preexistente de stock_bin se conserva sin duplicar.
     stock_bin = database.metadata.tables["stock_bin"]

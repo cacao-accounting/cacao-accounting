@@ -1001,14 +1001,15 @@ def _state_payload(state: Any) -> dict[str, Any]:
 
 
 def _build_source_query(spec: Any, company: str | None, party_id: str | None, party_type: str | None) -> Any:
-    """Construye la consulta base para documentos fuente."""
+    """Construye la consulta base para documentos fuente aprobados."""
     query = database.select(spec.header_model).filter_by(docstatus=1)
     if company and hasattr(spec.header_model, "company"):
         query = query.filter_by(company=company)
     if party_id:
-        if hasattr(spec.header_model, "customer_id") and party_type == "customer":
+        normalized_party_type = str(party_type or "").strip().lower()
+        if hasattr(spec.header_model, "customer_id") and normalized_party_type in {"", "customer"}:
             query = query.filter_by(customer_id=party_id)
-        elif hasattr(spec.header_model, "supplier_id") and party_type == "supplier":
+        elif hasattr(spec.header_model, "supplier_id") and normalized_party_type in {"", "supplier"}:
             query = query.filter_by(supplier_id=party_id)
     return query
 
@@ -1037,10 +1038,19 @@ def list_source_documents(
     company: str | None = None,
     party_type: str | None = None,
     party_id: str | None = None,
+    source_type: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Lista documentos fuente aprobados con saldo para un destino."""
+    """Lista documentos fuente aprobados con saldo para un destino.
+
+    Filtra por compañía, tercero (cuando se indica), tipo de documento origen
+    solicitado y estado aprobado (``docstatus == 1``). Solo se incluyen
+    documentos con líneas pendientes positivas hacia el tipo destino.
+    """
     target_key = normalize_doctype(target_type)
     sources = sorted(source for source, _target in ALLOWED_FLOWS if _target == target_key)
+    if source_type:
+        requested_source = normalize_doctype(source_type)
+        sources = [source for source in sources if source == requested_source]
     rows: list[dict[str, Any]] = []
     for source_key in sources:
         spec = get_document_type(source_key)

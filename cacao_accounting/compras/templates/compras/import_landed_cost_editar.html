@@ -52,11 +52,14 @@
           <tr>
             <th scope="col">{{ _("Concepto") }}</th>
             <th scope="col">{{ _("Tipo") }}</th>
+            <th scope="col">{{ _("Moneda") }}</th>
             <th scope="col">{{ _("Monto") }}</th>
+            <th scope="col" title="{{ _('Tasa manual opcional del par cargo a moneda funcional; si se omite se consulta el catálogo a la fecha del expediente') }}">{{ _("Tasa") }}</th>
             <th scope="col">{{ _("Proveedor del cargo") }}</th>
             <th scope="col">{{ _("Referencia de respaldo") }}</th>
             <th scope="col">{{ _("Tratamiento contable") }}</th>
             <th scope="col">{{ _("Cuenta") }}</th>
+            <th scope="col">{{ _("Método") }}</th>
             <th scope="col">{{ _("Asignación") }}</th>
             <th scope="col"></th>
           </tr>
@@ -71,7 +74,15 @@
                 <option value="tax" {% if charge.charge_type == 'tax' %}selected{% endif %}>{{ _('Impuesto') }}</option>
               </select>
             </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_currency_{{ loop.index0 }}" aria-label="{{ _('Moneda del cargo') }}">
+                {% for currency in active_currencies %}
+                <option value="{{ currency.code }}" {% if (charge.currency or default_charge_currency) == currency.code %}selected{% endif %}>{{ currency.code }}</option>
+                {% endfor %}
+              </select>
+            </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_{{ loop.index0 }}" step="0.0001" min="0" value="{{ charge.amount }}"></td>
+            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_{{ loop.index0 }}" step="0.000000001" min="0" value="{{ charge.exchange_rate if not charge.exchange_rate_source or charge.exchange_rate_source == 'manual' else '' }}" title="{{ _('Opcional: tasa del par cargo a moneda funcional') }}"></td>
             <td>{{ tf_macros.smart_select(
               doctype="party", name="charge_supplier_id_" ~ loop.index0, label=_("Proveedor del cargo"),
               initial_value=charge.supplier_id,
@@ -100,6 +111,17 @@
               ) }}
             </td>
             <td>
+              <select class="form-select form-select-sm" name="charge_allocation_method_{{ loop.index0 }}">
+                <option value="" {% if not charge.allocation_method %}selected{% endif %}>{{ _('Método del embarque') }}</option>
+                <option value="by_value" {% if charge.allocation_method == 'by_value' %}selected{% endif %}>{{ _('Por Valor') }}</option>
+                <option value="by_current_value" {% if charge.allocation_method == 'by_current_value' %}selected{% endif %}>{{ _('Por Valor Corriente') }}</option>
+                <option value="by_quantity" {% if charge.allocation_method == 'by_quantity' %}selected{% endif %}>{{ _('Por Cantidad') }}</option>
+                <option value="by_weight" {% if charge.allocation_method == 'by_weight' %}selected{% endif %}>{{ _('Por Peso') }}</option>
+                <option value="by_volume" {% if charge.allocation_method == 'by_volume' %}selected{% endif %}>{{ _('Por Volumen') }}</option>
+                <option value="equal" {% if charge.allocation_method == 'equal' %}selected{% endif %}>{{ _('Equitativo') }}</option>
+              </select>
+            </td>
+            <td>
               <select class="form-select form-select-sm" name="charge_target_item_id_{{ loop.index0 }}">
                 <option value="">{{ _('General del embarque') }}</option>
                 {% for target in charge_targets %}
@@ -118,7 +140,15 @@
                 <option value="tax">{{ _('Impuesto') }}</option>
               </select>
             </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_currency_0" aria-label="{{ _('Moneda del cargo') }}">
+                {% for currency in active_currencies %}
+                <option value="{{ currency.code }}" {% if default_charge_currency == currency.code %}selected{% endif %}>{{ currency.code }}</option>
+                {% endfor %}
+              </select>
+            </td>
             <td><input type="number" class="form-control form-control-sm" name="charge_amount_0" step="0.0001" min="0"></td>
+            <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_0" step="0.000000001" min="0" title="{{ _('Opcional: tasa del par cargo a moneda funcional') }}"></td>
             <td>{{ tf_macros.smart_select(
               doctype="party", name="charge_supplier_id_0", label=_("Proveedor del cargo"),
               filters={"party_type": "supplier", "company": {"selector": "#company"}},
@@ -142,6 +172,17 @@
                   filter_sources=["#company"],
                   required_filters=["company"]
               ) }}
+            </td>
+            <td>
+              <select class="form-select form-select-sm" name="charge_allocation_method_0">
+                <option value="" selected>{{ _('Método del embarque') }}</option>
+                <option value="by_value">{{ _('Por Valor') }}</option>
+                <option value="by_current_value">{{ _('Por Valor Corriente') }}</option>
+                <option value="by_quantity">{{ _('Por Cantidad') }}</option>
+                <option value="by_weight">{{ _('Por Peso') }}</option>
+                <option value="by_volume">{{ _('Por Volumen') }}</option>
+                <option value="equal">{{ _('Equitativo') }}</option>
+              </select>
             </td>
             <td>
               <select class="form-select form-select-sm" name="charge_target_item_id_0">
@@ -185,6 +226,12 @@ document.addEventListener('DOMContentLoaded', function() {
       <option value="capitalizable_inventory_cost">{{ _('Capitalizable a inventario') }}</option>
       <option value="separate_tax_account">{{ _('Cuenta separada') }}</option>
     </select>`;
+  const chargeCurrencyOptions = {{ active_currencies | map(attribute='code') | list | tojson }};
+  const defaultChargeCurrency = {{ default_charge_currency | tojson }};
+  const chargeCurrencyTemplate = `
+    <select class="form-select form-select-sm" name="charge_currency___INDEX__" aria-label="{{ _('Moneda del cargo') }}">
+      ${chargeCurrencyOptions.map((code) => `<option value="${code}" ${code === defaultChargeCurrency ? "selected" : ""}>${code}</option>`).join("")}
+    </select>`;
   const chargeTargets = {{ charge_targets | tojson }};
   const chargeTargetOptions = chargeTargets
     .map((target) => `<option value="${target.value}">${target.label}</option>`)
@@ -193,6 +240,16 @@ document.addEventListener('DOMContentLoaded', function() {
     <select class="form-select form-select-sm" name="charge_target_item_id___INDEX__">
       <option value="">{{ _('General del embarque') }}</option>
       ${chargeTargetOptions}
+    </select>`;
+  const allocationMethodTemplate = `
+    <select class="form-select form-select-sm" name="charge_allocation_method___INDEX__">
+      <option value="">{{ _('Método del embarque') }}</option>
+      <option value="by_value">{{ _('Por Valor') }}</option>
+      <option value="by_current_value">{{ _('Por Valor Corriente') }}</option>
+      <option value="by_quantity">{{ _('Por Cantidad') }}</option>
+      <option value="by_weight">{{ _('Por Peso') }}</option>
+      <option value="by_volume">{{ _('Por Volumen') }}</option>
+      <option value="equal">{{ _('Equitativo') }}</option>
     </select>`;
   document.getElementById('add-charge-row').addEventListener('click', function() {
     const tbody = document.getElementById('charges-body');
@@ -205,11 +262,14 @@ document.addEventListener('DOMContentLoaded', function() {
           <option value="tax">{{ _('Impuesto') }}</option>
         </select>
       </td>
+      <td>${chargeCurrencyTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><input type="number" class="form-control form-control-sm" name="charge_amount_${chargeIdx}" step="0.0001" min="0"></td>
+      <td><input type="number" class="form-control form-control-sm" name="charge_exchange_rate_${chargeIdx}" step="0.000000001" min="0" title="{{ _('Opcional: tasa del par cargo a moneda funcional') }}"></td>
       <td>${supplierSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><input type="text" class="form-control form-control-sm" name="charge_support_reference_${chargeIdx}" placeholder="{{ _('Número de documento o referencia') }}"></td>
       <td>${accountingTreatmentTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><label class="visually-hidden">{{ _('Cuenta') }}</label>${accountSelectTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
+      <td>${allocationMethodTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td>${chargeTargetTemplate.replaceAll('__INDEX__', String(chargeIdx))}</td>
       <td><button type="button" class="btn btn-sm btn-outline-danger remove-charge-row"><i class="bi bi-trash"></i></button></td>
     `;
