@@ -45,6 +45,7 @@ CONFIGURATION_SECTIONS: tuple[ConfigurationSection, ...] = (
             ),
             ConfigurationLink("admin.configuracion_idioma", _l("Idioma del sistema")),
             ConfigurationLink("admin.external_document_validation_settings", _l("Validación externa de documentos")),
+            ConfigurationLink("printing_admin.list_templates", _l("Formatos de impresión")),
             ConfigurationLink("admin.lista_grupos_terceros", _l("Tipos de terceros")),
         ),
     ),
