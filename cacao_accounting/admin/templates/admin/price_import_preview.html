@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block contenido %}
+<div class="ca-card">
+  <div class="ca-card-header d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <h5 class="ca-card-title mb-0"><i class="bi bi-upload me-1"></i>{{ _("Previsualización de importación de precios") }}</h5>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.precios_item') }}">{{ _("Cancelar") }}</a>
+  </div>
+  <div class="p-3">
+    <p class="small text-muted">{{ filename }} · {{ preview.summary.total }} {{ _("filas") }}</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <span class="badge text-bg-success">{{ _("Crear") }}: {{ preview.summary.create }}</span>
+      <span class="badge text-bg-primary">{{ _("Actualizar") }}: {{ preview.summary.update }}</span>
+      <span class="badge text-bg-secondary">{{ _("Sin cambios") }}: {{ preview.summary.unchanged }}</span>
+      <span class="badge text-bg-danger">{{ _("Errores") }}: {{ preview.summary.error }}</span>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="ca-table">
+      <thead>
+        <tr>
+          <th>{{ _("Fila") }}</th>
+          <th>{{ _("Acción") }}</th>
+          <th>{{ _("Compañía") }}</th>
+          <th>{{ _("Lista de precios") }}</th>
+          <th>{{ _("Artículo") }}</th>
+          <th>{{ _("UOM") }}</th>
+          <th>{{ _("Precio actual") }}</th>
+          <th>{{ _("Precio nuevo") }}</th>
+          <th>{{ _("Observación") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in preview.rows %}
+        <tr>
+          <td>{{ row.row_number }}</td>
+          <td>
+            {% if row.action == 'create' %}{{ _("Crear") }}
+            {% elif row.action == 'update' %}{{ _("Actualizar") }}
+            {% elif row.action == 'unchanged' %}{{ _("Sin cambios") }}
+            {% else %}{{ _("Error") }}{% endif %}
+          </td>
+          <td>{{ row.company }}</td>
+          <td>{{ row.price_list_name }}</td>
+          <td>{{ row.item_code }}</td>
+          <td>{{ row.uom }}</td>
+          <td>{{ row.current_price or '' }}</td>
+          <td>{{ row.price }}</td>
+          <td>{{ row.message }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="p-3 d-flex gap-2">
+    <form method="post" action="{{ url_for('admin.confirmar_importacion_precios') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary" {% if preview.summary.create == 0 and preview.summary.update == 0 %}disabled{% endif %}>{{ _("Confirmar importación") }}</button>
+    </form>
+    <a class="btn btn-outline-secondary" href="{{ url_for('admin.precios_item') }}">{{ _("Cancelar") }}</a>
+  </div>
+</div>
+{% endblock %}

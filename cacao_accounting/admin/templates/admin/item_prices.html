@@ -1,38 +1,204 @@
 {% extends "base.html" %}
+{% import "macros.html" as macros %}
 {% block contenido %}
-<div class="ca-page-header"><h4>{{ _("Precios por Item") }}</h4></div>
-<form method="post" class="mb-4">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-  <div class="row g-2">
-    <div class="col-md-2"><input class="form-control" name="item_code" placeholder="{{ _('Artículo') }}" required></div>
-    <div class="col-md-3"><select class="form-select" name="price_list_id">{% for price_list in price_lists %}<option value="{{ price_list.id }}">{{ price_list.name }}</option>{% endfor %}</select></div>
-    <div class="col-md-1"><input class="form-control" name="uom" placeholder="{{ _('UOM') }}"></div>
-    <div class="col-md-2"><input class="form-control" name="price" placeholder="{{ _('Precio') }}" required></div>
-    <div class="col-md-1"><input class="form-control" name="min_qty" value="0"></div>
-    <div class="col-md-1"><input class="form-control" type="date" name="valid_from"></div>
-    <div class="col-md-1"><input class="form-control" type="date" name="valid_upto"></div>
-    <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ _("Guardar") }}</button></div>
+<div class="ca-card">
+  <div class="ca-card-header d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <h5 class="ca-card-title mb-0"><i class="bi bi-cash-coin me-1"></i>{{ _("Precios por Item") }}</h5>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newItemPrice">
+        <i class="bi bi-plus-circle me-1"></i>{{ _("Nuevo precio") }}
+      </button>
+      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.exportar_precios', format='xlsx', search=request.args.get('search', ''), price_list_id=request.args.get('price_list_id', ''), company=request.args.get('company', ''), kind=request.args.get('kind', '')) }}">
+        <i class="bi bi-download me-1"></i>{{ _("Descargar precios") }}
+      </a>
+      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.exportar_precios', format='csv', search=request.args.get('search', ''), price_list_id=request.args.get('price_list_id', ''), company=request.args.get('company', ''), kind=request.args.get('kind', '')) }}">
+        {{ _("Descargar CSV") }}
+      </a>
+      <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#uploadItemPrices">
+        <i class="bi bi-upload me-1"></i>{{ _("Subir precios") }}
+      </button>
+    </div>
   </div>
-</form>
-<table class="table table-sm">
-  <caption>{{ _("Lista de precios por ítem") }}</caption>
-  <thead>
-    <tr><th>{{ _("Artículo") }}</th><th>{{ _("Lista") }}</th><th>{{ _("UOM") }}</th><th>{{ _("Precio") }}</th><th>{{ _("Acciones") }}</th></tr>
-  </thead>
-  <tbody>
-    {% for item_price in item_prices %}
-    <tr>
-      <td>{{ item_price.item_code }}</td><td>{{ item_price.price_list_id }}</td><td>{{ item_price.uom or "" }}</td><td>{{ item_price.price }}</td>
-      <td>
-        <form method="post" action="{{ url_for('admin.actualizar_precio_item', item_price_id=item_price.id) }}" class="d-flex gap-1">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-          <input class="form-control form-control-sm" name="price" type="number" step="0.0001" min="0" value="{{ item_price.price }}" aria-label="{{ _('Precio') }}">
-          <input type="hidden" name="expected_price" value="{{ item_price.price }}">
-          <button class="btn btn-sm btn-outline-primary" type="submit">{{ _('Guardar') }}</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+  <div class="p-3 border-bottom">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small text-muted mb-1" for="item-price-search">{{ _('Buscar') }}</label>
+        <input id="item-price-search" class="form-control form-control-sm" type="text" name="search" value="{{ request.args.get('search', '') }}" placeholder="{{ _('Buscar por artículo, UOM o lista...') }}">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1" for="item-price-list">{{ _('Lista de precios') }}</label>
+        <select id="item-price-list" class="form-select form-select-sm" name="price_list_id">
+          <option value="">{{ _('Todas') }}</option>
+          {% for price_list in price_lists %}
+          <option value="{{ price_list.id }}" {% if request.args.get('price_list_id') == price_list.id %}selected{% endif %}>{{ price_list.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-muted mb-1" for="item-price-kind">{{ _('Tipo') }}</label>
+        <select id="item-price-kind" class="form-select form-select-sm" name="kind">
+          <option value="">{{ _('Todas') }}</option>
+          <option value="selling" {% if request.args.get('kind') == 'selling' %}selected{% endif %}>{{ _('Venta') }}</option>
+          <option value="buying" {% if request.args.get('kind') == 'buying' %}selected{% endif %}>{{ _('Compra') }}</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-muted mb-1" for="item-price-company">{{ _('Compañía') }}</label>
+        <input id="item-price-company" class="form-control form-control-sm" type="text" name="company" value="{{ request.args.get('company', '') }}">
+      </div>
+      <div class="col-md-1 d-grid">
+        <button class="btn btn-sm btn-primary" type="submit">{{ _('Filtrar') }}</button>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="ca-table">
+      <caption style="display:none;">{{ _("Lista de precios por ítem") }}</caption>
+      <thead>
+        <tr>
+          <th>{{ _("Artículo") }}</th>
+          <th>{{ _("Lista") }}</th>
+          <th>{{ _("UOM") }}</th>
+          <th>{{ _("Precio") }}</th>
+          <th>{{ _("Cantidad mínima") }}</th>
+          <th>{{ _("Vigencia") }}</th>
+          <th>{{ _("Acciones") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item_price in item_prices %}
+        <tr>
+          <td><span class="fw-bold">{{ item_price.item_code }}</span>{% if item_names.get(item_price.item_code) %} · {{ item_names.get(item_price.item_code) }}{% endif %}</td>
+          <td>{{ list_names.get(item_price.price_list_id, '') }}</td>
+          <td>{{ item_price.uom or "" }}</td>
+          <td>{{ format_amount_for_currency(item_price.price, list_currencies.get(item_price.price_list_id, '')) }}</td>
+          <td>{{ format_quantity(item_price.min_qty) if item_price.min_qty is not none else _('Sin mínimo') }}</td>
+          <td>
+            {% if item_price.valid_from %}{{ item_price.valid_from.isoformat() }}{% endif %}
+            {% if item_price.valid_upto %} — {{ item_price.valid_upto.isoformat() }}{% endif %}
+            {% if not item_price.valid_from and not item_price.valid_upto %}{{ _('Sin vigencia') }}{% endif %}
+          </td>
+          <td>
+            <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#editItemPrice-{{ item_price.id }}">
+              <i class="bi bi-pencil me-1"></i>{{ _("Editar") }}
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7">{{ _("No hay precios para los filtros seleccionados.") }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if consulta and consulta.pages > 1 %}
+  {{ macros.rendizar_paginacion(consulta=consulta, vista="admin.precios_item", extra_params={"price_list_id": request.args.get('price_list_id', ''), "company": request.args.get('company', ''), "kind": request.args.get('kind', '')}) }}
+  {% endif %}
+</div>
+
+<div class="modal fade" id="newItemPrice" tabindex="-1" aria-labelledby="newItemPriceLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.precios_item') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="newItemPriceLabel">{{ _("Nuevo precio") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-item">{{ _("Artículo") }}</label>
+              <input id="new-price-item" class="form-control" name="item_code" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-list">{{ _("Lista de precios") }}</label>
+              <select id="new-price-list" class="form-select" name="price_list_id" required>
+                {% for price_list in price_lists %}
+                <option value="{{ price_list.id }}">{{ price_list.name }}{% if price_list.company %} ({{ price_list.company }}){% endif %}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label" for="new-price-uom">{{ _("UOM") }}</label>
+              <input id="new-price-uom" class="form-control" name="uom">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label" for="new-price-value">{{ _("Precio") }}</label>
+              <input id="new-price-value" class="form-control" name="price" type="number" step="0.00000001" min="0" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label" for="new-price-min-qty">{{ _("Cantidad mínima") }}</label>
+              <input id="new-price-min-qty" class="form-control" name="min_qty" value="0">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-valid-from">{{ _("Válido desde") }}</label>
+              <input id="new-price-valid-from" class="form-control" name="valid_from" type="date">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-valid-upto">{{ _("Válido hasta") }}</label>
+              <input id="new-price-valid-upto" class="form-control" name="valid_upto" type="date">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Cancelar") }}</button>
+          <button type="submit" class="btn btn-primary">{{ _("Guardar") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="uploadItemPrices" tabindex="-1" aria-labelledby="uploadItemPricesLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.previsualizar_importacion_precios') }}" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="uploadItemPricesLabel">{{ _("Subir precios") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <label class="form-label" for="price-import-file">{{ _("Archivo de precios") }}</label>
+          <input id="price-import-file" class="form-control" type="file" name="file" accept=".csv,.xlsx,.xls,.ods" required>
+          <div class="form-text">{{ _("Use la plantilla descargada. Se previsualizará el efecto antes de aplicar los cambios.") }}</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Cancelar") }}</button>
+          <button type="submit" class="btn btn-primary">{{ _("Previsualizar") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% for item_price in item_prices %}
+<div class="modal fade" id="editItemPrice-{{ item_price.id }}" tabindex="-1" aria-labelledby="editItemPriceLabel-{{ item_price.id }}" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.actualizar_precio_item', item_price_id=item_price.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="expected_price" value="{{ item_price.price }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="editItemPriceLabel-{{ item_price.id }}">{{ _("Editar precio") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted mb-3">
+            {{ item_price.item_code }}{% if item_names.get(item_price.item_code) %} · {{ item_names.get(item_price.item_code) }}{% endif %}<br>
+            {{ list_names.get(item_price.price_list_id, '') }}{% if item_price.uom %} · {{ item_price.uom }}{% endif %}
+          </p>
+          <label class="form-label" for="item-price-value-{{ item_price.id }}">{{ _("Precio") }}{% if list_currencies.get(item_price.price_list_id) %} ({{ list_currencies.get(item_price.price_list_id) }}){% endif %}</label>
+          <input id="item-price-value-{{ item_price.id }}" class="form-control" name="price" type="number" step="0.00000001" min="0" value="{{ item_price.price }}" required>
+          <div class="form-text">{{ _("La lista, la UOM y la vigencia no se modifican desde este formulario.") }}</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Cancelar") }}</button>
+          <button type="submit" class="btn btn-primary">{{ _("Guardar") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endfor %}
 {% endblock %}

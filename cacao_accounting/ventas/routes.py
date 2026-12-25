@@ -489,7 +489,11 @@ def ventas_():
     """Modulo de ventas."""
     from cacao_accounting.company_context import get_active_company
 
-    return render_template("ventas.html", company=get_active_company())
+    return render_template(
+        "ventas.html",
+        company=get_active_company(),
+        can_manage_sale_prices=is_sales_price_editor(str(current_user.id)),
+    )
 
 
 @ventas.route("/sales-order/list")

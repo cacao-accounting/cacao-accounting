@@ -344,11 +344,13 @@ def compras_():
     """Pantalla principal del modulo de compras."""
     from cacao_accounting.admin.services import is_system_admin_user
     from cacao_accounting.company_context import get_active_company
+    from cacao_accounting.pricing_access import is_purchasing_price_editor
 
     return render_template(
         "compras.html",
         company=get_active_company(),
         can_manage_supplier_groups=is_system_admin_user(),
+        can_manage_purchase_prices=is_purchasing_price_editor(str(current_user.id)),
     )
 
 
