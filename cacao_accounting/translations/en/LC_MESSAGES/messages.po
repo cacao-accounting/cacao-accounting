@@ -31074,3 +31074,207 @@ msgstr "Purchase price lists"
 #: cacao_accounting/price_management.py
 msgid "Listas de precios de venta"
 msgstr "Sales price lists"
+
+msgid "Aplicar a facturas"
+msgstr "Apply to invoices"
+
+msgid "Cargar facturas"
+msgstr "Load invoices"
+
+msgid "Cuenta de descuento"
+msgstr "Discount account"
+
+msgid "Debe indicar el tercero de la nota."
+msgstr "You must indicate the party for the note."
+
+msgid "Debe indicar la compañía de la nota."
+msgstr "You must indicate the company for the note."
+
+msgid "Debe indicar la fecha de contabilización."
+msgstr "You must indicate the posting date."
+
+msgid "Debe indicar un monto mayor que cero."
+msgstr "You must indicate an amount greater than zero."
+
+msgid "Descuento sobre compras"
+msgstr "Purchase discount"
+
+msgid "Descuento sobre ventas"
+msgstr "Sales discount"
+
+msgid "El documento no es una nota monetaria."
+msgstr "The document is not a monetary note."
+
+msgid "El monto aplicado a la factura no es válido."
+msgstr "The amount applied to the invoice is not valid."
+
+msgid "El monto aplicado excede el saldo disponible de la nota."
+msgstr "The applied amount exceeds the available balance of the note."
+
+msgid "El monto aplicado excede el saldo pendiente de la factura."
+msgstr "The applied amount exceeds the outstanding balance of the invoice."
+
+msgid "El monto aplicado no puede exceder el monto total de la nota."
+msgstr "The applied amount cannot exceed the total amount of the note."
+
+msgid "El monto de la nota monetaria debe ser mayor que cero."
+msgstr "The monetary note amount must be greater than zero."
+
+msgid "El monto indicado no es válido."
+msgstr "The indicated amount is not valid."
+
+msgid "El tipo de documento no corresponde a una nota monetaria."
+msgstr "The document type does not correspond to a monetary note."
+
+msgid "Facturas abiertas para aplicar la nota"
+msgstr "Open invoices to apply the note"
+
+msgid "Falta la cuenta contable del impuesto de la nota monetaria."
+msgstr "The accounting account for the monetary note tax is missing."
+
+msgid "Falta la cuenta de descuento configurada para la compañía."
+msgstr "The configured discount account for the company is missing."
+
+msgid "Impuesto de nota monetaria"
+msgstr "Monetary note tax"
+
+msgid "La compañía indicada no existe o está inactiva."
+msgstr "The indicated company does not exist or is inactive."
+
+msgid "La cuenta de descuento de la nota no es válida para la compañía."
+msgstr "The note discount account is not valid for the company."
+
+msgid "La cuenta de descuento debe estar activa, habilitada y ser una cuenta hoja."
+msgstr "The discount account must be active, enabled and a leaf account."
+
+msgid "La cuenta de descuento no pertenece a la compañía."
+msgstr "The discount account does not belong to the company."
+
+msgid "La factura indicada no existe o no corresponde a la compañía."
+msgstr "The indicated invoice does not exist or does not belong to the company."
+
+msgid "La factura no corresponde al tipo de tercero."
+msgstr "The invoice does not correspond to the party type."
+
+msgid "La factura seleccionada no existe."
+msgstr "The selected invoice does not exist."
+
+msgid "La factura seleccionada no pertenece al tercero de la nota."
+msgstr "The selected invoice does not belong to the note party."
+
+msgid "La factura seleccionada pertenece a otra compañía."
+msgstr "The selected invoice belongs to another company."
+
+msgid "La fecha de contabilización es inválida."
+msgstr "The posting date is invalid."
+
+msgid "La moneda seleccionada no existe o está inactiva."
+msgstr "The selected currency does not exist or is inactive."
+
+msgid "La nota monetaria debe estar aprobada para aplicarse."
+msgstr "The monetary note must be approved before it can be applied."
+
+msgid "La nota monetaria debe tener un monto mayor que cero."
+msgstr "The monetary note must have an amount greater than zero."
+
+msgid "La nota monetaria es obligatoria."
+msgstr "The monetary note is required."
+
+msgid "La nota monetaria no coincide con el tercero indicado."
+msgstr "The monetary note does not match the indicated party."
+
+msgid "La nota monetaria no corresponde al tipo de tercero."
+msgstr "The monetary note does not correspond to the party type."
+
+msgid "La nota monetaria no está aprobada en la compañía indicada."
+msgstr "The monetary note is not approved in the indicated company."
+
+msgid "La nota monetaria no existe o no es válida."
+msgstr "The monetary note does not exist or is not valid."
+
+msgid "La nota monetaria requiere un tercero."
+msgstr "The monetary note requires a party."
+
+msgid "La nota monetaria requiere una cuenta de descuento configurada."
+msgstr "The monetary note requires a configured discount account."
+
+msgid "La nota monetaria solo puede aplicarse a facturas."
+msgstr "The monetary note can only be applied to invoices."
+
+msgid "La nota requiere una moneda transaccional explícita."
+msgstr "The note requires an explicit transaction currency."
+
+msgid "La nota y la factura deben pertenecer a la misma compañía."
+msgstr "The note and invoice must belong to the same company."
+
+msgid "La nota y la factura deben pertenecer al mismo tercero."
+msgstr "The note and invoice must belong to the same party."
+
+msgid "La nota y la factura deben usar la misma moneda."
+msgstr "The note and invoice must use the same currency."
+
+msgid "La nota y las facturas deben usar la misma moneda. Los impuestos se rebajan proporcionalmente al monto aplicado."
+msgstr "The note and invoices must use the same currency. Taxes are reduced proportionally to the applied amount."
+
+msgid "La nota ya está aplicada a esta factura."
+msgstr "The note is already applied to this invoice."
+
+msgid "Listado de notas de crédito monetarias de venta."
+msgstr "List of monetary sales credit notes."
+
+msgid "Listado de notas de débito monetarias de venta."
+msgstr "List of monetary sales debit notes."
+
+msgid "Los impuestos de la nota no pueden exceder el monto total."
+msgstr "The note taxes cannot exceed the total amount."
+
+msgid "Los impuestos de la nota superan el monto total del documento."
+msgstr "The note taxes exceed the document total amount."
+
+msgid "Monto total"
+msgstr "Total amount"
+
+msgid "Monto a aplicar"
+msgstr "Amount to apply"
+
+msgid "No hay facturas abiertas para el tercero y la moneda seleccionados. Puede guardar la nota abierta para aplicarla después en la conciliación."
+msgstr "There are no open invoices for the selected party and currency. You can save the note open to apply it later in reconciliation."
+
+msgid "No hay notas monetarias abiertas."
+msgstr "There are no open monetary notes."
+
+msgid "No hay una cuenta de descuento configurada para la compañía."
+msgstr "There is no discount account configured for the company."
+
+msgid "No se puede aplicar la misma factura dos veces en la conciliación."
+msgstr "The same invoice cannot be applied twice in the reconciliation."
+
+msgid "Nota"
+msgstr "Note"
+
+msgid "Nota monetaria aprobada y contabilizada."
+msgstr "Monetary note approved and posted."
+
+msgid "Nota monetaria creada correctamente."
+msgstr "Monetary note created successfully."
+
+msgid "Notas monetarias abiertas"
+msgstr "Open monetary notes"
+
+msgid "Notas monetarias abiertas para conciliación"
+msgstr "Open monetary notes for reconciliation"
+
+msgid "Registre el monto del ajuste monetario y opcionalmente aplíquelo a una o varias facturas. Si no selecciona facturas, la nota quedará abierta para conciliación posterior."
+msgstr "Enter the monetary adjustment amount and optionally apply it to one or more invoices. If you do not select invoices, the note will remain open for later reconciliation."
+
+msgid "Sin cuenta predeterminada configurada"
+msgstr "No default account configured"
+
+msgid "Solicite a Contabilidad configurar la cuenta predeterminada de descuento."
+msgstr "Ask Accounting to configure the default discount account."
+
+msgid "Solo se pueden aplicar notas monetarias a facturas aprobadas."
+msgstr "Monetary notes can only be applied to approved invoices."
+
+msgid "Solo un usuario con acceso a Contabilidad puede cambiar la cuenta de descuento."
+msgstr "Only a user with Accounting access can change the discount account."

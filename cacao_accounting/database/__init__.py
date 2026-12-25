@@ -2714,6 +2714,12 @@ class PurchaseInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     document_type = database.Column(database.String(50), nullable=False, default="purchase_invoice")
     credit_note_type = database.Column(database.String(30), nullable=True)
     is_return = database.Column(database.Boolean(), default=False, nullable=False)
+    is_monetary_adjustment = database.Column(database.Boolean(), default=False, nullable=False)
+    adjustment_account_id = database.Column(
+        database.String(26),
+        database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+    )
     purchase_order_id = database.Column(
         database.String(26),
         database.ForeignKey(PURCHASE_ORDER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3336,6 +3342,12 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     )
     customer_name = database.Column(database.String(200), nullable=True)
     document_type = database.Column(database.String(50), nullable=False, default="sales_invoice")
+    is_monetary_adjustment = database.Column(database.Boolean(), default=False, nullable=False)
+    adjustment_account_id = database.Column(
+        database.String(26),
+        database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+    )
     is_pos = database.Column(database.Boolean(), default=False, nullable=False)
     poscashregister = database.Column(database.String(30), nullable=True)
     is_return = database.Column(database.Boolean(), default=False, nullable=False)

@@ -925,6 +925,134 @@ def ventas_factura_venta_devolucion_nueva():
     return redirect(url_for("ventas.ventas_factura_venta_nuevo", document_type="sales_return"))
 
 
+@ventas.route("/sales-invoice/monetary-credit-note/list")
+@modulo_activo("sales")
+@login_required
+def ventas_factura_venta_nota_credito_monetaria_lista():
+    """Listado de notas de crédito monetarias de venta."""
+    consulta = _paginate_list(
+        SalesInvoice,
+        (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_credit_note",
+            SalesInvoice.is_monetary_adjustment.is_(True),
+        ),
+    )
+    titulo = _("Listado de Notas de Crédito de Venta") + " - " + APPNAME
+    return render_template(
+        "ventas/factura_venta_devolucion_lista.html",
+        consulta=consulta,
+        titulo=titulo,
+        page_heading=_("Listado de Notas de Crédito de Venta"),
+        new_button_label=_("Nueva Nota de Crédito"),
+        page_caption=_("Listado de notas de crédito monetarias de venta."),
+        new_document_type="sales_credit_note",
+        document_type="sales_credit_note",
+        new_button_url=url_for("ventas.ventas_factura_venta_nota_credito_monetaria_nueva"),
+        list_endpoint="ventas.ventas_factura_venta_nota_credito_monetaria_lista",
+    )
+
+
+@ventas.route("/sales-invoice/monetary-debit-note/list")
+@modulo_activo("sales")
+@login_required
+def ventas_factura_venta_nota_debito_monetaria_lista():
+    """Listado de notas de débito monetarias de venta."""
+    consulta = _paginate_list(
+        SalesInvoice,
+        (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_debit_note",
+            SalesInvoice.is_monetary_adjustment.is_(True),
+        ),
+    )
+    titulo = _("Listado de Notas de Débito de Venta") + " - " + APPNAME
+    return render_template(
+        "ventas/factura_venta_devolucion_lista.html",
+        consulta=consulta,
+        titulo=titulo,
+        page_heading=_("Listado de Notas de Débito de Venta"),
+        new_button_label=_("Nueva Nota de Débito"),
+        page_caption=_("Listado de notas de débito monetarias de venta."),
+        new_document_type="sales_debit_note",
+        document_type="sales_debit_note",
+        new_button_url=url_for("ventas.ventas_factura_venta_nota_debito_monetaria_nueva"),
+        list_endpoint="ventas.ventas_factura_venta_nota_debito_monetaria_lista",
+    )
+
+
+def _ventas_nota_monetaria_form(document_type: str):
+    """Renderiza o procesa el formulario de una nota monetaria de venta."""
+    from cacao_accounting.document_flow.service import DocumentFlowError
+    from cacao_accounting.monetary_notes import (
+        DOCUMENT_TYPE_LABELS,
+        create_monetary_note,
+        prepare_form_context,
+    )
+    from cacao_accounting.company_context import get_active_company
+
+    company_codes = _authorized_companies(("sales",))
+    if not company_codes:
+        preferred = get_active_company(request.values.get("company"))
+        if preferred:
+            company_codes = {preferred}
+    from_invoice_id = request.values.get("from_invoice") or None
+    if from_invoice_id:
+        source_invoice = database.session.get(SalesInvoice, str(from_invoice_id))
+        if source_invoice is not None:
+            _require_sales_document_access(source_invoice, "consultar")
+            company_codes = company_codes or {str(source_invoice.company)}
+
+    values: Any
+    if request.method == "POST":
+        company = str(request.form.get("company") or "").strip()
+        try:
+            exige_acceso_compania("sales", company, "crear")
+            note = create_monetary_note(document_type, request.form, str(current_user.id))
+            database.session.commit()
+            flash(_("Nota monetaria creada correctamente."), "success")
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=note.id))
+        except (ValueError, DocumentFlowError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        values = request.form
+    else:
+        values = request.values
+
+    context = prepare_form_context(
+        document_type=document_type,
+        company_codes=company_codes,
+        party_type="customer",
+        values=values,
+        from_invoice_id=from_invoice_id,
+        user_id=str(current_user.id),
+    )
+    return render_template(
+        "monetary_note_form.html",
+        titulo=_(DOCUMENT_TYPE_LABELS.get(document_type, document_type)) + " - " + APPNAME,
+        cancel_url=url_for("ventas.ventas_factura_venta_lista"),
+        **context,
+    )
+
+
+@ventas.route("/sales-invoice/monetary-credit-note/new", methods=["GET", "POST"])
+@modulo_activo("sales")
+@login_required
+@verifica_permiso("sales", "crear")
+def ventas_factura_venta_nota_credito_monetaria_nueva():
+    """Crea una nota de crédito monetaria de venta."""
+    return _ventas_nota_monetaria_form("sales_credit_note")
+
+
+@ventas.route("/sales-invoice/monetary-debit-note/new", methods=["GET", "POST"])
+@modulo_activo("sales")
+@login_required
+@verifica_permiso("sales", "crear")
+def ventas_factura_venta_nota_debito_monetaria_nueva():
+    """Crea una nota de débito monetaria de venta."""
+    return _ventas_nota_monetaria_form("sales_debit_note")
+
+
 @ventas.route("/customer/list")
 @modulo_activo("sales")
 @login_required
@@ -2885,6 +3013,24 @@ def ventas_factura_venta_submit(invoice_id: str):
     exige_acceso_compania("sales", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    if getattr(registro, "is_monetary_adjustment", False):
+        try:
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+            from cacao_accounting.approval_engine import ApprovalEngine
+
+            validate_monetary_note_for_submission(registro)
+            if ApprovalEngine.handle_submission(registro, current_user, "Nota monetaria"):
+                return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+            submit_document(registro)  # type: ignore[misc]
+            refresh_source_caches_for_target(registro.document_type or "sales_invoice", registro.id)
+            log_submit(registro)
+            database.session.commit()
+        except ValueError as exc:
+            database.session.rollback()
+            flash(_(str(exc)), "danger")
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+        flash(_("Nota monetaria aprobada y contabilizada."), "success")
+        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
     warnings: list[str] = []
     stock_warnings: list[str] = []
     try:
@@ -3038,6 +3184,10 @@ def ventas_factura_venta_cancel(invoice_id: str):
             source = database.session.get(SalesInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)
+        if getattr(registro, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+            refresh_monetary_note_invoices(registro)
         database.session.commit()
     except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()

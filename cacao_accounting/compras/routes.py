@@ -1634,6 +1634,7 @@ def compras_factura_compra_nota_debito_lista():
         page_caption=_("Listado de notas de débito de compra."),
         new_document_type=PURCHASE_DEBIT_NOTE,
         document_type=PURCHASE_DEBIT_NOTE,
+        new_button_url=url_for("compras.compras_factura_compra_nota_debito_monetaria_nueva"),
     )
 
 
@@ -1662,6 +1663,7 @@ def compras_factura_compra_nota_credito_lista():
         page_caption=_("Listado de notas de crédito de compra."),
         new_document_type=PURCHASE_CREDIT_NOTE,
         document_type=PURCHASE_CREDIT_NOTE,
+        new_button_url=url_for("compras.compras_factura_compra_nota_credito_monetaria_nueva"),
     )
 
 
@@ -1683,6 +1685,79 @@ def compras_factura_compra_nota_credito_nueva():
     params = request.args.to_dict()
     params["document_type"] = PURCHASE_CREDIT_NOTE
     return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, **params))
+
+
+def _compras_nota_monetaria_form(document_type: str):
+    """Renderiza o procesa el formulario de una nota monetaria de compra."""
+    from cacao_accounting.company_context import get_active_company
+    from cacao_accounting.document_flow.service import DocumentFlowError
+    from cacao_accounting.monetary_notes import (
+        DOCUMENT_TYPE_LABELS,
+        create_monetary_note,
+        prepare_form_context,
+    )
+    from cacao_accounting.compras.services import _require_purchase_document_access
+
+    company_codes = _authorized_companies(("purchases",))
+    if not company_codes:
+        preferred = get_active_company(request.values.get("company"))
+        if preferred:
+            company_codes = {preferred}
+    from_invoice_id = request.values.get("from_invoice") or None
+    if from_invoice_id:
+        source_invoice = database.session.get(PurchaseInvoice, str(from_invoice_id))
+        if source_invoice is not None:
+            _require_purchase_document_access(source_invoice, "consultar")
+            company_codes = company_codes or {str(source_invoice.company)}
+
+    values: Any
+    if request.method == "POST":
+        company = str(request.form.get("company") or "").strip()
+        try:
+            exige_acceso_compania("purchases", company, "crear")
+            note = create_monetary_note(document_type, request.form, str(current_user.id))
+            database.session.commit()
+            flash(_("Nota monetaria creada correctamente."), "success")
+            return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=note.id))
+        except (ValueError, DocumentFlowError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        values = request.form
+    else:
+        values = request.values
+
+    context = prepare_form_context(
+        document_type=document_type,
+        company_codes=company_codes,
+        party_type="supplier",
+        values=values,
+        from_invoice_id=from_invoice_id,
+        user_id=str(current_user.id),
+    )
+    return render_template(
+        "monetary_note_form.html",
+        titulo=_(DOCUMENT_TYPE_LABELS.get(document_type, document_type)) + " - " + APPNAME,
+        cancel_url=url_for("compras.compras_factura_compra_lista"),
+        **context,
+    )
+
+
+@compras.route("/purchase-invoice/monetary-credit-note/new", methods=["GET", "POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "crear")
+def compras_factura_compra_nota_credito_monetaria_nueva():
+    """Crea una nota de crédito monetaria de compra."""
+    return _compras_nota_monetaria_form(PURCHASE_CREDIT_NOTE)
+
+
+@compras.route("/purchase-invoice/monetary-debit-note/new", methods=["GET", "POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "crear")
+def compras_factura_compra_nota_debito_monetaria_nueva():
+    """Crea una nota de débito monetaria de compra."""
+    return _compras_nota_monetaria_form(PURCHASE_DEBIT_NOTE)
 
 
 @compras.route("/supplier/list")
@@ -3812,6 +3887,24 @@ def compras_factura_compra_submit(invoice_id: str):
     exige_acceso_compania("purchases", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    if getattr(registro, "is_monetary_adjustment", False):
+        try:
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+            from cacao_accounting.approval_engine import ApprovalEngine
+
+            validate_monetary_note_for_submission(registro)
+            if ApprovalEngine.handle_submission(registro, current_user, "Nota monetaria"):
+                return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
+            submit_document(registro)  # type: ignore[misc]
+            refresh_source_caches_for_target(registro.document_type or "purchase_invoice", registro.id)
+            log_submit(registro)
+            database.session.commit()
+        except ValueError as exc:
+            database.session.rollback()
+            flash(_(str(exc)), "danger")
+            return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
+        flash(_("Nota monetaria aprobada y contabilizada."), "success")
+        return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
     try:
         _validated_purchase_supplier(registro.supplier_id, registro.company)
         # #2421: el guard de la devolución física debe tomar su lock antes de
@@ -3942,6 +4035,10 @@ def compras_factura_compra_cancel(invoice_id: str):
             source = database.session.get(PurchaseInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)
+        if getattr(registro, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+            refresh_monetary_note_invoices(registro)
         database.session.commit()
     except PostingError as exc:  # type: ignore[misc]
         database.session.rollback()

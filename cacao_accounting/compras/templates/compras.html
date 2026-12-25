@@ -112,11 +112,15 @@
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
+        <a href="{{ url_for('compras.compras_factura_compra_nota_credito_lista') }}">{{ _('Notas de Crédito') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
         <a href="{{ url_for('compras.compras_factura_compra_nota_debito_lista') }}">{{ _('Notas de Débito') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
-        <a href="{{ url_for('compras.compras_factura_compra_nota_credito_lista') }}">{{ _('Notas de Crédito y Devoluciones') }}</a>
+        <a href="{{ url_for('compras.compras_factura_compra_devolucion_lista') }}">{{ _('Devoluciones') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>

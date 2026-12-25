@@ -723,6 +723,8 @@ class ApprovalEngine:
             return
         if doctype not in {"sales_invoice", "sales_return", "sales_credit_note", "sales_debit_note"}:
             return
+        if getattr(document, "is_monetary_adjustment", False):
+            return
         from cacao_accounting.ventas import (
             _validate_invoice_prices_against_source,
             _validate_reversal_of,
@@ -758,6 +760,8 @@ class ApprovalEngine:
     @staticmethod
     def _validate_purchase_submission(document: Any) -> None:
         """Validate purchase invoice receipt, supplier, and duplicate rules."""
+        if getattr(document, "is_monetary_adjustment", False):
+            return
         from cacao_accounting.compras import (
             _validate_duplicate_supplier_invoice,
             _validate_invoice_requires_supplier_link,
@@ -795,6 +799,11 @@ class ApprovalEngine:
     @staticmethod
     def _validate_final_submission(doctype: str, document: Any) -> None:
         """Repeat common document prerequisites immediately before submit."""
+        if getattr(document, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+
+            validate_monetary_note_for_submission(document)
+            return
         from cacao_accounting.document_flow.validation import validate_submit_prerequisites
         from cacao_accounting.database import (
             DeliveryNoteItem,
