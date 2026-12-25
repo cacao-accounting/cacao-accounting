@@ -759,7 +759,7 @@ def update_item_with_uoms(
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
     validate_item_uom_policy(params, item=item)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
-    resolved_purchase_uom, resolved_sale_uom = _resolved_operational_uoms(params)
+    resolved_purchase_uom, resolved_sale_uom = _resolved_item_operational_uoms(item, params)
     validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     validate_default_warehouse(params.default_warehouse_id, action="editar")
     _validate_item_dimensions(params)
@@ -1098,6 +1098,24 @@ def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
     nulos que los flujos posteriores debían compensar.
     """
     return params.purchase_uom or params.default_uom, params.sale_uom or params.default_uom
+
+
+def _resolved_item_operational_uoms(item: Item, params: ItemParams) -> tuple[str, str]:
+    """Resuelve las UOM operativas al editar, corrigiendo el primer ingreso.
+
+    Cuando un artículo recién creado cambia su UOM base sin tener movimientos,
+    las UOM de compra y venta que heredaron la base anterior deben acompañar a
+    la nueva base. Si ya existen uso o una UOM operativa explícita distinta, la
+    regla de conversiones vigente sigue siendo la autoridad.
+    """
+    purchase_uom, sale_uom = _resolved_operational_uoms(params)
+    if item.default_uom == params.default_uom or _item_has_records(item.code):
+        return purchase_uom, sale_uom
+    if purchase_uom == item.default_uom:
+        purchase_uom = params.default_uom
+    if sale_uom == item.default_uom:
+        sale_uom = params.default_uom
+    return purchase_uom, sale_uom
 
 
 def validate_item_operational_uoms(

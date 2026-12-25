@@ -138,6 +138,62 @@ def test_creacion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
         assert persisted_item.sale_uom == "EA"
 
 
+def test_primer_ingreso_actualiza_uom_base_y_operativas_sin_movimientos(item_uom_scenario):
+    """#2832: un artículo recién creado corrige su UOM base y arrastra compra/venta."""
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
+        item_code = item.code
+        database.session.commit()
+
+        update_item_with_uoms(
+            item_code,
+            _params(default_uom="BOX", purchase_uom="EA", sale_uom="EA"),
+        )
+        database.session.commit()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "BOX"
+        assert persisted_item.purchase_uom == "BOX"
+        assert persisted_item.sale_uom == "BOX"
+        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is None
+
+
+def test_uom_base_con_movimiento_sigue_exigiendo_conversion(item_uom_scenario):
+    """#2832: si el artículo ya tiene movimiento, no se cambia la base sobre la marcha."""
+    from datetime import date
+
+    from cacao_accounting.database import StockLedgerEntry, Warehouse
+
+    with item_uom_scenario.app_context():
+        warehouse = Warehouse(company="cacao", code="WH-2832", name="Bodega 2832")
+        item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
+        item_code = item.code
+        database.session.add(warehouse)
+        database.session.flush()
+        database.session.add(
+            StockLedgerEntry(
+                company="cacao",
+                item_code=item_code,
+                warehouse=warehouse.code,
+                posting_date=date(2026, 5, 15),
+                qty_change=Decimal("1"),
+                stock_value_difference=Decimal("10"),
+                voucher_type="stock_entry",
+                voucher_id="STOCK-2832",
+            )
+        )
+        database.session.commit()
+
+        with pytest.raises(InventoryServiceError, match="No se puede cambiar la UOM base"):
+            update_item_with_uoms(item_code, _params(default_uom="BOX", purchase_uom="EA", sale_uom="EA"))
+        database.session.rollback()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "EA"
+        assert persisted_item.purchase_uom == "EA"
+        assert persisted_item.sale_uom == "EA"
+
+
 def test_edicion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
     """Editar sin UOM operativas también conserva la unidad base."""
     with item_uom_scenario.app_context():
