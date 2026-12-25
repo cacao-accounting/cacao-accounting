@@ -77,6 +77,7 @@ from cacao_accounting.inventario.services import (
     _process_item_edit,
     _uom_choices,
     _item_uom_rows_for_template,
+    list_item_price_rows_visible,
     _company_choices,
     _account_choices,
     _cost_center_choices,
@@ -623,6 +624,7 @@ def inventario_articulo(item_id):
         default_supplier=_proveedor_predeterminado_visible(default_supplier),
         uom_conversions=list_item_uom_conversions(item.code),
         item_accounts=list_item_account_rows_visible(item.code),
+        item_prices=list_item_price_rows_visible(item.code),
     )
 
 

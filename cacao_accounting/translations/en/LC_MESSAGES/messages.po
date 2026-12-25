@@ -30770,3 +30770,51 @@ msgstr "Transaction Currency"
 #: cacao_accounting/reportes/services.py
 msgid "Utilidad acumulada"
 msgstr "Retained Earnings"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precios por compañía y lista de precios"
+msgstr "Prices by company and price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Los precios de compra son de solo lectura. Use el botón de edición para abrir el formulario del precio de venta."
+msgstr "Purchase prices are read-only. Use the edit button to open the sale price form."
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precios de compra y venta del artículo por compañía y lista de precios"
+msgstr "Purchase and sale prices of the item by company and price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Lista de precios"
+msgstr "Price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Cantidad mínima"
+msgstr "Minimum quantity"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Vigencia"
+msgstr "Validity"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Sin precio"
+msgstr "No price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Editar precio de venta"
+msgstr "Edit sale price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Solo lectura"
+msgstr "Read only"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "No hay listas de precios configuradas para las compañías autorizadas."
+msgstr "No price lists are configured for the authorized companies."
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precio de venta"
+msgstr "Sale price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "La lista de precios, la unidad de medida y la vigencia no se modifican desde este formulario."
+msgstr "The price list, unit of measure, and validity are not modified from this form."

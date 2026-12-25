@@ -7,6 +7,7 @@ import logging
 import re
 import sqlite3
 
+from dataclasses import dataclass
 from datetime import date
 
 from decimal import Decimal
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.numbers import coerce_decimal, quantize_scale
+from cacao_accounting.pricing_access import user_can_edit_price_list
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
@@ -31,7 +33,9 @@ from cacao_accounting.database import (
     Entity,
     Item,
     ItemCategory,
+    ItemPrice,
     NamingSeries,
+    PriceList,
     Project,
     PurchaseReceipt,
     StockBin,
@@ -165,6 +169,107 @@ def _inventory_authorized_companies() -> list[str]:
         usuario=current_user.id,
     )
     return list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+
+
+@dataclass(frozen=True)
+class ItemPriceListRow:
+    """Precio de un articulo en una lista visible de una compania autorizada."""
+
+    company: str
+    price_list_name: str
+    is_buying: bool
+    is_selling: bool
+    currency: str
+    uom: str
+    min_qty: Decimal | None
+    valid_from: date | None
+    valid_upto: date | None
+    price: Decimal | None
+    item_price_id: str | None
+    can_edit: bool
+
+
+def list_item_price_rows_visible(item_code: str) -> list[ItemPriceListRow]:
+    """Lista precios de compra y venta del articulo segun el alcance del usuario.
+
+    Solo se incluyen listas activas de companias autorizadas en Inventario. Las
+    listas sin tarifa para el articulo se muestran como fila sin precio. Los
+    precios de compra son de solo lectura; una tarifa de una lista de venta es
+    editable si el usuario tiene permiso vigente para editar precios de venta.
+    """
+    companies = _inventory_authorized_companies()
+    if not companies:
+        return []
+    price_lists = list(
+        database.session.execute(
+            database.select(PriceList)
+            .where(PriceList.company.in_(companies), PriceList.is_active.is_(True))
+            .order_by(PriceList.company, PriceList.is_selling, PriceList.name)
+        ).scalars()
+    )
+    if not price_lists:
+        return []
+    list_ids = [price_list.id for price_list in price_lists]
+    prices = list(
+        database.session.execute(
+            database.select(ItemPrice).where(
+                ItemPrice.item_code == item_code,
+                ItemPrice.price_list_id.in_(list_ids),
+            )
+        ).scalars()
+    )
+    prices_by_list: dict[str, list[ItemPrice]] = {list_id: [] for list_id in list_ids}
+    for price in prices:
+        prices_by_list.setdefault(price.price_list_id, []).append(price)
+    rows: list[ItemPriceListRow] = []
+    for price_list in price_lists:
+        editable_list = price_list.is_selling and not price_list.is_buying and user_can_edit_price_list(price_list)
+        entries = sorted(
+            prices_by_list.get(price_list.id, []),
+            key=lambda entry: (
+                entry.uom or "",
+                entry.min_qty is not None,
+                entry.min_qty if entry.min_qty is not None else Decimal("0"),
+                entry.valid_from or date.min,
+                entry.valid_upto or date.max,
+            ),
+        )
+        if not entries:
+            rows.append(
+                ItemPriceListRow(
+                    company=str(price_list.company or ""),
+                    price_list_name=price_list.name,
+                    is_buying=bool(price_list.is_buying),
+                    is_selling=bool(price_list.is_selling),
+                    currency=str(price_list.currency or ""),
+                    uom="",
+                    min_qty=None,
+                    valid_from=None,
+                    valid_upto=None,
+                    price=None,
+                    item_price_id=None,
+                    can_edit=False,
+                )
+            )
+            continue
+        for entry in entries:
+            rows.append(
+                ItemPriceListRow(
+                    company=str(price_list.company or ""),
+                    price_list_name=price_list.name,
+                    is_buying=bool(price_list.is_buying),
+                    is_selling=bool(price_list.is_selling),
+                    currency=str(price_list.currency or ""),
+                    uom=str(entry.uom or ""),
+                    min_qty=entry.min_qty,
+                    valid_from=entry.valid_from,
+                    valid_upto=entry.valid_upto,
+                    price=entry.price,
+                    item_price_id=entry.id,
+                    can_edit=editable_list,
+                )
+            )
+    return rows
 
 
 def _inventory_company_choices() -> list[tuple[str, str]]:

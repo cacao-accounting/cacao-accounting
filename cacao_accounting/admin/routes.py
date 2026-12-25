@@ -14,8 +14,6 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.auth import helpers, proteger_passwd
-from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 from cacao_accounting.auth.forms import (
     RoleForm,
@@ -200,18 +198,9 @@ def _can_access_price_list_company(price_list: PriceList) -> bool:
     La autorización de escritura la exige `_require_price_list_editor`; esta
     guarda solo resuelve el alcance por compañía de una lista concreta.
     """
-    if not price_list.company:
-        return False
-    permissions = Permisos(modulo=obtener_id_modulo_por_nombre("sales"), usuario=current_user.id)
-    # #1828: la clasificación admin no sustituye la concesión de compañía en
-    # Cloud; Desktop conserva su bypass de compañía única.
-    if current_user.classification == "admin":
-        if is_desktop_mode():
-            return True
-        return bool(permissions.tiene_acceso_compania(price_list.company))
-    # #2011: la pertenencia a la compañía no sustituye un rol de ventas
-    # vigente; una asignación revocada no conserva la gestión de precios.
-    return bool(permissions.consultar and permissions.tiene_acceso_compania(price_list.company))
+    from cacao_accounting.pricing_access import can_access_price_list_company
+
+    return can_access_price_list_company(price_list)
 
 
 def _require_price_list_company_access(price_list: PriceList) -> None:
@@ -1489,6 +1478,15 @@ def precios_item():
     )
 
 
+def _item_price_redirect_target(item_code: str) -> str:
+    """Devuelve al detalle del articulo cuando el formulario proviene de alli."""
+    item_detail_url = url_for("inventario.inventario_articulo", item_id=item_code)
+    requested_target = (request.form.get("return_url") or "").strip()
+    if requested_target == item_detail_url:
+        return item_detail_url
+    return url_for(ADMIN_PRECIOS_ITEM)
+
+
 @admin.route("/settings/item-prices/<item_price_id>", methods=["POST"])
 @login_required
 @modulo_activo("admin")
@@ -1498,6 +1496,7 @@ def actualizar_precio_item(item_price_id: str):
     item_price = database.session.get(ItemPrice, item_price_id)
     if not item_price:
         abort(404)
+    return_target = _item_price_redirect_target(item_price.item_code)
     price_list = database.session.get(PriceList, item_price.price_list_id)
     if not price_list:
         abort(404)
@@ -1517,27 +1516,27 @@ def actualizar_precio_item(item_price_id: str):
     reference_error = _validated_item_price_references(item_price.item_code, item_price.uom)
     if reference_error:
         flash(reference_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     try:
         price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         flash(_(str(exc)), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     if not price_value.is_finite():
         flash(_("El precio debe ser finito."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     expected_price = request.form.get("expected_price")
     if not expected_price or not expected_price.strip():
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     try:
         expected = Decimal(expected_price)
     except (InvalidOperation, ValueError):
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     if not expected.is_finite() or expected != item_price.price:
         flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     duplicate_error = _duplicate_item_price_error(
         item_price.price_list_id,
         item_price.item_code,
@@ -1550,7 +1549,7 @@ def actualizar_precio_item(item_price_id: str):
     if duplicate_error:
         database.session.rollback()
         flash(duplicate_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     # Transición atómica por versión: en SQLite FOR UPDATE no bloquea la fila y
     # dos POST con el mismo expected_price podrían perder una actualización.
     # El motor puede no informar filas encontradas cuando el UPDATE no cambia
@@ -1564,15 +1563,15 @@ def actualizar_precio_item(item_price_id: str):
         if getattr(updated, "rowcount", 0) != 1:
             database.session.rollback()
             flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
+            return redirect(return_target)
     try:
         database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     flash(_("Precio de item actualizado correctamente."), "success")
-    return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    return redirect(return_target)
 
 
 def _matching_config_form_is_complete(model: str) -> bool:
