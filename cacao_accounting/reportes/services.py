@@ -32,6 +32,7 @@ from cacao_accounting.database import (
     CompanyParty,
     CostCenter,
     ComprobanteContable,
+    DeliveryNote,
     DocumentRelation,
     DocumentTransition,
     Entity,
@@ -44,6 +45,7 @@ from cacao_accounting.database import (
     Project,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    PurchaseReceipt,
     Reconciliation,
     ReconciliationItem,
     DocumentTaxLine,
@@ -510,25 +512,31 @@ def _has_overapplied_purchase_credit(document: Any, effective_as_of: date) -> bo
     return source_open_amount is not None and _decimal_value(relation_amount) > source_open_amount
 
 
+def _party_labels_by_ids(party_ids: set[str]) -> dict[str, tuple[str, str]]:
+    """Resuelve códigos y etiquetas legibles de terceros evitando exponer ULIDs."""
+    ids = {party_id for party_id in party_ids if party_id}
+    if not ids:
+        return {}
+    return {
+        str(party.id): (party.code or party.name or "—", _party_display_label(party))
+        for party in database.session.execute(select(Party).where(Party.id.in_(ids))).scalars()
+    }
+
+
 def _subledger_party_labels(query: Any) -> dict[str, tuple[str, str]]:
     """Resolve a short party code and full display label for subledger rows."""
     party_ids = {
         getattr(document, "customer_id", None) or getattr(document, "supplier_id", None)
         for document in database.session.execute(query).scalars()
     }
-    if not party_ids:
-        return {}
-    return {
-        str(party.id): (party.code or party.name or str(party.id), _party_display_label(party))
-        for party in database.session.execute(select(Party).where(Party.id.in_(party_ids))).scalars()
-    }
+    return _party_labels_by_ids({str(party_id) for party_id in party_ids if party_id is not None})
 
 
 def _party_display_label(party: Party) -> str:
     """Return a readable party code and name for human-facing reports."""
     if party.code and party.name:
         return f"{party.code} - {party.name}"
-    return party.code or party.name or str(party.id)
+    return party.code or party.name or "—"
 
 
 def _subledger_document_amounts(
@@ -612,16 +620,15 @@ def _subledger_row(
     paid = sign * paid_original * base_factor
     outstanding = sign * outstanding_original * base_factor
     party_code, party_display = (
-        party_labels.get(str(party_reference_id), (str(party_reference_id), str(party_reference_id)))
-        if party_reference_id is not None
-        else (None, None)
+        party_labels.get(str(party_reference_id), ("—", "—")) if party_reference_id is not None else (None, None)
     )
+    document_label = getattr(document, "document_no", None) or "—"
     return (
         ReportRow(
             values={
                 "document_type": document_type,
-                "document_id": document.document_no or document.id,
-                "document_no": getattr(document, "document_no", None) or document.id,
+                "document_id": document_label,
+                "document_no": document_label,
                 "posting_date": document.posting_date,
                 "party_id": party_code,
                 "party_reference_id": party_display,
@@ -630,6 +637,7 @@ def _subledger_row(
                 "outstanding_amount": outstanding,
                 "transaction_currency": document.transaction_currency,
                 "currency": document.base_currency or document.transaction_currency,
+                "__voucher_id": str(document.id),
             },
             source_id=str(document.id),
         ),
@@ -710,13 +718,14 @@ def _payment_subledger_row(
     party_id = str(payment.party_id or "")
     party_code, party_display = party_labels.get(
         party_id,
-        (payment.party_name or party_id, payment.party_name or party_id),
+        (payment.party_name or "—", payment.party_name or "—"),
     )
+    document_label = payment.document_no or "—"
     row = ReportRow(
         values={
             "document_type": "payment_entry",
-            "document_id": payment.document_no or payment.id,
-            "document_no": payment.document_no or payment.id,
+            "document_id": document_label,
+            "document_no": document_label,
             "posting_date": payment.posting_date,
             "party_id": party_code,
             "party_reference_id": party_display or None,
@@ -725,6 +734,7 @@ def _payment_subledger_row(
             "outstanding_amount": outstanding,
             "transaction_currency": payment.currency,
             "currency": payment.base_currency or payment.currency,
+            "__voucher_id": str(payment.id),
         },
         source_id=str(payment.id),
     )
@@ -758,6 +768,18 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
     return PaginatedReport(
         rows=[amounts[0] for amounts in amounts],
         totals=_subledger_totals(amounts),
+        columns=[
+            "document_type",
+            "document_no",
+            "posting_date",
+            "party_id",
+            "party_reference_id",
+            "original_amount",
+            "paid_amount",
+            "outstanding_amount",
+            "transaction_currency",
+            "currency",
+        ],
     )
 
 
@@ -1323,7 +1345,7 @@ def get_aging_report(filters: AgingFilters) -> AgingReport:
         values["bucket"] = bucket
         rows.append(ReportRow(values=values, source_id=row.source_id))
     bucket_totals["total"] = sum(bucket_totals.values(), Decimal("0"))
-    columns = list(rows[0].values) if rows else []
+    columns = [key for key in rows[0].values if key not in {"document_id"} and not key.startswith("__")] if rows else []
     return AgingReport(rows=rows, totals=bucket_totals, columns=columns)
 
 
@@ -1394,6 +1416,7 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
     documents = _fetch_maturity_documents(filters)
 
     cutoff = filters.as_of_date + timedelta(days=filters.horizon_days)
+    party_labels = _party_labels_by_ids({str(party_id) for _doc, _kind, party_id in documents if party_id})
     rows: list[ReportRow] = []
     for document, party_type, party_id in documents:
         outstanding_original_currency = compute_outstanding_amount(document, as_of_date=filters.as_of_date)
@@ -1405,14 +1428,16 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
             continue
         days = (due_date - filters.as_of_date).days
         bucket = _compute_maturity_bucket(days)
+        document_label = document.document_no or "—"
+        party_label = party_labels.get(str(party_id), ("—", "—"))[1] if party_id else "—"
         rows.append(
             ReportRow(
                 values={
                     "document_type": "sales_invoice" if party_type == "customer" else "purchase_invoice",
-                    "document_id": document.id,
-                    "document_no": document.document_no or document.id,
+                    "document_id": document_label,
+                    "document_no": document_label,
                     "party_type": party_type,
-                    "party_id": party_id,
+                    "party_id": party_label,
                     "posting_date": document.posting_date,
                     "due_date": due_date,
                     "days_to_due": days,
@@ -1420,6 +1445,7 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
                     "outstanding_amount": outstanding,
                     "transaction_currency": document.transaction_currency,
                     "currency": document.base_currency or document.transaction_currency,
+                    "__voucher_id": str(document.id),
                 }
             )
         )
@@ -1431,7 +1457,19 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
     return PaginatedReport(
         rows=page_rows,
         totals={"outstanding_amount": sum((_decimal_value(row.values["outstanding_amount"]) for row in rows), Decimal("0"))},
-        columns=list(rows[0].values.keys()) if rows else [],
+        columns=[
+            "document_type",
+            "document_no",
+            "party_type",
+            "party_id",
+            "posting_date",
+            "due_date",
+            "days_to_due",
+            "bucket",
+            "outstanding_amount",
+            "transaction_currency",
+            "currency",
+        ],
         total_rows=total,
         page=page,
         page_size=size,
@@ -1444,6 +1482,31 @@ def _batch_no_map() -> dict[str, str]:
         str(batch_id): str(batch_no or "")
         for batch_id, batch_no in database.session.execute(select(Batch.id, Batch.batch_no)).all()
     }
+
+
+def _stock_voucher_document_nos(entries: Sequence[Any]) -> dict[tuple[str, str], str]:
+    """Resuelve números de documento legibles para los comprobantes del kardex."""
+    models = {
+        "stock_entry": StockEntry,
+        "purchase_receipt": PurchaseReceipt,
+        "purchase_invoice": PurchaseInvoice,
+        "delivery_note": DeliveryNote,
+        "sales_invoice": SalesInvoice,
+    }
+    pending: dict[str, set[str]] = defaultdict(set)
+    for entry in entries:
+        voucher_type = str(entry.voucher_type or "")
+        voucher_id = str(entry.voucher_id or "")
+        if voucher_type in models and voucher_id:
+            pending[voucher_type].add(voucher_id)
+    labels: dict[tuple[str, str], str] = {}
+    for voucher_type, ids in pending.items():
+        model = models[voucher_type]
+        for document_id, document_no in database.session.execute(
+            select(model.id, model.document_no).where(model.id.in_(ids))
+        ).all():
+            labels[(voucher_type, str(document_id))] = str(document_no or "—")
+    return labels
 
 
 def _kardex_opening_balance(
@@ -1474,9 +1537,8 @@ def _kardex_opening_balance(
     }
 
 
-def get_kardex(filters: KardexFilters) -> PaginatedReport:
-    """Devuelve Kardex desde StockLedgerEntry."""
-    window_start, window_end = _report_window(filters)
+def _kardex_query(filters: KardexFilters, window_start: date | None, window_end: date | None) -> Any:
+    """Construye la consulta filtrada del kardex sin alterar el ledger."""
     query = exclude_cancelled_stock_entries(
         select(StockLedgerEntry).filter_by(company=filters.company),
         window_end,
@@ -1489,16 +1551,56 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
         query = query.where(StockLedgerEntry.posting_date >= window_start)
     if window_end:
         query = query.where(StockLedgerEntry.posting_date <= window_end)
+    return query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.created, StockLedgerEntry.id)
 
+
+def _kardex_report_row(
+    entry: Any,
+    *,
+    batch_names: dict[str, str],
+    voucher_labels: dict[tuple[str, str], str],
+    incoming: Decimal,
+    outgoing: Decimal,
+    running_qty: Decimal,
+    running_value: Decimal,
+    value_change: Decimal,
+    qty: Decimal,
+) -> ReportRow:
+    """Crea una fila de kardex con comprobante legible y metadata técnica oculta."""
+    return ReportRow(
+        values={
+            "posting_date": entry.posting_date,
+            "item_code": entry.item_code,
+            "warehouse": entry.warehouse,
+            "batch_no": batch_names.get(str(entry.batch_id), "") if entry.batch_id else "",
+            "serial_no": entry.serial_no or "",
+            "voucher_type": entry.voucher_type,
+            "document_no": voucher_labels.get((str(entry.voucher_type or ""), str(entry.voucher_id or "")), "—"),
+            "incoming_qty": incoming,
+            "outgoing_qty": outgoing,
+            "balance_qty": running_qty,
+            "valuation_rate": running_value / running_qty if running_qty > 0 else Decimal("0"),
+            "movement_valuation_rate": abs(value_change / qty) if qty else None,
+            "value_change": value_change,
+            "stock_value": running_value,
+            "__voucher_id": str(entry.voucher_id or ""),
+        }
+    )
+
+
+def get_kardex(filters: KardexFilters) -> PaginatedReport:
+    """Devuelve Kardex desde StockLedgerEntry."""
+    window_start, window_end = _report_window(filters)
+    query = _kardex_query(filters, window_start, window_end)
     batch_names = _batch_no_map()
+    entries = list(database.session.execute(query).scalars())
+    voucher_labels = _stock_voucher_document_nos(entries)
     rows: list[ReportRow] = []
     total_in = Decimal("0")
     total_out = Decimal("0")
     total_value = Decimal("0")
     running = _kardex_opening_balance(filters, window_start)
-    for entry in database.session.execute(
-        query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.created, StockLedgerEntry.id)
-    ).scalars():
+    for entry in entries:
         qty = _decimal_value(entry.qty_change)
         incoming = qty if qty > 0 else Decimal("0")
         outgoing = abs(qty) if qty < 0 else Decimal("0")
@@ -1514,23 +1616,16 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
         total_out += outgoing
         total_value += value_change
         rows.append(
-            ReportRow(
-                values={
-                    "posting_date": entry.posting_date,
-                    "item_code": entry.item_code,
-                    "warehouse": entry.warehouse,
-                    "batch_no": batch_names.get(str(entry.batch_id), "") if entry.batch_id else "",
-                    "serial_no": entry.serial_no or "",
-                    "voucher_type": entry.voucher_type,
-                    "voucher_id": entry.voucher_id,
-                    "incoming_qty": incoming,
-                    "outgoing_qty": outgoing,
-                    "balance_qty": running_qty,
-                    "valuation_rate": running_value / running_qty if running_qty > 0 else Decimal("0"),
-                    "movement_valuation_rate": abs(value_change / qty) if qty else None,
-                    "value_change": value_change,
-                    "stock_value": running_value,
-                }
+            _kardex_report_row(
+                entry,
+                batch_names=batch_names,
+                voucher_labels=voucher_labels,
+                incoming=incoming,
+                outgoing=outgoing,
+                running_qty=running_qty,
+                running_value=running_value,
+                value_change=value_change,
+                qty=qty,
             )
         )
     return PaginatedReport(
@@ -1543,7 +1638,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
             "batch_no",
             "serial_no",
             "voucher_type",
-            "voucher_id",
+            "document_no",
             "incoming_qty",
             "outgoing_qty",
             "balance_qty",
@@ -1702,7 +1797,7 @@ def get_inventory_transfers(filters: OperationalReportFilters) -> PaginatedRepor
         ReportRow(
             values={
                 "transfer_id": entry.id,
-                "document_no": entry.document_no or entry.id,
+                "document_no": entry.document_no or "—",
                 "posting_date": entry.posting_date,
                 "item_code": line.item_code,
                 "from_warehouse": line.source_warehouse or entry.from_warehouse,
@@ -1710,6 +1805,8 @@ def get_inventory_transfers(filters: OperationalReportFilters) -> PaginatedRepor
                 "qty": source_qty_in_base_uom(line),
                 "uom": base_uoms.get(line.item_code),
                 "status": {0: "draft", 1: "submitted", 2: "cancelled"}.get(entry.docstatus, "unknown"),
+                "__voucher_id": str(entry.id),
+                "voucher_type": "stock_entry",
             }
         )
         for entry, line in entries
@@ -1717,7 +1814,16 @@ def get_inventory_transfers(filters: OperationalReportFilters) -> PaginatedRepor
     return PaginatedReport(
         rows=rows,
         totals={"qty": sum((_decimal_value(row.values["qty"]) for row in rows), Decimal("0"))},
-        columns=list(rows[0].values.keys()) if rows else [],
+        columns=[
+            "document_no",
+            "posting_date",
+            "item_code",
+            "from_warehouse",
+            "to_warehouse",
+            "qty",
+            "uom",
+            "status",
+        ],
     )
 
 
@@ -2227,10 +2333,10 @@ def _build_payment_row_values(
     currency = bank_account.currency if bank_account and bank_account.currency else payment.currency
     return {
         "posting_date": payment.posting_date,
-        "document_no": payment.document_no or payment.id,
+        "document_no": payment.document_no or "—",
         "voucher_type": "payment_entry",
-        "bank_account": bank_account.account_name if bank_account else bank_account_id,
-        "party_name": payment.party_name or party_names.get(payment.party_id, payment.party_id),
+        "bank_account": bank_account.account_name if bank_account else "—",
+        "party_name": payment.party_name or party_names.get(payment.party_id, "—"),
         "payment_type": payment.payment_type,
         "reference_no": payment.reference_no,
         "incoming_amount": incoming,
@@ -2238,6 +2344,7 @@ def _build_payment_row_values(
         "currency": currency,
         "status": "cancelled" if payment.docstatus == 2 else "submitted",
         "remarks": payment.remarks,
+        "__voucher_id": str(payment.id),
     }
 
 
@@ -2249,9 +2356,9 @@ def _build_transaction_row_values(
     outgoing = _decimal_value(transaction.withdrawal)
     return {
         "posting_date": transaction.posting_date,
-        "document_no": transaction.reference_number or transaction.id,
+        "document_no": transaction.reference_number or "—",
         "voucher_type": "bank_transaction",
-        "bank_account": bank_account.account_name if bank_account else transaction.bank_account_id,
+        "bank_account": bank_account.account_name if bank_account else "—",
         "party_name": None,
         "payment_type": "statement",
         "reference_no": transaction.reference_number,
@@ -2260,6 +2367,7 @@ def _build_transaction_row_values(
         "currency": bank_account.currency if bank_account else None,
         "status": "reconciled" if transaction.is_reconciled else "pending",
         "remarks": transaction.description,
+        "__voucher_id": str(transaction.id),
     }
 
 
@@ -2654,7 +2762,7 @@ def get_monthly_withholding_report(company: str, year: int, month: int) -> Pagin
                     {
                         "posting_date": certificate.posting_date,
                         "certificate_no": certificate.certificate_no,
-                        "payment_no": getattr(payment, "document_no", "") or certificate.payment_id,
+                        "payment_no": getattr(payment, "document_no", "") or "—",
                         "supplier_name": certificate.supplier_name,
                         "supplier_tax_id": getattr(supplier, "tax_id", "") or "",
                         "concept": line.get("concept", ""),
@@ -3236,7 +3344,7 @@ def _movement_detail_row_values(
     row_values: dict[str, Any] = {
         "posting_date": entry.posting_date,
         "accounting_period": period.name if period else None,
-        "document_no": entry.document_no or entry.voucher_id,
+        "document_no": entry.document_no or "—",
         "voucher_type": entry.voucher_type,
         "account_code": account_code,
         "account_name": account.name if account else None,
@@ -3249,8 +3357,9 @@ def _movement_detail_row_values(
         "unit": entry.unit_code,
         "project": entry.project_code,
         "party_type": entry.party_type,
-        "party_id": party.name or party.code if party else entry.party_id,
-        "__party_group_label": f"{party.name} ({party.code})" if party else entry.party_id,
+        "party_id": party.name or party.code if party else "—",
+        "__party_group_label": f"{party.name} ({party.code})" if party else "—",
+        "__voucher_id": str(entry.voucher_id or ""),
         "line_comment": entry.remarks,
         "created_by": entry.created_by,
         "created_at": entry.created,
@@ -4296,8 +4405,16 @@ def get_purchases_by_supplier(filters: OperationalReportFilters) -> PaginatedRep
         supplier_id = invoice.supplier_id or ""
         amount = _invoice_report_amount(invoice)
         totals[supplier_id] = totals.get(supplier_id, Decimal("0")) + (-amount if invoice.is_return else amount)
-    rows = [ReportRow({"supplier_id": supplier_id, "amount": amount}) for supplier_id, amount in sorted(totals.items())]
-    return PaginatedReport(rows=rows, totals={"amount": sum(totals.values(), Decimal("0"))})
+    party_labels = _party_labels_by_ids(set(totals))
+    rows = [
+        ReportRow({"supplier_id": party_labels.get(supplier_id, ("", "—"))[1], "amount": amount})
+        for supplier_id, amount in sorted(totals.items(), key=lambda item: party_labels.get(item[0], ("", "—"))[1])
+    ]
+    return PaginatedReport(
+        rows=rows,
+        totals={"amount": sum(totals.values(), Decimal("0"))},
+        columns=["supplier_id", "amount"],
+    )
 
 
 def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
@@ -4324,11 +4441,12 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
-    base_uoms = _item_base_uoms(totals)
+    base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
             {
                 "item_code": item_code,
+                "item_name": item_names.get(item_code, "—"),
                 "qty": values["qty"],
                 "uom": base_uoms.get(item_code),
                 "amount": values["amount"],
@@ -4342,15 +4460,21 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "qty": sum((values["qty"] for values in totals.values()), Decimal("0")),
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
+        columns=["item_code", "item_name", "qty", "uom", "amount"],
     )
+
+
+def _item_display_info(totals: dict[str, dict[str, Decimal]]) -> tuple[dict[str, str], dict[str, str]]:
+    """Resuelve UOM base y nombre legible de los artículos agregados."""
+    if not totals:
+        return {}, {}
+    rows = database.session.execute(select(Item.code, Item.default_uom, Item.name).where(Item.code.in_(totals))).all()
+    return {code: uom for code, uom, _name in rows if uom}, {code: name or code for code, _uom, name in rows}
 
 
 def _item_base_uoms(totals: dict[str, dict[str, Decimal]]) -> dict[str, str]:
     """Resuelve la UOM base que etiqueta las cantidades agregadas por item."""
-    if not totals:
-        return {}
-    rows = database.session.execute(select(Item.code, Item.default_uom).where(Item.code.in_(totals))).all()
-    return {code: uom for code, uom in rows if uom}
+    return _item_display_info(totals)[0]
 
 
 def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
@@ -4367,8 +4491,16 @@ def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
         customer_id = invoice.customer_id or ""
         amount = _invoice_report_amount(invoice)
         totals[customer_id] = totals.get(customer_id, Decimal("0")) + (-amount if invoice.is_return else amount)
-    rows = [ReportRow({"customer_id": customer_id, "amount": amount}) for customer_id, amount in sorted(totals.items())]
-    return PaginatedReport(rows=rows, totals={"amount": sum(totals.values(), Decimal("0"))})
+    party_labels = _party_labels_by_ids(set(totals))
+    rows = [
+        ReportRow({"customer_id": party_labels.get(customer_id, ("", "—"))[1], "amount": amount})
+        for customer_id, amount in sorted(totals.items(), key=lambda item: party_labels.get(item[0], ("", "—"))[1])
+    ]
+    return PaginatedReport(
+        rows=rows,
+        totals={"amount": sum(totals.values(), Decimal("0"))},
+        columns=["customer_id", "amount"],
+    )
 
 
 def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
@@ -4391,11 +4523,12 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
         row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
-    base_uoms = _item_base_uoms(totals)
+    base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
             {
                 "item_code": item_code,
+                "item_name": item_names.get(item_code, "—"),
                 "qty": values["qty"],
                 "uom": base_uoms.get(item_code),
                 "amount": values["amount"],
@@ -4409,6 +4542,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "qty": sum((values["qty"] for values in totals.values()), Decimal("0")),
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
+        columns=["item_code", "item_name", "qty", "uom", "amount"],
     )
 
 

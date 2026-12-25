@@ -30818,3 +30818,259 @@ msgstr "Sale price"
 #: cacao_accounting/inventario/templates/inventario/articulo.html
 msgid "La lista de precios, la unidad de medida y la vigencia no se modifican desde este formulario."
 msgstr "The price list, unit of measure, and validity are not modified from this form."
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Días hasta el vencimiento"
+msgstr "Days to due date"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de conciliación"
+msgstr "Reconciliation type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de origen"
+msgstr "Source type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Referencia de origen"
+msgstr "Source reference"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de destino"
+msgstr "Target type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Referencia de destino"
+msgstr "Target reference"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Cuentas"
+msgstr "Accounts"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Área"
+msgstr "Area"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Remisión de venta"
+msgstr "Delivery note"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Base de cálculo"
+msgstr "Calculation basis"
+
+#: cacao_accounting/price_management.py
+msgid "Nueva lista"
+msgstr "New list"
+
+#: cacao_accounting/price_management.py
+msgid "Buscar por nombre, compañía o moneda..."
+msgstr "Search by name, company, or currency..."
+
+#: cacao_accounting/price_management.py
+msgid "No hay listas de precios para los filtros seleccionados."
+msgstr "There are no price lists for the selected filters."
+
+#: cacao_accounting/price_management.py
+msgid "Paginación"
+msgstr "Pagination"
+
+#: cacao_accounting/price_management.py
+msgid "Nueva lista de precios"
+msgstr "New price list"
+
+#: cacao_accounting/price_management.py
+msgid "Editar lista de precios"
+msgstr "Edit price list"
+
+#: cacao_accounting/price_management.py
+msgid "El nombre de la lista de precios es obligatorio."
+msgstr "The price list name is required."
+
+#: cacao_accounting/price_management.py
+msgid "Lista de precios actualizada correctamente."
+msgstr "Price list updated successfully."
+
+#: cacao_accounting/price_management.py
+msgid "Nuevo precio"
+msgstr "New price"
+
+#: cacao_accounting/price_management.py
+msgid "Descargar precios"
+msgstr "Download prices"
+
+#: cacao_accounting/price_management.py
+msgid "Descargar CSV"
+msgstr "Download CSV"
+
+#: cacao_accounting/price_management.py
+msgid "Subir precios"
+msgstr "Upload prices"
+
+#: cacao_accounting/price_management.py
+msgid "Buscar por artículo, UOM o lista..."
+msgstr "Search by item, UOM, or list..."
+
+#: cacao_accounting/price_management.py
+msgid "Sin mínimo"
+msgstr "No minimum"
+
+#: cacao_accounting/price_management.py
+msgid "Sin vigencia"
+msgstr "No validity period"
+
+#: cacao_accounting/price_management.py
+msgid "No hay precios para los filtros seleccionados."
+msgstr "There are no prices for the selected filters."
+
+#: cacao_accounting/price_management.py
+msgid "Válido desde"
+msgstr "Valid from"
+
+#: cacao_accounting/price_management.py
+msgid "Válido hasta"
+msgstr "Valid until"
+
+#: cacao_accounting/price_management.py
+msgid "La lista, la UOM y la vigencia no se modifican desde este formulario."
+msgstr "The list, UOM, and validity are not modified from this form."
+
+#: cacao_accounting/price_management.py
+msgid "Archivo de precios"
+msgstr "Price file"
+
+#: cacao_accounting/price_management.py
+msgid "Use la plantilla descargada. Se previsualizará el efecto antes de aplicar los cambios."
+msgstr "Use the downloaded template. The effect will be previewed before applying changes."
+
+#: cacao_accounting/price_management.py
+msgid "Previsualizar"
+msgstr "Preview"
+
+#: cacao_accounting/price_management.py
+msgid "Editar precio"
+msgstr "Edit price"
+
+#: cacao_accounting/price_management.py
+msgid "Previsualización de importación de precios"
+msgstr "Price import preview"
+
+#: cacao_accounting/price_management.py
+msgid "filas"
+msgstr "rows"
+
+#: cacao_accounting/price_management.py
+msgid "Errores"
+msgstr "Errors"
+
+#: cacao_accounting/price_management.py
+msgid "Observación"
+msgstr "Note"
+
+#: cacao_accounting/price_management.py
+msgid "Precio actual"
+msgstr "Current price"
+
+#: cacao_accounting/price_management.py
+msgid "Precio nuevo"
+msgstr "New price"
+
+#: cacao_accounting/price_management.py
+msgid "Confirmar importación"
+msgstr "Confirm import"
+
+#: cacao_accounting/price_management.py
+msgid "Fecha '%(value)s' no válida."
+msgstr "Invalid date '%(value)s'."
+
+#: cacao_accounting/price_management.py
+msgid "Formato de archivo no soportado. Use CSV o XLSX."
+msgstr "Unsupported file format. Use CSV or XLSX."
+
+#: cacao_accounting/price_management.py
+msgid "Conserve Compañía, Lista, Artículo, UOM, Mínimo y vigencia para actualizar un precio existente."
+msgstr "Keep Company, List, Item, UOM, Minimum, and validity to update an existing price."
+
+#: cacao_accounting/price_management.py
+msgid "Cambie solo Precio para actualizar; una fila con criterios nuevos crea otra tarifa."
+msgstr "Change only Price to update; a row with new criteria creates another rate."
+
+#: cacao_accounting/price_management.py
+msgid "Las tarifas existentes que no aparezcan en el archivo no se modifican."
+msgstr "Existing rates not listed in the file are not modified."
+
+#: cacao_accounting/price_management.py
+msgid "El archivo excede el tamaño máximo permitido."
+msgstr "The file exceeds the maximum allowed size."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios no existe en la compañía indicada."
+msgstr "The price list does not exist in the indicated company."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios es ambigua; indique una lista única por compañía y nombre."
+msgstr "The price list is ambiguous; specify a unique list per company and name."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios no está disponible para su edición."
+msgstr "The price list is not available for editing."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios está inactiva."
+msgstr "The price list is inactive."
+
+#: cacao_accounting/price_management.py
+msgid "El artículo es obligatorio."
+msgstr "The item is required."
+
+#: cacao_accounting/price_management.py
+msgid "El precio es obligatorio."
+msgstr "The price is required."
+
+#: cacao_accounting/price_management.py
+msgid "La fecha inicial de vigencia no puede ser posterior a la fecha final."
+msgstr "The validity start date cannot be later than the end date."
+
+#: cacao_accounting/price_management.py
+msgid "El precio no conserva la precisión de ocho decimales al almacenarse."
+msgstr "The price does not preserve eight-decimal precision when stored."
+
+#: cacao_accounting/price_management.py
+msgid "La fila repite los mismos criterios de otra fila del archivo."
+msgstr "The row repeats the same criteria as another row in the file."
+
+#: cacao_accounting/price_management.py
+msgid "Existen varias tarifas con los mismos criterios; revise la lista antes de importar."
+msgstr "Several rates exist with the same criteria; review the list before importing."
+
+#: cacao_accounting/price_management.py
+msgid "La tarifa a actualizar ya no existe; genere una nueva previsualización."
+msgstr "The rate to update no longer exists; generate a new preview."
+
+#: cacao_accounting/price_management.py
+msgid "Acción de importación no reconocida."
+msgstr "Unrecognized import action."
+
+#: cacao_accounting/price_management.py
+msgid "No se pudo guardar la importación: tarifa duplicada."
+msgstr "The import could not be saved: duplicate rate."
+
+#: cacao_accounting/price_management.py
+msgid "No hay una importación de precios pendiente o la previsualización expiró."
+msgstr "There is no pending price import or the preview expired."
+
+#: cacao_accounting/price_management.py
+msgid "Los datos cambiaron desde la previsualización. Genere una nueva previsualización antes de aplicar."
+msgstr "Data changed since the preview. Generate a new preview before applying."
+
+#: cacao_accounting/price_management.py
+msgid "Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(errors)s errores."
+msgstr "Import completed: %(created)s created, %(updated)s updated, %(unchanged)s unchanged, %(errors)s errors."
+
+#: cacao_accounting/price_management.py
+msgid "Listas de precios de compra"
+msgstr "Purchase price lists"
+
+#: cacao_accounting/price_management.py
+msgid "Listas de precios de venta"
+msgstr "Sales price lists"

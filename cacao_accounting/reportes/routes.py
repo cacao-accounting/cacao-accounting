@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import date
 
 
-from typing import cast
+from typing import Any, cast
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -76,7 +76,6 @@ from cacao_accounting.reportes.helpers import (
     _render_financial_report,
     _render_operational_framework,
     _operational_filters,
-    _render_operational_report,
     _operational_context_summary,
     _preferred_group_by_from_view,
 )
@@ -507,20 +506,34 @@ def subledger():
     party_type = _resolve_party_type(request.args.get("party_type"))
     if party_type is None:
         return redirect(url_for("reportes.subledger", company=company))
+    as_of_date = _resolve_as_of_date(company)
     try:
         report = get_ar_ap_subledger(
             SubledgerFilters(
                 company=company,
                 party_type=party_type,
                 party_id=request.args.get("party_id") or None,
-                as_of_date=_resolve_as_of_date(company),
+                as_of_date=as_of_date,
             )
         )
     except ValueError as exc:
         abort(400, description=str(exc))
-    return _render_operational_report(
+    return _render_operational_framework(
+        "subledger",
         _("Subledger AR/AP"),
         report,
+        module_home_endpoint="contabilidad.conta",
+        module_home_label=_("Contabilidad"),
+        filter_mode="subledger",
+        filter_state={
+            "company": company,
+            "party_type": party_type,
+            "party_id": request.args.get("party_id") or "",
+            "as_of_date": as_of_date.isoformat() if as_of_date else "",
+        },
+        context_summary=_operational_context_summary(
+            report, company=company, as_of_date=as_of_date.isoformat() if as_of_date else None
+        ),
     )
 
 
@@ -535,18 +548,35 @@ def aging():
     party_type = _resolve_party_type(request.args.get("party_type"))
     if party_type is None:
         return redirect(url_for("reportes.aging", company=company))
+    as_of_date = _resolve_as_of_date(company) or date.today()
     try:
         report = get_aging_report(
             AgingFilters(
                 company=company,
                 party_type=party_type,
                 party_id=request.args.get("party_id") or None,
-                as_of_date=_resolve_as_of_date(company) or date.today(),
+                as_of_date=as_of_date,
             )
         )
     except ValueError as exc:
         abort(400, description=str(exc))
-    return _render_operational_report(_("Aging AR/AP"), report)
+    return _render_operational_framework(
+        "aging",
+        _("Aging AR/AP"),
+        report,
+        module_home_endpoint="contabilidad.conta",
+        module_home_label=_("Contabilidad"),
+        filter_mode="aging",
+        filter_state={
+            "company": company,
+            "party_type": party_type,
+            "party_id": request.args.get("party_id") or "",
+            "as_of_date": as_of_date.isoformat() if as_of_date else "",
+        },
+        context_summary=_operational_context_summary(
+            report, company=company, as_of_date=as_of_date.isoformat() if as_of_date else None
+        ),
+    )
 
 
 @reportes.route("/reports/kardex")
@@ -632,12 +662,27 @@ def reconciliations():
     """Report reconciliations."""
     company = _resolve_company(request.args.get("company"), "accounting")
     exige_acceso_compania("accounting", company, "consultar")
+    as_of_date = _resolve_as_of_date(company)
     report = get_reconciliation_report(
         company=company,
-        as_of_date=_resolve_as_of_date(company),
+        as_of_date=as_of_date,
         include_purchase_pending=True,
     )
-    return _render_operational_report(_("Reconciliaciones"), report)
+    return _render_operational_framework(
+        "reconciliations",
+        _("Reconciliaciones"),
+        report,
+        module_home_endpoint="contabilidad.conta",
+        module_home_label=_("Contabilidad"),
+        filter_mode="reconciliations",
+        filter_state={
+            "company": company,
+            "as_of_date": as_of_date.isoformat() if as_of_date else "",
+        },
+        context_summary=_operational_context_summary(
+            report, company=company, as_of_date=as_of_date.isoformat() if as_of_date else None
+        ),
+    )
 
 
 def _reconciliation_matrix_period(
@@ -912,13 +957,52 @@ def ar_aging():
     )
 
 
+def _render_migrated_operational_report(
+    report_code: str,
+    report_title: str,
+    report: PaginatedReport,
+    filters: Any,
+    *,
+    module_home_endpoint: str,
+    module_home_label: str,
+    filter_mode: str,
+):
+    """Renderiza un reporte operativo migrado con el framework estándar."""
+    date_from = filters.date_from.isoformat() if getattr(filters, "date_from", None) else None
+    date_to = filters.date_to.isoformat() if getattr(filters, "date_to", None) else None
+    return _render_operational_framework(
+        report_code,
+        report_title,
+        report,
+        module_home_endpoint=module_home_endpoint,
+        module_home_label=module_home_label,
+        filter_mode=filter_mode,
+        filter_state={
+            "company": filters.company,
+            "party_id": getattr(filters, "party_id", None) or "",
+            "item_code": getattr(filters, "item_code", None) or "",
+            "warehouse": getattr(filters, "warehouse", None) or "",
+            "date_from": date_from or "",
+            "date_to": date_to or "",
+        },
+        context_summary=_operational_context_summary(report, company=filters.company, date_from=date_from, date_to=date_to),
+    )
+
+
 @reportes.route("/reports/purchases-by-supplier")
 @login_required
 @modulo_activo("purchases")
 def purchases_by_supplier():
     """Genera reporte de compras agrupadas por proveedor."""
-    return _render_operational_report(
-        _("Compras por Proveedor"), get_purchases_by_supplier(_operational_filters("purchases")), "purchases"
+    filters = _operational_filters("purchases")
+    return _render_migrated_operational_report(
+        "purchases-by-supplier",
+        _("Compras por Proveedor"),
+        get_purchases_by_supplier(filters),
+        filters,
+        module_home_endpoint=PURCHASES_HOME_ENDPOINT,
+        module_home_label=_("Compras"),
+        filter_mode="purchases_by_supplier",
     )
 
 
@@ -927,8 +1011,15 @@ def purchases_by_supplier():
 @modulo_activo("purchases")
 def purchases_by_item():
     """Genera reporte de compras agrupadas por articulo."""
-    return _render_operational_report(
-        _("Compras por Item"), get_purchases_by_item(_operational_filters("purchases")), "purchases"
+    filters = _operational_filters("purchases")
+    return _render_migrated_operational_report(
+        "purchases-by-item",
+        _("Compras por Item"),
+        get_purchases_by_item(filters),
+        filters,
+        module_home_endpoint=PURCHASES_HOME_ENDPOINT,
+        module_home_label=_("Compras"),
+        filter_mode="purchases_by_item",
     )
 
 
@@ -937,7 +1028,16 @@ def purchases_by_item():
 @modulo_activo("sales")
 def sales_by_customer():
     """Genera reporte de ventas agrupadas por cliente."""
-    return _render_operational_report(_("Ventas por Cliente"), get_sales_by_customer(_operational_filters("sales")), "sales")
+    filters = _operational_filters("sales")
+    return _render_migrated_operational_report(
+        "sales-by-customer",
+        _("Ventas por Cliente"),
+        get_sales_by_customer(filters),
+        filters,
+        module_home_endpoint="ventas.ventas_",
+        module_home_label=_("Ventas"),
+        filter_mode="sales_by_customer",
+    )
 
 
 @reportes.route("/reports/sales-by-item")
@@ -945,7 +1045,16 @@ def sales_by_customer():
 @modulo_activo("sales")
 def sales_by_item():
     """Genera reporte de ventas agrupadas por articulo."""
-    return _render_operational_report(_("Ventas por Item"), get_sales_by_item(_operational_filters("sales")), "sales")
+    filters = _operational_filters("sales")
+    return _render_migrated_operational_report(
+        "sales-by-item",
+        _("Ventas por Item"),
+        get_sales_by_item(filters),
+        filters,
+        module_home_endpoint="ventas.ventas_",
+        module_home_label=_("Ventas"),
+        filter_mode="sales_by_item",
+    )
 
 
 @reportes.route("/reports/gross-margin")
@@ -953,7 +1062,16 @@ def sales_by_item():
 @modulo_activo("sales")
 def gross_margin():
     """Genera reporte de margen bruto por ventas."""
-    return _render_operational_report(_("Margen Bruto"), get_gross_margin(_operational_filters("sales")), "sales")
+    filters = _operational_filters("sales")
+    return _render_migrated_operational_report(
+        "gross-margin",
+        _("Margen Bruto"),
+        get_gross_margin(filters),
+        filters,
+        module_home_endpoint="ventas.ventas_",
+        module_home_label=_("Ventas"),
+        filter_mode="gross_margin",
+    )
 
 
 @reportes.route("/reports/stock-balance")
@@ -961,7 +1079,16 @@ def gross_margin():
 @modulo_activo("inventory")
 def stock_balance():
     """Genera reporte de balance de stock por articulo y bodega."""
-    return _render_operational_report(_("Stock Balance"), get_stock_balance(_operational_filters("inventory")), "inventory")
+    filters = _operational_filters("inventory")
+    return _render_migrated_operational_report(
+        "stock-balance",
+        _("Stock Balance"),
+        get_stock_balance(filters),
+        filters,
+        module_home_endpoint="inventario.inventario_",
+        module_home_label=_("Inventario"),
+        filter_mode="stock_balance",
+    )
 
 
 @reportes.route("/reports/inventory-valuation")
@@ -969,8 +1096,15 @@ def stock_balance():
 @modulo_activo("inventory")
 def inventory_valuation():
     """Genera reporte de valoracion del inventario."""
-    return _render_operational_report(
-        _("Valoracion de Inventario"), get_inventory_valuation(_operational_filters("inventory")), "inventory"
+    filters = _operational_filters("inventory")
+    return _render_migrated_operational_report(
+        "inventory-valuation",
+        _("Valoracion de Inventario"),
+        get_inventory_valuation(filters),
+        filters,
+        module_home_endpoint="inventario.inventario_",
+        module_home_label=_("Inventario"),
+        filter_mode="inventory_valuation",
     )
 
 
@@ -979,7 +1113,16 @@ def inventory_valuation():
 @modulo_activo("inventory")
 def batches():
     """Genera reporte de lotes de inventario."""
-    return _render_operational_report(_("Lotes"), get_batch_report(_operational_filters("inventory")), "inventory")
+    filters = _operational_filters("inventory")
+    return _render_migrated_operational_report(
+        "batches",
+        _("Lotes"),
+        get_batch_report(filters),
+        filters,
+        module_home_endpoint="inventario.inventario_",
+        module_home_label=_("Inventario"),
+        filter_mode="batches",
+    )
 
 
 @reportes.route("/reports/serials")
@@ -987,4 +1130,13 @@ def batches():
 @modulo_activo("inventory")
 def serials():
     """Genera reporte de numeros de serie de inventario."""
-    return _render_operational_report(_("Seriales"), get_serial_report(_operational_filters("inventory")), "inventory")
+    filters = _operational_filters("inventory")
+    return _render_migrated_operational_report(
+        "serials",
+        _("Seriales"),
+        get_serial_report(filters),
+        filters,
+        module_home_endpoint="inventario.inventario_",
+        module_home_label=_("Inventario"),
+        filter_mode="serials",
+    )

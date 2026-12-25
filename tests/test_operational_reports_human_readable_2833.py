@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
+"""#2833: los reportes operativos usan el framework y evitan ULIDs internos."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+from cacao_accounting.database import (
+    Item,
+    Party,
+    PurchaseInvoice,
+    PurchaseInvoiceItem,
+    SalesInvoice,
+    UOM,
+    database,
+)
+from cacao_accounting.reportes.services import OperationalReportFilters, get_inventory_transfers
+
+
+def _crear_factura_compra(app) -> tuple[str, str, str, str]:
+    """Crea una factura con proveedor legible e importe con separador de miles."""
+    sufijo = uuid4().hex[:6]
+    proveedor = database.session.execute(database.select(Party).filter_by(code="PRV001")).scalar_one()
+    item_code = f"ART-2833-{sufijo}"
+    item = Item(
+        code=item_code,
+        name="Artículo legible 2833",
+        item_type="goods",
+        is_stock_item=False,
+        default_uom="UND",
+    )
+    factura = PurchaseInvoice(
+        company="cacao",
+        posting_date=date(2026, 5, 15),
+        docstatus=1,
+        document_no=f"PI-2833-{sufijo}",
+        document_type="purchase_invoice",
+        supplier_id=proveedor.id,
+        supplier_name=proveedor.name,
+        transaction_currency="NIO",
+        base_currency="NIO",
+        exchange_rate=Decimal("1"),
+        grand_total=Decimal("1234.50"),
+        base_grand_total=Decimal("1234.50"),
+        total=Decimal("1234.50"),
+        outstanding_amount=Decimal("1234.50"),
+    )
+    database.session.add_all([item, factura])
+    database.session.flush()
+    database.session.add(
+        PurchaseInvoiceItem(
+            purchase_invoice_id=factura.id,
+            item_code=item.code,
+            item_name=item.name,
+            qty=Decimal("2.5"),
+            qty_in_base_uom=Decimal("2.5"),
+            uom="UND",
+            rate=Decimal("493.80"),
+            amount=Decimal("1234.50"),
+            base_amount=Decimal("1234.50"),
+        )
+    )
+    database.session.commit()
+    return str(proveedor.id), str(factura.id), item_code, f"{proveedor.code} - {proveedor.name}"
+
+
+def test_compras_por_proveedor_migrado_usa_formato_y_tercero_legible(app, entorno_contable, authenticated_client):
+    """El reporte migrado muestra caja estándar, tercero legible y moneda formateada."""
+    del entorno_contable
+    with app.app_context():
+        proveedor_id, factura_id, item_code, proveedor_label = _crear_factura_compra(app)
+    client = authenticated_client("admin")
+    try:
+        response = client.get(
+            "/reports/purchases-by-supplier?company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05"
+        )
+        assert response.status_code == 200
+        body = response.get_data(as_text=True)
+        assert "ca-report-layout" in body
+        assert proveedor_label in body
+        assert proveedor_id not in body
+        assert "NIO 1,234.50" in body
+
+        item_response = client.get(
+            "/reports/purchases-by-item?company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05"
+        )
+        item_body = item_response.get_data(as_text=True)
+        assert item_code in item_body
+        assert "Artículo legible 2833" in item_body
+        assert "2.5000" in item_body
+        assert "2.500000000" not in item_body
+
+        csv_response = client.get(
+            "/reports/purchases-by-supplier?company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05&export=csv"
+        )
+        assert csv_response.status_code == 200
+        csv_body = csv_response.get_data(as_text=True)
+        assert "Proveedor" in csv_body
+        assert proveedor_label in csv_body
+        assert proveedor_id not in csv_body
+        assert "1,234.50" in csv_body
+    finally:
+        with app.app_context():
+            factura = database.session.get(PurchaseInvoice, factura_id)
+            if factura is not None:
+                database.session.execute(
+                    database.delete(PurchaseInvoiceItem).where(PurchaseInvoiceItem.purchase_invoice_id == factura.id)
+                )
+                database.session.delete(factura)
+            item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+            if item is not None:
+                database.session.delete(item)
+            database.session.commit()
+
+
+def test_ventas_por_cliente_muestra_cliente_legible_y_sin_ulid(app, entorno_contable, authenticated_client):
+    """Ventas por cliente conserva su etiqueta traducible y no expone el ULID del cliente."""
+    del entorno_contable
+    sufijo = uuid4().hex[:6]
+    with app.app_context():
+        cliente = database.session.execute(database.select(Party).filter_by(code="CLI001")).scalar_one()
+        factura = SalesInvoice(
+            company="cacao",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            document_no=f"SI-2833-{sufijo}",
+            customer_id=cliente.id,
+            customer_name=cliente.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            grand_total=Decimal("50"),
+            base_grand_total=Decimal("50"),
+            total=Decimal("50"),
+        )
+        database.session.add(factura)
+        database.session.commit()
+        factura_id = factura.id
+        cliente_id = str(cliente.id)
+        cliente_label = f"{cliente.code} - {cliente.name}"
+    try:
+        response = authenticated_client("admin").get(
+            "/reports/sales-by-customer?company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05"
+        )
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert ">Cliente<" in body
+        assert cliente_label in body
+        assert cliente_id not in body
+        assert "50.00" in body
+    finally:
+        with app.app_context():
+            factura = database.session.get(SalesInvoice, factura_id)
+            if factura is not None:
+                database.session.delete(factura)
+                database.session.commit()
+
+
+def test_traslados_no_exponen_transfer_id_como_columna_visible(app, entorno_contable):
+    """El reporte de traslados conserva transfer_id en metadata pero no como columna."""
+    del entorno_contable
+    from cacao_accounting.database import StockEntry, StockEntryItem, Warehouse
+
+    sufijo = uuid4().hex[:6]
+    with app.app_context():
+        uom = UOM(code=f"U2833-{sufijo}", name="Unidad 2833")
+        database.session.add(uom)
+        database.session.flush()
+        item = Item(
+            code=f"I2833-{sufijo}",
+            name="Item traslado 2833",
+            item_type="goods",
+            is_stock_item=True,
+            default_uom=uom.code,
+        )
+        warehouse = Warehouse(code=f"W2833A-{sufijo}", name="Bodega A", company="cacao")
+        target = Warehouse(code=f"W2833B-{sufijo}", name="Bodega B", company="cacao")
+        entry = StockEntry(
+            company="cacao",
+            purpose="material_transfer",
+            docstatus=1,
+            document_no=f"TR-2833-{sufijo}",
+            from_warehouse=warehouse.code,
+            to_warehouse=target.code,
+        )
+        database.session.add_all([item, warehouse, target])
+        database.session.flush()
+        database.session.add(entry)
+        database.session.flush()
+        database.session.add(
+            StockEntryItem(
+                stock_entry_id=entry.id,
+                item_code=item.code,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom=uom.code,
+                source_warehouse=warehouse.code,
+                target_warehouse=target.code,
+            )
+        )
+        database.session.commit()
+        report = get_inventory_transfers(OperationalReportFilters(company="cacao", item_code=item.code))
+        assert report.rows
+        assert "transfer_id" not in report.columns
+        assert report.rows[0].values["document_no"] == f"TR-2833-{sufijo}"
+        assert report.rows[0].values["transfer_id"] == entry.id

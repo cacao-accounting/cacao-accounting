@@ -101,7 +101,7 @@ def _aging_item(
     document = documents[source_id]
     due_date = values["due_date"]
     return {
-        "document_no": values["document_no"],
+        "document_no": document.document_no or str(document.id),
         party_id_field: getattr(document, party_id_field),
         party_name_field: getattr(document, party_name_field),
         "posting_date": values["posting_date"].isoformat() if values["posting_date"] else None,

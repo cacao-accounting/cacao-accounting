@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import csv
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from decimal import DecimalException
 from io import BytesIO, StringIO
@@ -205,6 +205,22 @@ _COLUMN_LABELS = {
     "payment_no": "Pago",
     "supplier_name": "Proveedor",
     "supplier_id": "Proveedor",
+    "document_type": "Tipo de documento",
+    "document_id": "Documento",
+    "voucher_id": "Comprobante",
+    "transaction_currency": "Moneda de la transacción",
+    "due_date": "Fecha de vencimiento",
+    "days_to_due": "Días hasta el vencimiento",
+    "recon_date": "Fecha de conciliación",
+    "recon_type": "Tipo de conciliación",
+    "source_type": "Tipo de origen",
+    "source_id": "Referencia de origen",
+    "target_type": "Tipo de destino",
+    "target_id": "Referencia de destino",
+    "reconciliation_id": "Conciliación",
+    "account_ids": "Cuentas",
+    "basis": "Base de cálculo",
+    "area": "Área",
     "income": "Ingresos",
     "cogs": "Costo de ventas",
     "gross_margin": "Margen Bruto",
@@ -284,8 +300,27 @@ _MONEY_COLUMNS = {
     "movement_valuation_rate",
     "stock_value",
     "remaining_stock_value",
+    "cogs",
+    "gross_margin",
+    "bank_reconciled_amount",
+    "purchase_pending_amount",
 }
-_RIGHT_ALIGN_COLUMNS = _MONEY_COLUMNS | {"level", "incoming_qty", "outgoing_qty", "balance_qty", "actual_qty", "days"}
+_QUANTITY_COLUMNS = {
+    "qty",
+    "incoming_qty",
+    "outgoing_qty",
+    "balance_qty",
+    "actual_qty",
+    "shortage_qty",
+    "min_stock_qty",
+    "remaining_qty",
+    "days",
+    "days_to_due",
+    "days_overdue",
+    "inactive_days",
+    "movement_count",
+}
+_RIGHT_ALIGN_COLUMNS = _MONEY_COLUMNS | _QUANTITY_COLUMNS | {"level"}
 _ALWAYS_VISIBLE_COLUMNS = {
     "debit",
     "credit",
@@ -357,15 +392,36 @@ def _column_label(column: str, ledger_currency: str | None) -> str:
 
 
 def _format_cell(column: str, value: object, ledger_currency: str | None) -> str:
-    del ledger_currency
+    from cacao_accounting import format_amount_for_currency, format_quantity
+
     if value is None or value == "":
         return _EMPTY_CELL_VALUE
     if isinstance(value, dict):
-        return " / ".join(f"{curr} {_format_number(val)}" for curr, val in value.items())
+        return " / ".join(f"{curr} {format_amount_for_currency(val, curr)}" for curr, val in value.items())
     if column in _MONEY_COLUMNS:
-        return _format_number(value)
-    if column == "posting_date" and isinstance(value, date):
-        return value.isoformat()
+        return format_amount_for_currency(value, ledger_currency)
+    if column in _QUANTITY_COLUMNS:
+        return format_quantity(value)
+    if isinstance(value, (date, datetime)):
+        return value.date().isoformat() if isinstance(value, datetime) else value.isoformat()
+    if column in {"is_active", "is_cancelled", "is_reversal"}:
+        return _("Sí") if bool(value) else _("No")
+    if column in {"document_type", "voucher_type"}:
+        type_labels = {
+            "sales_invoice": _("Factura de venta"),
+            "purchase_invoice": _("Factura de compra"),
+            "sales_credit_note": _("Nota de crédito de venta"),
+            "purchase_credit_note": _("Nota de crédito de compra"),
+            "payment_entry": _("Pago"),
+            "stock_entry": _("Movimiento de inventario"),
+            "purchase_receipt": _("Recepción de compra"),
+            "delivery_note": _("Remisión de venta"),
+            "bank_transaction": _("Transacción bancaria"),
+        }
+        return type_labels.get(str(value).lower(), str(value))
+    if column == "party_type":
+        party_labels = {"customer": _("Cliente"), "supplier": _("Proveedor")}
+        return party_labels.get(str(value).lower(), str(value))
     if column == "voucher_status":
         status_value = str(value).lower()
         if status_value == "cancelled":
@@ -665,7 +721,9 @@ def _build_drill_down_url(
 def _build_voucher_url(values: dict[str, object]) -> str | None:
     """Resolve a document detail route without bypassing its own ACL checks."""
     voucher_type = str(values.get("voucher_type") or "").lower()
-    voucher_id = str(values.get("voucher_id") or values.get("document_id") or values.get("document_no") or "").strip()
+    voucher_id = str(
+        values.get("__voucher_id") or values.get("voucher_id") or values.get("document_id") or values.get("document_no") or ""
+    ).strip()
     endpoints = {
         "journal_entry": ("contabilidad.ver_comprobante", "identifier"),
         "payment_entry": ("bancos.bancos_pago", "payment_id"),
@@ -1206,8 +1264,16 @@ def _export_operational_report(report, report_code: str, title: str, filter_payl
     if export_format == "csv":
         buffer = StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(columns)
-        writer.writerows(rows)
+        writer.writerow([_column_label(column, report.ledger_currency) for column in columns])
+        writer.writerows(
+            [
+                [
+                    _spreadsheet_value(_format_cell(column, row[index], report.ledger_currency))
+                    for index, column in enumerate(columns)
+                ]
+                for row in rows
+            ]
+        )
         return send_file(
             BytesIO(buffer.getvalue().encode("utf-8")),
             mimetype="text/csv",
@@ -1643,7 +1709,9 @@ def _render_financial_report(
 def _operational_page_window(report: Any) -> tuple[list[Any], list[Any], int, int, int, list[Any]]:
     """Resolve columns and the visible page for an operational report."""
     rows = list(getattr(report, "rows", []))
-    columns = getattr(report, "columns", None) or (list(rows[0].values.keys()) if rows else [])
+    columns = getattr(report, "columns", None) or (
+        [key for key in rows[0].values.keys() if not key.startswith("__")] if rows else []
+    )
     requested_page = max(request.args.get("page", 1, type=int) or 1, 1)
     requested_page_size = min(max(request.args.get("page_size", 100, type=int) or 100, 1), 500)
     report_total_rows = getattr(report, "total_rows", 0) or 0
@@ -1688,7 +1756,7 @@ def _render_operational_framework(
         {
             column: (
                 row.values.get(column)
-                if column in _MONEY_COLUMNS and isinstance(row.values.get(column), (int, float, Decimal))
+                if column in (_MONEY_COLUMNS | _QUANTITY_COLUMNS) and isinstance(row.values.get(column), (int, float, Decimal))
                 else _format_cell(column, row.values.get(column), ledger_currency)
             )
             for column in columns
@@ -1701,7 +1769,7 @@ def _render_operational_framework(
     totals = {
         key: (
             value
-            if key in _MONEY_COLUMNS and isinstance(value, (int, float, Decimal))
+            if key in (_MONEY_COLUMNS | _QUANTITY_COLUMNS) and isinstance(value, (int, float, Decimal))
             else _format_cell(key, value, ledger_currency)
         )
         for key, value in totals_raw.items()
@@ -1748,6 +1816,7 @@ def _render_operational_framework(
         context_summary=context_summary,
         right_align_columns=_RIGHT_ALIGN_COLUMNS,
         money_columns=_MONEY_COLUMNS,
+        quantity_columns=_QUANTITY_COLUMNS,
         display_currency=display_currency,
         module_home_url=url_for(module_home_endpoint),
         module_home_label=module_home_label,
