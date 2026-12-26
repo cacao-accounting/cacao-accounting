@@ -214,8 +214,10 @@ _COLUMN_LABELS = {
     "recon_date": "Fecha de conciliación",
     "recon_type": "Tipo de conciliación",
     "source_type": "Tipo de origen",
+    "source_reference": "Referencia de origen",
     "source_id": "Referencia de origen",
     "target_type": "Tipo de destino",
+    "target_reference": "Referencia de destino",
     "target_id": "Referencia de destino",
     "reconciliation_id": "Conciliación",
     "account_ids": "Cuentas",
@@ -406,7 +408,7 @@ def _format_cell(column: str, value: object, ledger_currency: str | None) -> str
         return value.date().isoformat() if isinstance(value, datetime) else value.isoformat()
     if column in {"is_active", "is_cancelled", "is_reversal"}:
         return _("Sí") if bool(value) else _("No")
-    if column in {"document_type", "voucher_type"}:
+    if column in {"document_type", "voucher_type", "source_type", "target_type", "recon_type"}:
         type_labels = {
             "sales_invoice": _("Factura de venta"),
             "purchase_invoice": _("Factura de compra"),
@@ -417,6 +419,11 @@ def _format_cell(column: str, value: object, ledger_currency: str | None) -> str
             "purchase_receipt": _("Recepción de compra"),
             "delivery_note": _("Remisión de venta"),
             "bank_transaction": _("Transacción bancaria"),
+            "bank": _("Conciliación bancaria"),
+            "bank_diagnostic": _("Diagnóstico bancario"),
+            "purchase_reconciliation": _("Conciliación de compras"),
+            "purchase_receipt_item": _("Línea de recepción de compra"),
+            "gl_entry": _("Asiento contable"),
         }
         return type_labels.get(str(value).lower(), str(value))
     if column == "party_type":

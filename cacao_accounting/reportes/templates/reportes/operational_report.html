@@ -33,7 +33,7 @@
           <span class="form-check-label">{{ _('Mostrar usuarios') }}</span>
         </label>
         {% endif %}
-        {% if filter_mode not in ("withholding_monthly", "stock_balance", "batches", "serials", "subledger", "aging", "reconciliations") %}
+        {% if filter_mode not in ("withholding_monthly", "stock_balance", "batches", "serials") %}
           {{ period_range_field(_("Periodo contable"), period_from, period_to, period_from_label=period_from_label, period_to_label=period_to_label) }}
         {% endif %}
         {% if filter_mode in ("subledger", "aging") %}

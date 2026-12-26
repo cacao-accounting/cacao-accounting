@@ -10,10 +10,16 @@ from decimal import Decimal
 from uuid import uuid4
 
 from cacao_accounting.database import (
+    Bank,
+    BankAccount,
+    BankTransaction,
     Item,
     Party,
+    PaymentEntry,
     PurchaseInvoice,
     PurchaseInvoiceItem,
+    Reconciliation,
+    ReconciliationItem,
     SalesInvoice,
     UOM,
     database,
@@ -95,7 +101,8 @@ def test_compras_por_proveedor_migrado_usa_formato_y_tercero_legible(app, entorn
         assert "2.500000000" not in item_body
 
         csv_response = client.get(
-            "/reports/purchases-by-supplier?company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05&export=csv"
+            "/reports/purchases-by-supplier?company=cacao&accounting_period_from=P2026-05&"
+            "accounting_period_to=P2026-05&export=csv"
         )
         assert csv_response.status_code == 200
         csv_body = csv_response.get_data(as_text=True)
@@ -208,3 +215,88 @@ def test_traslados_no_exponen_transfer_id_como_columna_visible(app, entorno_cont
         assert "transfer_id" not in report.columns
         assert report.rows[0].values["document_no"] == f"TR-2833-{sufijo}"
         assert report.rows[0].values["transfer_id"] == entry.id
+
+
+def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, entorno_contable, authenticated_client):
+    """La vista y exportación de conciliaciones muestran números documentales, no ULIDs."""
+    del entorno_contable
+    suffix = uuid4().hex[:6]
+    with app.app_context():
+        bank = Bank(name=f"Banco 2833 {suffix}")
+        database.session.add(bank)
+        database.session.flush()
+        account = BankAccount(company="cacao", bank_id=bank.id, account_name=f"Cuenta 2833 {suffix}", currency="NIO")
+        payment = PaymentEntry(
+            company="cacao",
+            payment_type="receive",
+            docstatus=1,
+            posting_date=date(2026, 5, 15),
+            document_no=f"PAY-2833-{suffix}",
+            currency="NIO",
+            received_amount=Decimal("50"),
+        )
+        database.session.add_all([account, payment])
+        database.session.flush()
+        transaction = BankTransaction(
+            bank_account_id=account.id,
+            posting_date=date(2026, 5, 15),
+            deposit=Decimal("50"),
+            withdrawal=Decimal("0"),
+            reference_number=f"BANK-2833-{suffix}",
+        )
+        reconciliation = Reconciliation(company="cacao", recon_date=date(2026, 5, 15), recon_type="bank")
+        database.session.add_all([transaction, reconciliation])
+        database.session.flush()
+        item = ReconciliationItem(
+            reconciliation_id=reconciliation.id,
+            reference_type="bank_transaction",
+            reference_id=transaction.id,
+            source_type="bank_transaction",
+            source_id=transaction.id,
+            target_type="payment_entry",
+            target_id=payment.id,
+            reconciliation_date=date(2026, 5, 15),
+            amount=Decimal("50"),
+            allocated_amount=Decimal("50"),
+            status="reconciled",
+            currency="NIO",
+        )
+        database.session.add(item)
+        database.session.commit()
+        internal_ids = {str(transaction.id), str(payment.id), str(reconciliation.id), str(item.id)}
+        bank_label = transaction.reference_number
+        payment_label = payment.document_no
+        cleanup_ids = {
+            "item": item.id,
+            "reconciliation": reconciliation.id,
+            "transaction": transaction.id,
+            "payment": payment.id,
+            "account": account.id,
+            "bank": bank.id,
+        }
+
+    client = authenticated_client("admin")
+    query = "company=cacao&accounting_period_from=P2026-05&accounting_period_to=P2026-05"
+    try:
+        response = client.get(f"/reports/reconciliations?{query}")
+        assert response.status_code == 200
+        html = response.get_data(as_text=True)
+        assert bank_label in html
+        assert payment_label in html
+        assert all(internal_id not in html for internal_id in internal_ids)
+
+        csv_response = client.get(f"/reports/reconciliations?{query}&export=csv")
+        assert csv_response.status_code == 200
+        csv_body = csv_response.get_data(as_text=True)
+        assert bank_label in csv_body
+        assert payment_label in csv_body
+        assert all(internal_id not in csv_body for internal_id in internal_ids)
+    finally:
+        with app.app_context():
+            database.session.execute(database.delete(ReconciliationItem).where(ReconciliationItem.id == cleanup_ids["item"]))
+            database.session.execute(database.delete(Reconciliation).where(Reconciliation.id == cleanup_ids["reconciliation"]))
+            database.session.execute(database.delete(BankTransaction).where(BankTransaction.id == cleanup_ids["transaction"]))
+            database.session.execute(database.delete(PaymentEntry).where(PaymentEntry.id == cleanup_ids["payment"]))
+            database.session.execute(database.delete(BankAccount).where(BankAccount.id == cleanup_ids["account"]))
+            database.session.execute(database.delete(Bank).where(Bank.id == cleanup_ids["bank"]))
+            database.session.commit()

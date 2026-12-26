@@ -43,3 +43,22 @@ def test_reporte_expone_el_ancla_de_compania(authenticated_client):
     assert 'initialValue: "cacao"' in html
     assert 'filterSources: ["#report-company"]' in html
     assert 'requiredFilters: ["company"]' in html
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/reports/subledger?company=cacao&party_type=supplier",
+        "/reports/aging?company=cacao&party_type=supplier",
+        "/reports/reconciliations?company=cacao",
+    ),
+)
+def test_reportes_con_fecha_de_corte_exponen_selector_de_periodos(authenticated_client, entorno_contable, path):
+    """Los reportes históricos conservan el selector que determina su fecha de corte."""
+    del entorno_contable
+    response = authenticated_client("admin").get(path)
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert 'name="accounting_period_from"' in html
+    assert 'name="accounting_period_to"' in html

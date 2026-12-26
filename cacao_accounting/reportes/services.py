@@ -46,6 +46,7 @@ from cacao_accounting.database import (
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseReceipt,
+    PurchaseReceiptItem,
     Reconciliation,
     ReconciliationItem,
     DocumentTaxLine,
@@ -1499,7 +1500,7 @@ def _stock_voucher_document_nos(entries: Sequence[Any]) -> dict[tuple[str, str],
         voucher_id = str(entry.voucher_id or "")
         if voucher_type in models and voucher_id:
             pending[voucher_type].add(voucher_id)
-    labels: dict[tuple[str, str], str] = {}
+    labels = {}
     for voucher_type, ids in pending.items():
         model = models[voucher_type]
         for document_id, document_no in database.session.execute(
@@ -2266,6 +2267,93 @@ def _reconciliation_report_rows(query: Any, cancel_dates: dict[str, date], as_of
     return rows
 
 
+def _reconciliation_reference_ids(rows: Sequence[ReportRow]) -> dict[str, set[str]]:
+    """Collect document IDs by type from reconciliation rows."""
+    ids_by_type: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        for side in ("source", "target"):
+            reference_type = str(row.values.get(f"{side}_type") or "")
+            reference_id = str(row.values.get(f"{side}_id") or "")
+            if reference_type and reference_id:
+                ids_by_type[reference_type].add(reference_id)
+    return ids_by_type
+
+
+def _payment_reference_labels(document_ids: set[str]) -> dict[tuple[str, str], str]:
+    """Resolve payment references to document or external reference numbers."""
+    labels: dict[tuple[str, str], str] = {}
+    query = select(PaymentEntry.id, PaymentEntry.document_no, PaymentEntry.reference_no, PaymentEntry.party_name).where(
+        PaymentEntry.id.in_(document_ids)
+    )
+    for document_id, document_no, reference_no, party_name in database.session.execute(query).all():
+        labels[("payment_entry", str(document_id))] = document_no or reference_no or party_name or _("Pago sin número")
+    return labels
+
+
+def _bank_transaction_reference_labels(document_ids: set[str]) -> dict[tuple[str, str], str]:
+    """Resolve bank transaction references to statement reference or description."""
+    labels: dict[tuple[str, str], str] = {}
+    for document_id, reference_number, description, posting_date in database.session.execute(
+        select(
+            BankTransaction.id,
+            BankTransaction.reference_number,
+            BankTransaction.description,
+            BankTransaction.posting_date,
+        ).where(BankTransaction.id.in_(document_ids))
+    ).all():
+        fallback = _("Movimiento bancario")
+        if posting_date:
+            fallback = f"{fallback} · {posting_date.isoformat()}"
+        labels[("bank_transaction", str(document_id))] = reference_number or description or fallback
+    return labels
+
+
+def _gl_reference_labels(document_ids: set[str]) -> dict[tuple[str, str], str]:
+    """Resolve journal references to their document number or posting date."""
+    labels: dict[tuple[str, str], str] = {}
+    for entry_id, document_no, posting_date in database.session.execute(
+        select(GLEntry.id, GLEntry.document_no, GLEntry.posting_date).where(GLEntry.id.in_(document_ids))
+    ).all():
+        fallback = _("Asiento contable")
+        if posting_date:
+            fallback = f"{fallback} · {posting_date.isoformat()}"
+        labels[("gl_entry", str(entry_id))] = document_no or fallback
+    return labels
+
+
+def _purchase_receipt_reference_labels(document_ids: set[str]) -> dict[tuple[str, str], str]:
+    """Resolve purchase receipt lines to receipt numbers and item codes."""
+    labels: dict[tuple[str, str], str] = {}
+    for line_id, receipt_no, item_code in database.session.execute(
+        select(PurchaseReceiptItem.id, PurchaseReceipt.document_no, PurchaseReceiptItem.item_code)
+        .join(PurchaseReceipt, PurchaseReceipt.id == PurchaseReceiptItem.purchase_receipt_id)
+        .where(PurchaseReceiptItem.id.in_(document_ids))
+    ).all():
+        readable_receipt = receipt_no or _("Recepción sin número")
+        labels[("purchase_receipt_item", str(line_id))] = f"{readable_receipt} · {item_code}"
+    return labels
+
+
+def _reconciliation_reference_labels(rows: Sequence[ReportRow]) -> dict[tuple[str, str], str]:
+    """Resolve readable source and target references for reconciliation rows."""
+    ids_by_type = _reconciliation_reference_ids(rows)
+    labels = _payment_reference_labels(ids_by_type.get("payment_entry", set()))
+    labels.update(_bank_transaction_reference_labels(ids_by_type.get("bank_transaction", set())))
+    labels.update(_gl_reference_labels(ids_by_type.get("gl_entry", set())))
+    labels.update(_purchase_receipt_reference_labels(ids_by_type.get("purchase_receipt_item", set())))
+    return labels
+
+
+def _attach_reconciliation_references(rows: Sequence[ReportRow]) -> None:
+    """Add readable references while keeping internal IDs out of report columns."""
+    labels = _reconciliation_reference_labels(rows)
+    for row in rows:
+        for side in ("source", "target"):
+            reference_type = str(row.values.get(f"{side}_type") or "")
+            reference_id = str(row.values.get(f"{side}_id") or "")
+            row.values[f"{side}_reference"] = labels.get((reference_type, reference_id))
+
+
 def get_reconciliation_report(
     company: str, as_of_date: date | None = None, *, include_purchase_pending: bool = False
 ) -> PaginatedReport:
@@ -2311,6 +2399,7 @@ def get_reconciliation_report(
         )
     orphan_rows = _bank_orphan_diagnostics(company, as_of_date)
     rows.extend(orphan_rows)
+    _attach_reconciliation_references(rows)
     return PaginatedReport(
         rows=rows,
         totals={
@@ -2318,6 +2407,16 @@ def get_reconciliation_report(
             "purchase_pending_amount": sum((row.pending_amount for row in purchase_pending), Decimal("0")),
             "bank_orphan_count": Decimal(len(orphan_rows)),
         },
+        columns=[
+            "recon_date",
+            "recon_type",
+            "source_type",
+            "source_reference",
+            "target_type",
+            "target_reference",
+            "amount",
+            "status",
+        ],
     )
 
 
