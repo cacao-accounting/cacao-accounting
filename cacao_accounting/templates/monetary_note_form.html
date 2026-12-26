@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block contenido %}
+{%- if TESTING -%}
+<div data-test_info="La Plantilla fue renderizada correctamente: cacao_accounting/templates/monetary_note_form.html"></div>
+{%- endif -%}
+
+<nav aria-label="{{ _('Ruta de navegación') }}">
+  <ol class="breadcrumb lh-sm">
+    <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark"><i class="bi bi-house"></i> {{ _("Inicio") }}</a></li>
+    <li class="breadcrumb-item"><a href="{{ cancel_url }}" class="link-dark">{{ _("Ventas") if is_sales else _("Compras") }}</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ _(document_label) }}</li>
+  </ol>
+</nav>
+
+<div class="ca-card">
+  <div class="ca-card-header">
+    <h5 class="ca-card-title"><i class="bi bi-receipt"></i> {{ _(document_label) }}</h5>
+    <p class="text-muted mb-0">{{ _("Registre el monto del ajuste monetario y opcionalmente aplíquelo a una o varias facturas. Si no selecciona facturas, la nota quedará abierta para conciliación posterior.") }}</p>
+  </div>
+  <form method="post" action="{{ request.path }}" class="p-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="document_type" value="{{ document_type }}">
+    {% if from_invoice_id and is_credit %}
+    <input type="hidden" name="from_invoice" value="{{ from_invoice_id }}">
+    {% endif %}
+
+    <div class="row g-3">
+      <div class="col-md-4">
+        <label class="form-label" for="company">{{ _("Compañía") }} <span class="text-danger">*</span></label>
+        <select class="form-select" id="company" name="company" required>
+          <option value="">{{ _("Seleccione") }}</option>
+          {% for code, label in companies %}
+          <option value="{{ code }}" {% if code == selected_company %}selected{% endif %}>{{ code }} - {{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="party_id">{{ _("Cliente") if party_type == "customer" else _("Proveedor") }} <span class="text-danger">*</span></label>
+        <select class="form-select" id="party_id" name="{{ party_field }}" required>
+          <option value="">{{ _("Seleccione") }}</option>
+          {% for party_id, label in parties %}
+          <option value="{{ party_id }}" {% if party_id == selected_party %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label" for="currency">{{ _("Moneda") }} <span class="text-danger">*</span></label>
+        <select class="form-select" id="currency" name="currency" required>
+          {% for code, label in currencies %}
+          <option value="{{ code }}" {% if code == selected_currency %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label" for="posting_date">{{ _("Fecha") }} <span class="text-danger">*</span></label>
+        <input class="form-control" type="date" id="posting_date" name="posting_date" value="{{ posting_date }}" required>
+      </div>
+    </div>
+
+    <div class="row g-3 mt-1">
+      <div class="col-md-3">
+        <label class="form-label" for="amount">{{ _("Monto total") }} <span class="text-danger">*</span></label>
+        <input class="form-control" type="number" id="amount" name="amount" value="{{ amount }}" min="0.00000001" step="0.00000001" required>
+      </div>
+      <div class="col-md-5">
+        <label class="form-label" for="adjustment_account_id">{{ _("Cuenta de descuento") }} <span class="text-danger">*</span></label>
+        {% if can_edit_account %}
+        <select class="form-select" id="adjustment_account_id" name="adjustment_account_id" required>
+          <option value="">{{ _("Seleccione") }}</option>
+          {% for account_id, label in account_choices %}
+          <option value="{{ account_id }}" {% if account_id == selected_account %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% else %}
+        <input type="hidden" name="adjustment_account_id" value="{{ default_account_id }}">
+        <input class="form-control" type="text" value="{{ default_account_label or _('Sin cuenta predeterminada configurada') }}" readonly>
+        {% if not default_account_id %}
+        <div class="form-text text-danger">{{ _("Solicite a Contabilidad configurar la cuenta predeterminada de descuento.") }}</div>
+        {% endif %}
+        {% endif %}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="remarks">{{ _("Observaciones") }}</label>
+        <input class="form-control" type="text" id="remarks" name="remarks" value="{{ remarks }}">
+      </div>
+    </div>
+
+    <div class="mt-3">
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <button class="btn btn-outline-primary btn-sm" type="submit" name="action" value="load" formmethod="get" formaction="{{ request.path }}">
+          <i class="bi bi-arrow-repeat me-1"></i>{{ _("Cargar facturas") }}
+        </button>
+        <button class="btn btn-primary btn-sm" type="submit" name="action" value="save">
+          <i class="bi bi-save me-1"></i>{{ _("Guardar") }}
+        </button>
+        <a href="{{ cancel_url }}" class="btn btn-outline-secondary btn-sm">{{ _("Cancelar") }}</a>
+        <span class="small text-muted">{{ _("Los impuestos se determinan al emitir la nota. La conciliación posterior solo aplica saldos.") }}</span>
+      </div>
+    </div>
+
+    <section class="mt-4" x-data="{ taxes: JSON.parse($el.dataset.taxes) }" data-taxes="{{ independent_taxes }}">
+      <h6>{{ _("Impuestos de la nota independiente") }}</h6>
+      <p class="text-muted">{{ _("Sin factura asociada, indique los impuestos aplicables o deje la lista vacía. Con factura asociada se hereda su configuración fiscal.") }}</p>
+      <input type="hidden" name="independent_taxes" :value="JSON.stringify(taxes)">
+      <template x-for="(tax, index) in taxes" :key="index">
+        <div class="row g-2 mb-2">
+          <div class="col"><label>{{ _("Concepto") }}<input class="form-control" x-model="tax.concept" required></label></div>
+          <div class="col"><label>{{ _("Tipo") }}<select class="form-select" x-model="tax.tax_type"><option value="tax">{{ _("Impuesto") }}</option><option value="withholding">{{ _("Retención") }}</option></select></label></div>
+          <div class="col"><label>{{ _("Método de cálculo") }}<select class="form-select" x-model="tax.calculation_method"><option value="percentage">{{ _("Porcentaje") }}</option><option value="fixed">{{ _("Monto fijo") }}</option></select></label></div>
+          <div class="col"><label>{{ _("Base imponible") }}<input class="form-control" type="number" min="0" step="0.00000001" x-model="tax.base_amount" required></label></div>
+          <div class="col"><label>{{ _("Tasa") }} (%)<input class="form-control" type="number" min="0" step="0.00000001" x-model="tax.rate" required></label></div>
+          <div class="col"><label>{{ _("Monto fijo") }}<input class="form-control" type="number" min="0" step="0.00000001" x-model="tax.amount"></label></div>
+          <div class="col"><label>{{ _("Cuenta de impuesto") }}<select class="form-select" x-model="tax.account_id" required>
+            <option value="">{{ _("Seleccione") }}</option>
+            {% for account in tax_accounts %}<option value="{{ account.id }}">{{ account.code }} - {{ account.name }}</option>{% endfor %}
+          </select></label></div>
+          <div class="col-auto"><button type="button" class="btn btn-outline-danger" @click="taxes.splice(index, 1)">{{ _("Eliminar") }}</button></div>
+        </div>
+      </template>
+      <button type="button" class="btn btn-outline-primary btn-sm" @click="taxes.push({concept: '', base_amount: '', rate: '0', amount: '0', tax_type: 'tax', calculation_method: 'percentage', account_id: ''})">{{ _("Añadir impuesto/cargo") }}</button>
+    </section>
+
+    <div class="mt-4">
+      <h6>{{ _("Aplicar a facturas") if is_credit else _("Factura de origen (opcional)") }}</h6>
+      {% if invoices %}
+      <div class="table-responsive">
+        <table class="ca-table">
+          <caption style="display: none;">{{ _("Facturas abiertas para aplicar la nota") }}</caption>
+          <thead>
+            <tr>
+              <th>{{ _("Factura") }}</th>
+              <th>{{ _("Fecha") }}</th>
+              <th>{{ _("Moneda") }}</th>
+              <th class="text-end">{{ _("Total") }}</th>
+              <th class="text-end">{{ _("Saldo pendiente") }}</th>
+              <th class="text-end">{{ _("Monto a aplicar") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for invoice in invoices %}
+            <tr>
+              <td>{{ invoice.document_no }}</td>
+              <td>{{ invoice.posting_date }}</td>
+              <td>{{ invoice.currency }}</td>
+              <td class="text-end">{{ "{:,.2f}".format(invoice.grand_total) }}</td>
+              <td class="text-end">{{ "{:,.2f}".format(invoice.outstanding_amount) }}</td>
+              <td class="text-end" style="min-width: 140px;">
+                {% if is_credit %}
+                <input class="form-control form-control-sm text-end" type="number" name="allocation_{{ invoice.id }}" value="{{ allocations.get(invoice.id, '') }}" min="0" step="0.00000001" placeholder="0.00">
+                {% else %}
+                <input class="form-check-input" type="radio" name="from_invoice" value="{{ invoice.id }}" {% if invoice.id == from_invoice_id %}checked{% endif %} aria-label="{{ _('Factura de origen (opcional)') }}">
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-muted mb-0">{{ _("No hay facturas abiertas para el tercero y la moneda seleccionados. Puede guardar la nota abierta para aplicarla después en la conciliación.") }}</p>
+      {% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

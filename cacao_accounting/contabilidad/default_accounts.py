@@ -143,6 +143,7 @@ ACCOUNT_TYPE_ALLOWED_VOUCHERS: dict[str, frozenset[str]] = {
 # desde un documento no logístico (por ejemplo una factura de compra). Es el
 # único caso en que una cuenta de inventario se afecta desde purchase_invoice.
 CAPITALIZED_INVENTORY_REFERENCE = "capitalized_inventory_cost"
+MONETARY_NOTE_ADJUSTMENT_REFERENCE = "monetary_note_adjustment"
 
 MANUAL_BLOCKED_ACCOUNT_TYPES: frozenset[str] = frozenset(
     {
@@ -281,6 +282,12 @@ def validate_gl_account_usage(account_id: str, voucher_type: str | None, referen
             account_type == "inventory"
             and voucher_type == "purchase_invoice"
             and reference_type == CAPITALIZED_INVENTORY_REFERENCE
+        ):
+            return
+        if (
+            account_type == "payment_discount"
+            and voucher_type in {"sales_invoice", "purchase_invoice"}
+            and reference_type == MONETARY_NOTE_ADJUSTMENT_REFERENCE
         ):
             return
         raise DefaultAccountError(

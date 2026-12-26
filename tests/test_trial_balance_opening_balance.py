@@ -84,6 +84,7 @@ def opening_balance_scenario(app, entorno_contable):
                     credit=Decimal(credit),
                     voucher_type="journal_entry",
                     voucher_id=f"{VOUCHER_PREFIX}-{suffix}",
+                    document_no=f"{VOUCHER_PREFIX}-{suffix}",
                     fiscal_year_id=fiscal_year_id,
                     accounting_period_id=period_id,
                 )

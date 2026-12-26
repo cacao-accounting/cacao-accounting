@@ -17,7 +17,7 @@
 <div class="ca-card">
   <div class="ca-card-header d-flex align-items-center justify-content-between">
     <h5 class="ca-card-title"><i class="bi bi-arrow-counterclockwise"></i> {{ page_heading or _("Listado de Notas de Crédito de Compra.") }}</h5>
-    <a href="{{ url_for('compras.compras_factura_compra_nuevo', document_type=new_document_type) }}" class="btn btn-sm btn-primary">
+    <a href="{{ new_button_url or url_for('compras.compras_factura_compra_nuevo', document_type=new_document_type) }}" class="btn btn-sm btn-primary">
       <i class="bi bi-plus-circle me-1"></i>{{ new_button_label or _("Nueva Nota de Crédito") }}
     </a>
   </div>

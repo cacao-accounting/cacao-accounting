@@ -378,7 +378,15 @@ def item_qty_in_base_uom(item_code: str | None, quantity: Any, uom: str | None) 
         raise InventoryServiceError(_("La cantidad debe ser finita para calcular la UOM base."))
     if not item_code:
         raise InventoryServiceError(_("La línea requiere un artículo para determinar su UOM base."))
-    item = database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    # Lectura fresca bajo lock compatible con el FK de las líneas: en
+    # PostgreSQL FOR KEY SHARE choca con el SELECT FOR UPDATE de la edicion
+    # del articulo, de modo que el cambio de base y el calculo de cantidades
+    # base quedan serializados (evita lines documentales con semantica de la
+    # base anterior #2832). En SQLite es no-op: el escritor unico cubre el
+    # caso y la revalidacion post-flush de la edicion es la red.
+    item = database.session.execute(
+        select(Item).filter_by(code=item_code).with_for_update(key_share=True).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if item is None or not item.default_uom:
         raise InventoryServiceError(
             _("El artículo %(item_code)s no existe o no tiene UOM base configurada.") % {"item_code": item_code}
@@ -747,7 +755,9 @@ def update_item_with_uoms(
 
     Reemplaza por completo las conversiones UOM y la configuracion contable.
     """
-    item = database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    item = database.session.execute(
+        select(Item).filter_by(code=item_code).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if item is None:
         raise InventoryServiceError(_("El item '%(item_code)s' no existe.") % {"item_code": item_code})
     standard_rate = _validated_standard_rate(params.standard_rate)
@@ -759,13 +769,25 @@ def update_item_with_uoms(
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
     validate_item_uom_policy(params, item=item)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
-    resolved_purchase_uom, resolved_sale_uom = _resolved_operational_uoms(params)
+    base_changed = item.default_uom != params.default_uom
+    if base_changed:
+        _reject_reused_uom_conversions_on_base_change(item, resolved_uom_rows)
+    resolved_purchase_uom, resolved_sale_uom = _resolved_item_operational_uoms(item, params)
     validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     validate_default_warehouse(params.default_warehouse_id, action="editar")
     _validate_item_dimensions(params)
-    if _item_has_records(item_code) and _controles_de_inventario_cambiaron(item, resolved_stock_flag, params):
+    records_before = _item_has_records(item_code)
+    if base_changed and records_before:
+        # default_uom_change_allowed ya valido al inicio: si ahora hay uso,
+        # un documento confirmo en la ventana y la edicion se descarta antes
+        # de escribir, con error de dominio determinista (#2832).
+        raise InventoryServiceError(
+            _("El artículo registró documentos durante la edición; el cambio de UOM se ha descartado.")
+        )
+    if records_before and _controles_de_inventario_cambiaron(item, resolved_stock_flag, params):
         raise InventoryServiceError(_("No se pueden cambiar los controles de inventario después de usar el item."))
-    if _item_has_records(item_code) and _uom_conversions_changed(item_code, resolved_uom_rows, params.default_uom):
+    conversions_changed = _uom_conversions_changed(item_code, resolved_uom_rows, params.default_uom)
+    if records_before and conversions_changed:
         raise InventoryServiceError(_("No se pueden cambiar las conversiones de UOM si el item tiene documentos históricos."))
     validate_item_account_rows(
         resolved_item_type,
@@ -785,6 +807,16 @@ def update_item_with_uoms(
     database.session.flush()
     _reemplaza_conversiones_uom(item, resolved_uom_rows, params.default_uom)
     _reemplaza_cuentas_contables(item, resolved_account_rows)
+    if base_changed or conversions_changed:
+        # El UPDATE del articulo ya se emitio y espera a cualquier escritura
+        # de lineas concurrente (FK FOR KEY SHARE). Si un documento confirmo
+        # uso despues de la comprobacion inicial y antes de este punto, la
+        # revalidacion fresca lo ve y la edicion se descarta completa, en
+        # lugar de reinterpretar ese uso contra la base nueva (#2832).
+        if _item_has_records(item_code):
+            raise InventoryServiceError(
+                _("El artículo registró documentos durante la edición; el cambio de UOM se ha descartado.")
+            )
     return item
 
 
@@ -1090,6 +1122,29 @@ def validate_item_uom_rows(default_uom: str, rows: list[ItemUOMRow]) -> None:
         seen.add(row.uom_code)
 
 
+def _reject_reused_uom_conversions_on_base_change(item: Item, rows: list[ItemUOMRow]) -> None:
+    """Impide reinterpretar conversiones existentes al cambiar la UOM base.
+
+    El formulario reenvía las conversiones precargadas. Reutilizar el mismo
+    factor contra una base distinta cambiaría silenciosamente su significado;
+    el usuario debe actualizar explícitamente el factor o retirar la conversión.
+    """
+    proposed = {
+        row.uom_code: Decimal(str(row.conversion_factor)) for row in rows if row.uom_code and row.conversion_factor is not None
+    }
+    existing = database.session.execute(select(ItemUOMConversion).filter_by(item_code=item.code)).scalars().all()
+    for conversion in existing:
+        factor = proposed.get(conversion.from_uom)
+        if factor is not None and factor == Decimal(str(conversion.conversion_factor)):
+            raise InventoryServiceError(
+                _(
+                    "Al cambiar la UOM base, actualice el factor de conversión de '%(uom_code)s'; "
+                    "no puede reutilizar el factor anterior."
+                )
+                % {"uom_code": conversion.from_uom}
+            )
+
+
 def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
     """Completa las UOM de compra y venta con la unidad base cuando faltan.
 
@@ -1098,6 +1153,23 @@ def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
     nulos que los flujos posteriores debían compensar.
     """
     return params.purchase_uom or params.default_uom, params.sale_uom or params.default_uom
+
+
+def _resolved_item_operational_uoms(item: Item, params: ItemParams) -> tuple[str, str]:
+    """Resuelve las UOM operativas al editar, corrigiendo el primer ingreso.
+
+    Las UOM operativas que heredaron la base anterior acompañan el cambio
+    cuando aún no existen documentos ni movimientos. Las UOM distintas
+    configuradas explícitamente se conservan y requieren su conversión.
+    """
+    purchase_uom, sale_uom = _resolved_operational_uoms(params)
+    if item.default_uom == params.default_uom or _item_has_records(item.code):
+        return purchase_uom, sale_uom
+    if purchase_uom == item.default_uom:
+        purchase_uom = params.default_uom
+    if sale_uom == item.default_uom:
+        sale_uom = params.default_uom
+    return purchase_uom, sale_uom
 
 
 def validate_item_operational_uoms(

@@ -99,16 +99,32 @@ def test_ledger_mapping_renderiza_estado_localizado(app):
 def test_price_lists_renderiza_booleanos_localizados(app):
     """Las columnas Compra, Venta y Predeterminada usan Sí/No."""
     listas = [
-        PriceList(name="Lista compra", company="cacao", currency="NIO", is_buying=True, is_selling=False, is_default=True),
-        PriceList(name="Lista venta", company="cacao", currency="NIO", is_buying=False, is_selling=True, is_default=False),
+        PriceList(
+            id="price-buy",
+            name="Lista compra",
+            company="cacao",
+            currency="NIO",
+            is_buying=True,
+            is_selling=False,
+            is_default=True,
+        ),
+        PriceList(
+            id="price-sale",
+            name="Lista venta",
+            company="cacao",
+            currency="NIO",
+            is_buying=False,
+            is_selling=True,
+            is_default=False,
+        ),
     ]
 
     with app.test_request_context("/settings/price-lists"):
         html = render_template("admin/price_lists.html", price_lists=listas, titulo="Listas de Precios")
 
     filas = {_nombre_fila(fila): fila for fila in _filas(html)}
-    assert filas["Lista compra"][3:] == ["Sí", "No", "Sí"]
-    assert filas["Lista venta"][3:] == ["No", "Sí", "No"]
+    assert filas["Lista compra"][3:6] == ["Sí", "No", "Sí"]
+    assert filas["Lista venta"][3:6] == ["No", "Sí", "No"]
 
 
 def test_compra_renderiza_tipos_de_tolerancia_localizados(app):

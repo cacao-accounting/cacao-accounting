@@ -112,6 +112,111 @@
   </div>
 </div>
 
+<div class="ca-card mt-3" id="item-prices">
+  <div class="ca-card-header">
+    <h6 class="ca-card-title mb-0"><i class="bi bi-tags me-1"></i>{{ _('Precios por compañía y lista de precios') }}</h6>
+  </div>
+  <div class="p-3">
+    <p class="text-muted small mb-3">{{ _('Los precios de compra son de solo lectura. Use el botón de edición para abrir el formulario del precio de venta.') }}</p>
+    <div class="table-responsive">
+      <table class="ca-table">
+        <caption style="display:none;">{{ _('Precios de compra y venta del artículo por compañía y lista de precios') }}</caption>
+        <thead>
+          <tr>
+            <th>{{ _('Compañía') }}</th>
+            <th>{{ _('Lista de precios') }}</th>
+            <th>{{ _('Tipo') }}</th>
+            <th>{{ _('Moneda') }}</th>
+            <th>{{ _('UOM') }}</th>
+            <th>{{ _('Cantidad mínima') }}</th>
+            <th>{{ _('Vigencia') }}</th>
+            <th>{{ _('Precio') }}</th>
+            <th>{{ _('Acciones') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in item_prices %}
+          <tr>
+            <td>{{ row.company }}</td>
+            <td>{{ row.price_list_name }}</td>
+            <td>
+              {% if row.is_buying and row.is_selling %}
+              <span class="badge bg-info text-dark">{{ _('Compra y venta') }}</span>
+              {% elif row.is_buying %}
+              <span class="badge bg-secondary">{{ _('Compra') }}</span>
+              {% elif row.is_selling %}
+              <span class="badge bg-primary">{{ _('Venta') }}</span>
+              {% else %}
+              -
+              {% endif %}
+            </td>
+            <td>{{ row.currency or '-' }}</td>
+            <td>{{ row.uom or '-' }}</td>
+            <td>{{ row.min_qty if row.min_qty is not none else '-' }}</td>
+            <td>
+              {% if row.valid_from or row.valid_upto %}
+              {{ row.valid_from or '-' }} / {{ row.valid_upto or '-' }}
+              {% else %}
+              -
+              {% endif %}
+            </td>
+            <td>{{ row.price if row.price is not none else _('Sin precio') }}</td>
+            <td>
+              {% if row.can_edit %}
+              <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editSalePrice-{{ row.item_price_id }}">
+                <i class="bi bi-pencil me-1"></i>{{ _('Editar precio de venta') }}
+              </button>
+              {% elif row.price is none %}
+              <span class="text-muted small">{{ _('Sin precio') }}</span>
+              {% elif row.is_buying %}
+              <span class="text-muted small"><i class="bi bi-lock me-1"></i>{{ _('Solo lectura') }}</span>
+              {% else %}
+              -
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="9">{{ _('No hay listas de precios configuradas para las compañías autorizadas.') }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% for row in item_prices %}
+{% if row.can_edit %}
+<div class="modal fade" id="editSalePrice-{{ row.item_price_id }}" tabindex="-1" aria-labelledby="editSalePriceLabel-{{ row.item_price_id }}" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.actualizar_precio_item', item_price_id=row.item_price_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="expected_price" value="{{ row.price }}">
+        <input type="hidden" name="return_url" value="{{ url_for('inventario.inventario_articulo', item_id=registro.code) }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="editSalePriceLabel-{{ row.item_price_id }}"><i class="bi bi-pencil-square me-1"></i>{{ _('Editar precio de venta') }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted mb-3">
+            {{ registro.code }} - {{ registro.name }}<br>
+            {{ row.company }} · {{ row.price_list_name }}{% if row.uom %} · {{ row.uom }}{% endif %}
+          </p>
+          <label class="form-label" for="sale-price-{{ row.item_price_id }}">{{ _('Precio de venta') }}{% if row.currency %} ({{ row.currency }}){% endif %}</label>
+          <input class="form-control" id="sale-price-{{ row.item_price_id }}" name="price" type="number" step="0.00000001" min="0" value="{{ row.price }}" required>
+          <div class="form-text">{{ _('La lista de precios, la unidad de medida y la vigencia no se modifican desde este formulario.') }}</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _('Cancelar') }}</button>
+          <button type="submit" class="btn btn-primary">{{ _('Guardar') }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endfor %}
+
 <div class="ca-card mt-3">
   <div class="ca-card-header">
     <h6 class="ca-card-title mb-0">{{ _('Descripcion') }}</h6>

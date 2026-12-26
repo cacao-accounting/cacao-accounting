@@ -30770,3 +30770,672 @@ msgstr "Transaction Currency"
 #: cacao_accounting/reportes/services.py
 msgid "Utilidad acumulada"
 msgstr "Retained Earnings"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precios por compañía y lista de precios"
+msgstr "Prices by company and price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Los precios de compra son de solo lectura. Use el botón de edición para abrir el formulario del precio de venta."
+msgstr "Purchase prices are read-only. Use the edit button to open the sale price form."
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precios de compra y venta del artículo por compañía y lista de precios"
+msgstr "Purchase and sale prices of the item by company and price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Lista de precios"
+msgstr "Price list"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Cantidad mínima"
+msgstr "Minimum quantity"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Vigencia"
+msgstr "Validity"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Sin precio"
+msgstr "No price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Editar precio de venta"
+msgstr "Edit sale price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Solo lectura"
+msgstr "Read only"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "No hay listas de precios configuradas para las compañías autorizadas."
+msgstr "No price lists are configured for the authorized companies."
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "Precio de venta"
+msgstr "Sale price"
+
+#: cacao_accounting/inventario/templates/inventario/articulo.html
+msgid "La lista de precios, la unidad de medida y la vigencia no se modifican desde este formulario."
+msgstr "The price list, unit of measure, and validity are not modified from this form."
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Días hasta el vencimiento"
+msgstr "Days to due date"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de conciliación"
+msgstr "Reconciliation type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de origen"
+msgstr "Source type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Referencia de origen"
+msgstr "Source reference"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Tipo de destino"
+msgstr "Target type"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Referencia de destino"
+msgstr "Target reference"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Cuentas"
+msgstr "Accounts"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Área"
+msgstr "Area"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Remisión de venta"
+msgstr "Delivery note"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Base de cálculo"
+msgstr "Calculation basis"
+
+#: cacao_accounting/price_management.py
+msgid "Nueva lista"
+msgstr "New list"
+
+#: cacao_accounting/price_management.py
+msgid "Buscar por nombre, compañía o moneda..."
+msgstr "Search by name, company, or currency..."
+
+#: cacao_accounting/price_management.py
+msgid "No hay listas de precios para los filtros seleccionados."
+msgstr "There are no price lists for the selected filters."
+
+#: cacao_accounting/price_management.py
+msgid "Paginación"
+msgstr "Pagination"
+
+#: cacao_accounting/price_management.py
+msgid "Nueva lista de precios"
+msgstr "New price list"
+
+#: cacao_accounting/price_management.py
+msgid "Editar lista de precios"
+msgstr "Edit price list"
+
+#: cacao_accounting/price_management.py
+msgid "El nombre de la lista de precios es obligatorio."
+msgstr "The price list name is required."
+
+#: cacao_accounting/price_management.py
+msgid "Lista de precios actualizada correctamente."
+msgstr "Price list updated successfully."
+
+#: cacao_accounting/price_management.py
+msgid "Nuevo precio"
+msgstr "New price"
+
+#: cacao_accounting/price_management.py
+msgid "Descargar precios"
+msgstr "Download prices"
+
+#: cacao_accounting/price_management.py
+msgid "Descargar CSV"
+msgstr "Download CSV"
+
+#: cacao_accounting/price_management.py
+msgid "Subir precios"
+msgstr "Upload prices"
+
+#: cacao_accounting/price_management.py
+msgid "Buscar por artículo, UOM o lista..."
+msgstr "Search by item, UOM, or list..."
+
+#: cacao_accounting/price_management.py
+msgid "Sin mínimo"
+msgstr "No minimum"
+
+#: cacao_accounting/price_management.py
+msgid "Sin vigencia"
+msgstr "No validity period"
+
+#: cacao_accounting/price_management.py
+msgid "No hay precios para los filtros seleccionados."
+msgstr "There are no prices for the selected filters."
+
+#: cacao_accounting/price_management.py
+msgid "Válido desde"
+msgstr "Valid from"
+
+#: cacao_accounting/price_management.py
+msgid "Válido hasta"
+msgstr "Valid until"
+
+#: cacao_accounting/price_management.py
+msgid "La lista, la UOM y la vigencia no se modifican desde este formulario."
+msgstr "The list, UOM, and validity are not modified from this form."
+
+#: cacao_accounting/price_management.py
+msgid "Archivo de precios"
+msgstr "Price file"
+
+#: cacao_accounting/price_management.py
+msgid "Use la plantilla descargada. Se previsualizará el efecto antes de aplicar los cambios."
+msgstr "Use the downloaded template. The effect will be previewed before applying changes."
+
+#: cacao_accounting/price_management.py
+msgid "Previsualizar"
+msgstr "Preview"
+
+#: cacao_accounting/price_management.py
+msgid "Editar precio"
+msgstr "Edit price"
+
+#: cacao_accounting/price_management.py
+msgid "Previsualización de importación de precios"
+msgstr "Price import preview"
+
+#: cacao_accounting/price_management.py
+msgid "filas"
+msgstr "rows"
+
+#: cacao_accounting/price_management.py
+msgid "Errores"
+msgstr "Errors"
+
+#: cacao_accounting/price_management.py
+msgid "Observación"
+msgstr "Note"
+
+#: cacao_accounting/price_management.py
+msgid "Precio actual"
+msgstr "Current price"
+
+#: cacao_accounting/price_management.py
+msgid "Precio nuevo"
+msgstr "New price"
+
+#: cacao_accounting/price_management.py
+msgid "Confirmar importación"
+msgstr "Confirm import"
+
+#: cacao_accounting/price_management.py
+msgid "Fecha '%(value)s' no válida."
+msgstr "Invalid date '%(value)s'."
+
+#: cacao_accounting/price_management.py
+msgid "Formato de archivo no soportado. Use CSV o XLSX."
+msgstr "Unsupported file format. Use CSV or XLSX."
+
+#: cacao_accounting/price_management.py
+msgid "Conserve Compañía, Lista, Artículo, UOM, Mínimo y vigencia para actualizar un precio existente."
+msgstr "Keep Company, List, Item, UOM, Minimum, and validity to update an existing price."
+
+#: cacao_accounting/price_management.py
+msgid "Cambie solo Precio para actualizar; una fila con criterios nuevos crea otra tarifa."
+msgstr "Change only Price to update; a row with new criteria creates another rate."
+
+#: cacao_accounting/price_management.py
+msgid "Las tarifas existentes que no aparezcan en el archivo no se modifican."
+msgstr "Existing rates not listed in the file are not modified."
+
+#: cacao_accounting/price_management.py
+msgid "El archivo excede el tamaño máximo permitido."
+msgstr "The file exceeds the maximum allowed size."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios no existe en la compañía indicada."
+msgstr "The price list does not exist in the indicated company."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios es ambigua; indique una lista única por compañía y nombre."
+msgstr "The price list is ambiguous; specify a unique list per company and name."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios no está disponible para su edición."
+msgstr "The price list is not available for editing."
+
+#: cacao_accounting/price_management.py
+msgid "La lista de precios está inactiva."
+msgstr "The price list is inactive."
+
+#: cacao_accounting/price_management.py
+msgid "El artículo es obligatorio."
+msgstr "The item is required."
+
+#: cacao_accounting/price_management.py
+msgid "El precio es obligatorio."
+msgstr "The price is required."
+
+#: cacao_accounting/price_management.py
+msgid "La fecha inicial de vigencia no puede ser posterior a la fecha final."
+msgstr "The validity start date cannot be later than the end date."
+
+#: cacao_accounting/price_management.py
+msgid "El precio no conserva la precisión de ocho decimales al almacenarse."
+msgstr "The price does not preserve eight-decimal precision when stored."
+
+#: cacao_accounting/price_management.py
+msgid "La fila repite los mismos criterios de otra fila del archivo."
+msgstr "The row repeats the same criteria as another row in the file."
+
+#: cacao_accounting/price_management.py
+msgid "Existen varias tarifas con los mismos criterios; revise la lista antes de importar."
+msgstr "Several rates exist with the same criteria; review the list before importing."
+
+#: cacao_accounting/price_management.py
+msgid "La tarifa a actualizar ya no existe; genere una nueva previsualización."
+msgstr "The rate to update no longer exists; generate a new preview."
+
+#: cacao_accounting/price_management.py
+msgid "Acción de importación no reconocida."
+msgstr "Unrecognized import action."
+
+#: cacao_accounting/price_management.py
+msgid "No se pudo guardar la importación: tarifa duplicada."
+msgstr "The import could not be saved: duplicate rate."
+
+#: cacao_accounting/price_management.py
+msgid "No hay una importación de precios pendiente o la previsualización expiró."
+msgstr "There is no pending price import or the preview expired."
+
+#: cacao_accounting/price_management.py
+msgid "Los datos cambiaron desde la previsualización. Genere una nueva previsualización antes de aplicar."
+msgstr "Data changed since the preview. Generate a new preview before applying."
+
+#: cacao_accounting/price_management.py
+msgid "Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(error)s errores."
+msgstr "Import completed: %(created)s created, %(updated)s updated, %(unchanged)s unchanged, %(error)s errors."
+
+#: cacao_accounting/price_management.py
+msgid "Listas de precios de compra"
+msgstr "Purchase price lists"
+
+#: cacao_accounting/price_management.py
+msgid "Listas de precios de venta"
+msgstr "Sales price lists"
+
+#: cacao_accounting/admin/routes.py
+msgid "No se puede cambiar la compañía o moneda de una lista que ya tiene precios."
+msgstr "The company or currency of a price list with existing prices cannot be changed."
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Diagnóstico bancario"
+msgstr "Bank diagnostic"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Conciliación de compras"
+msgstr "Purchase reconciliation"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Línea de recepción de compra"
+msgstr "Purchase receipt line"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Asiento contable"
+msgstr "Journal entry"
+
+#: cacao_accounting/reportes/services.py
+msgid "Pago sin número"
+msgstr "Payment without a number"
+
+#: cacao_accounting/reportes/services.py
+msgid "Recepción sin número"
+msgstr "Receipt without a number"
+
+msgid "Aplicar a facturas"
+msgstr "Apply to invoices"
+
+msgid "Cargar facturas"
+msgstr "Load invoices"
+
+msgid "Cuenta de descuento"
+msgstr "Discount account"
+
+msgid "Debe indicar el tercero de la nota."
+msgstr "You must indicate the party for the note."
+
+msgid "Debe indicar la compañía de la nota."
+msgstr "You must indicate the company for the note."
+
+msgid "Debe indicar la fecha de contabilización."
+msgstr "You must indicate the posting date."
+
+msgid "Debe indicar un monto mayor que cero."
+msgstr "You must indicate an amount greater than zero."
+
+msgid "Descuento sobre compras"
+msgstr "Purchase discount"
+
+msgid "Descuento sobre ventas"
+msgstr "Sales discount"
+
+msgid "El documento no es una nota monetaria."
+msgstr "The document is not a monetary note."
+
+msgid "El monto aplicado a la factura no es válido."
+msgstr "The amount applied to the invoice is not valid."
+
+msgid "El monto aplicado excede el saldo disponible de la nota."
+msgstr "The applied amount exceeds the available balance of the note."
+
+msgid "El monto aplicado excede el saldo pendiente de la factura."
+msgstr "The applied amount exceeds the outstanding balance of the invoice."
+
+msgid "El monto aplicado no puede exceder el monto total de la nota."
+msgstr "The applied amount cannot exceed the total amount of the note."
+
+msgid "El monto de la nota monetaria debe ser mayor que cero."
+msgstr "The monetary note amount must be greater than zero."
+
+msgid "El monto indicado no es válido."
+msgstr "The indicated amount is not valid."
+
+msgid "El tipo de documento no corresponde a una nota monetaria."
+msgstr "The document type does not correspond to a monetary note."
+
+msgid "Facturas abiertas para aplicar la nota"
+msgstr "Open invoices to apply the note"
+
+msgid "Falta la cuenta contable del impuesto de la nota monetaria."
+msgstr "The accounting account for the monetary note tax is missing."
+
+msgid "Falta la cuenta de descuento configurada para la compañía."
+msgstr "The configured discount account for the company is missing."
+
+msgid "Impuesto de nota monetaria"
+msgstr "Monetary note tax"
+
+msgid "La compañía indicada no existe o está inactiva."
+msgstr "The indicated company does not exist or is inactive."
+
+msgid "La cuenta de descuento de la nota no es válida para la compañía."
+msgstr "The note discount account is not valid for the company."
+
+msgid "La cuenta de descuento debe estar activa, habilitada y ser una cuenta hoja."
+msgstr "The discount account must be active, enabled and a leaf account."
+
+msgid "La cuenta de descuento no pertenece a la compañía."
+msgstr "The discount account does not belong to the company."
+
+msgid "La factura indicada no existe o no corresponde a la compañía."
+msgstr "The indicated invoice does not exist or does not belong to the company."
+
+msgid "La factura no corresponde al tipo de tercero."
+msgstr "The invoice does not correspond to the party type."
+
+msgid "La factura seleccionada no existe."
+msgstr "The selected invoice does not exist."
+
+msgid "La factura seleccionada no pertenece al tercero de la nota."
+msgstr "The selected invoice does not belong to the note party."
+
+msgid "La factura seleccionada pertenece a otra compañía."
+msgstr "The selected invoice belongs to another company."
+
+msgid "La fecha de contabilización es inválida."
+msgstr "The posting date is invalid."
+
+msgid "La moneda seleccionada no existe o está inactiva."
+msgstr "The selected currency does not exist or is inactive."
+
+msgid "La nota monetaria debe estar aprobada para aplicarse."
+msgstr "The monetary note must be approved before it can be applied."
+
+msgid "La nota monetaria debe tener un monto mayor que cero."
+msgstr "The monetary note must have an amount greater than zero."
+
+msgid "La nota monetaria es obligatoria."
+msgstr "The monetary note is required."
+
+msgid "La nota monetaria no coincide con el tercero indicado."
+msgstr "The monetary note does not match the indicated party."
+
+msgid "La nota monetaria no corresponde al tipo de tercero."
+msgstr "The monetary note does not correspond to the party type."
+
+msgid "La nota monetaria no está aprobada en la compañía indicada."
+msgstr "The monetary note is not approved in the indicated company."
+
+msgid "La nota monetaria no existe o no es válida."
+msgstr "The monetary note does not exist or is not valid."
+
+msgid "La nota monetaria requiere un tercero."
+msgstr "The monetary note requires a party."
+
+msgid "La nota monetaria requiere una cuenta de descuento configurada."
+msgstr "The monetary note requires a configured discount account."
+
+msgid "La nota monetaria solo puede aplicarse a facturas."
+msgstr "The monetary note can only be applied to invoices."
+
+msgid "La nota requiere una moneda transaccional explícita."
+msgstr "The note requires an explicit transaction currency."
+
+msgid "La nota y la factura deben pertenecer a la misma compañía."
+msgstr "The note and invoice must belong to the same company."
+
+msgid "La nota y la factura deben pertenecer al mismo tercero."
+msgstr "The note and invoice must belong to the same party."
+
+msgid "La nota y la factura deben usar la misma moneda."
+msgstr "The note and invoice must use the same currency."
+
+msgid "Los impuestos se determinan al emitir la nota. La conciliación posterior solo aplica saldos."
+msgstr "Taxes are determined when issuing the note. Subsequent reconciliation only allocates balances."
+
+msgid "La nota ya está aplicada a esta factura."
+msgstr "The note is already applied to this invoice."
+
+msgid "Listado de notas de crédito monetarias de venta."
+msgstr "List of monetary sales credit notes."
+
+msgid "Listado de notas de débito monetarias de venta."
+msgstr "List of monetary sales debit notes."
+
+msgid "Los impuestos de la nota no pueden exceder el monto total."
+msgstr "The note taxes cannot exceed the total amount."
+
+msgid "Los impuestos de la nota superan el monto total del documento."
+msgstr "The note taxes exceed the document total amount."
+
+msgid "Monto total"
+msgstr "Total amount"
+
+msgid "Monto a aplicar"
+msgstr "Amount to apply"
+
+msgid "No hay facturas abiertas para el tercero y la moneda seleccionados. Puede guardar la nota abierta para aplicarla después en la conciliación."
+msgstr "There are no open invoices for the selected party and currency. You can save the note open to apply it later in reconciliation."
+
+msgid "No hay notas monetarias abiertas."
+msgstr "There are no open monetary notes."
+
+msgid "No hay una cuenta de descuento configurada para la compañía."
+msgstr "There is no discount account configured for the company."
+
+msgid "No se puede aplicar la misma factura dos veces en la conciliación."
+msgstr "The same invoice cannot be applied twice in the reconciliation."
+
+msgid "Nota"
+msgstr "Note"
+
+msgid "Nota monetaria aprobada y contabilizada."
+msgstr "Monetary note approved and posted."
+
+msgid "Nota monetaria creada correctamente."
+msgstr "Monetary note created successfully."
+
+msgid "Notas monetarias abiertas"
+msgstr "Open monetary notes"
+
+msgid "Documentos abiertos"
+msgstr "Open documents"
+
+msgid "Documentos abiertos para aplicar notas monetarias"
+msgstr "Open documents for applying monetary notes"
+
+msgid "Añadir factura"
+msgstr "Add invoice"
+
+msgid "No hay documentos abiertos para el tercero y la moneda seleccionados."
+msgstr "There are no open documents for the selected party and currency."
+
+msgid "La fecha de aplicación debe ser igual o posterior a la fecha de la nota y la factura seleccionadas."
+msgstr "The application date must be on or after the dates of the selected credit note and invoice."
+
+msgid "Pago o nota"
+msgstr "Payment or credit note"
+
+msgid "Notas monetarias abiertas para conciliación"
+msgstr "Open monetary notes for reconciliation"
+
+msgid "Registre el monto del ajuste monetario y opcionalmente aplíquelo a una o varias facturas. Si no selecciona facturas, la nota quedará abierta para conciliación posterior."
+msgstr "Enter the monetary adjustment amount and optionally apply it to one or more invoices. If you do not select invoices, the note will remain open for later reconciliation."
+
+msgid "Sin cuenta predeterminada configurada"
+msgstr "No default account configured"
+
+msgid "Solicite a Contabilidad configurar la cuenta predeterminada de descuento."
+msgstr "Ask Accounting to configure the default discount account."
+
+msgid "Solo se pueden aplicar notas monetarias a facturas aprobadas."
+msgstr "Monetary notes can only be applied to approved invoices."
+
+msgid "Solo un usuario con acceso a Contabilidad puede cambiar la cuenta de descuento."
+msgstr "Only a user with Accounting access can change the discount account."
+
+msgid "La configuración fiscal de la nota es inválida."
+msgstr "The note tax configuration is invalid."
+
+msgid "Impuestos de la nota independiente"
+msgstr "Independent note taxes"
+
+msgid "Sin factura asociada, indique los impuestos aplicables o deje la lista vacía. Con factura asociada se hereda su configuración fiscal."
+msgstr "Without an associated invoice, enter applicable taxes or leave the list empty. An associated invoice supplies its tax configuration."
+
+msgid "Solo se pueden compensar documentos de saldo contrario."
+msgstr "Only documents with opposite balances can be offset."
+
+msgid "Solo se pueden compensar documentos aprobados del mismo módulo."
+msgstr "Only posted documents in the same module can be offset."
+
+msgid "Cuenta de impuesto"
+msgstr "Tax account"
+
+msgid "La fecha de aplicación no puede ser anterior a los documentos."
+msgstr "The allocation date cannot precede the documents."
+
+msgid "La aplicación monetaria tiene metadatos inválidos."
+msgstr "The monetary allocation has invalid metadata."
+
+msgid "La aplicación monetaria no conserva el importe de cada moneda."
+msgstr "The monetary allocation does not retain each currency amount."
+
+msgid "La aplicación ya fue registrada."
+msgstr "The allocation has already been recorded."
+
+msgid "Factura de origen (opcional)"
+msgstr "Original invoice (optional)"
+
+msgid "La aplicación de notas solo permite vincular saldos existentes."
+msgstr "Note allocation only permits linking existing balances."
+
+msgid "La factura no conserva el detalle fiscal necesario para heredar sus impuestos."
+msgstr "The invoice lacks the tax detail required to inherit its taxes."
+
+msgid "La nota monetaria no conserva su detalle fiscal."
+msgstr "The monetary note lacks its tax detail."
+
+msgid "La factura requiere una moneda transaccional explícita."
+msgstr "The invoice requires an explicit transaction currency."
+
+msgid "El monto convertido debe ser mayor que cero."
+msgstr "The converted amount must be greater than zero."
+
+msgid "La moneda de la referencia requiere precisión decimal configurada."
+msgstr "The reference currency requires configured decimal precision."
+
+msgid "La diferencia de cambio no puede ser negativa."
+msgstr "The exchange difference cannot be negative."
+
+msgid "La forma de pago no es válida."
+msgstr "The payment method is invalid."
+
+msgid "El tercero seleccionado no está activo o no tiene el rol indicado."
+msgstr "The selected party is inactive or lacks the required role."
+
+msgid "El tercero no está habilitado para la compañía del pago."
+msgstr "The party is not enabled for the payment company."
+
+msgid "Las líneas cambiaron durante la importación; vuelva a intentarlo."
+msgstr "The lines changed during import; please try again."
+
+msgid "Las notas monetarias no se editan ni duplican con el formulario estándar."
+msgstr "Monetary notes cannot be edited or duplicated with the standard form."
+
+msgid "El monto de la nota no puede exceder el total de la factura origen."
+msgstr "The note amount cannot exceed the source invoice total."
+
+msgid ""
+"Al cambiar la UOM base, actualice el factor de conversión de '%(uom_code)s'; "
+"no puede reutilizar el factor anterior."
+msgstr ""
+"When changing the base UOM, update the conversion factor for "
+"'%(uom_code)s'; you cannot reuse the previous factor."
+
+msgid "En registro"
+msgstr "Posting"
+
+msgid "Vínculo de pago huérfano"
+msgstr "Orphan payment link"
+
+msgid "Pago sin asiento de banco"
+msgstr "Payment without bank journal entry"
+
+msgid "Pago sin partida bancaria"
+msgstr "Payment without bank transaction"
+
+msgid "Partida de conciliación huérfana"
+msgstr "Orphan reconciliation item"
+
+msgid "Partida de conciliación sin contexto cambiario"
+msgstr "Reconciliation item without currency context"
+
+msgid "0-7 días"
+msgstr "0-7 days"
+
+msgid "8-30 días"
+msgstr "8-30 days"
+
+msgid "31-90 días"
+msgstr "31-90 days"
+
+msgid "Vencido"
+msgstr "Overdue"
+
+msgid "Devolución de compra"
+msgstr "Purchase Return"
+
+msgid "El artículo registró documentos durante la edición; el cambio de UOM se ha descartado."
+msgstr "The item recorded documents while it was being edited; the UOM change has been discarded."

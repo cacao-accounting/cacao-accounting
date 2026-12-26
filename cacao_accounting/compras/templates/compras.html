@@ -33,6 +33,17 @@
     <h5><i class="bi bi-sliders"></i> {{ _("Configuración") }}</h5>
     <ul class="ca-module-links">
 
+      {% if can_manage_purchase_prices %}
+      <li>
+        <a href="{{ url_for('admin.lista_precios', kind='buying') }}">{{ _('Listas de precios de compra') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='configurar')) }}
+      </li>
+      {% else %}
+      <li class="ca-no-access">
+        <span>{{ _('Listas de precios de compra') }}</span>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='configurar', view_permission='configurar')) }}
+      </li>
+      {% endif %}
       {% if acceso.configurar %}
       <li>
         <a href="{{ url_for('compras.compras_proveedor_lista') }}">{{ _('Proveedores') }}</a>
@@ -101,11 +112,15 @@
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
+        <a href="{{ url_for('compras.compras_factura_compra_nota_credito_lista') }}">{{ _('Notas de Crédito') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
         <a href="{{ url_for('compras.compras_factura_compra_nota_debito_lista') }}">{{ _('Notas de Débito') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
-        <a href="{{ url_for('compras.compras_factura_compra_nota_credito_lista') }}">{{ _('Notas de Crédito y Devoluciones') }}</a>
+        <a href="{{ url_for('compras.compras_factura_compra_devolucion_lista') }}">{{ _('Devoluciones') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>

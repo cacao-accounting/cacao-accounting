@@ -4,18 +4,17 @@
 """Modulo administrativo."""
 
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, session, url_for
 
 from flask_login import current_user, login_required
 
 from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.auth import helpers, proteger_passwd
-from cacao_accounting.auth.permisos import Permisos
-from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
 from cacao_accounting.auth.forms import (
     RoleForm,
@@ -140,7 +139,22 @@ from cacao_accounting.admin.session_security_service import (
     smtp_is_configured,
 )
 from cacao_accounting.runtime_mode import is_desktop_mode
-from cacao_accounting.ventas.services import is_sales_price_editor
+from cacao_accounting.pricing_access import (
+    can_access_price_list_company,
+    user_can_edit_price_list,
+    user_can_manage_price_lists,
+)
+from cacao_accounting.price_management import (
+    PriceImportError,
+    apply_price_import,
+    build_price_export,
+    clear_preview_upload,
+    export_price_rows,
+    load_preview_upload,
+    lock_price_list,
+    preview_price_import,
+    save_preview_upload,
+)
 
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
@@ -174,8 +188,8 @@ ADMIN_CONFIG_CONCILIACION_VENTAS = "admin.config_conciliacion_ventas"
 
 
 def _require_price_list_editor() -> None:
-    """Allow catalog maintenance only to system admins and sales managers."""
-    if not current_user.is_authenticated or not is_sales_price_editor(str(current_user.id)):
+    """Allow catalog maintenance to admins and active sales/purchasing managers."""
+    if not current_user.is_authenticated or not user_can_manage_price_lists():
         abort(403)
 
 
@@ -200,23 +214,12 @@ def _can_access_price_list_company(price_list: PriceList) -> bool:
     La autorización de escritura la exige `_require_price_list_editor`; esta
     guarda solo resuelve el alcance por compañía de una lista concreta.
     """
-    if not price_list.company:
-        return False
-    permissions = Permisos(modulo=obtener_id_modulo_por_nombre("sales"), usuario=current_user.id)
-    # #1828: la clasificación admin no sustituye la concesión de compañía en
-    # Cloud; Desktop conserva su bypass de compañía única.
-    if current_user.classification == "admin":
-        if is_desktop_mode():
-            return True
-        return bool(permissions.tiene_acceso_compania(price_list.company))
-    # #2011: la pertenencia a la compañía no sustituye un rol de ventas
-    # vigente; una asignación revocada no conserva la gestión de precios.
-    return bool(permissions.consultar and permissions.tiene_acceso_compania(price_list.company))
+    return can_access_price_list_company(price_list)
 
 
 def _require_price_list_company_access(price_list: PriceList) -> None:
-    """Forbid sales managers from changing a list outside their companies."""
-    if not _can_access_price_list_company(price_list):
+    """Exige permiso de edición y compañía sobre la lista concreta."""
+    if not user_can_edit_price_list(price_list):
         abort(403)
 
 
@@ -1174,6 +1177,91 @@ def desactivar_regla_mapeo_libros(rule_id: str):
     return redirect(url_for("admin.lista_reglas_mapeo_libros"))
 
 
+def _crear_lista_precio_desde_form():
+    """Crea una lista de precios desde el modal y responde con redirección."""
+    company = request.form.get("company") or None
+    currency = request.form.get("currency") or None
+    if error := _price_list_reference_error(company, currency):
+        flash(error, "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    price_list = PriceList(
+        name=request.form.get("name") or "",
+        currency=currency,
+        company=company,
+        is_buying=bool(request.form.get("is_buying")),
+        is_selling=request.form.get("is_selling") is not None,
+        is_default=bool(request.form.get("is_default")),
+        is_active=request.form.get("is_active") is not None,
+    )
+    _require_price_list_company_access(price_list)
+    if price_list.is_default and not price_list.is_active:
+        flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    if price_list.is_default and price_list.is_selling:
+        from cacao_accounting.default_scope import lock_default_scope
+
+        # Serializa la sustitución de la lista predeterminada por compañía.
+        lock_default_scope("price_list_default", company, "selling")
+    database.session.add(price_list)
+    database.session.flush()
+    if price_list.is_default and price_list.is_selling:
+        _aplicar_lista_predeterminada_venta(price_list)
+    database.session.commit()
+    flash(_("Lista de precios creada correctamente."), "success")
+    return redirect(url_for(ADMIN_LISTA_PRECIOS))
+
+
+def _aplicar_lista_predeterminada_venta(price_list: PriceList) -> None:
+    """Desmarca otras predeterminadas y propaga tarifas estándar positivas."""
+    database.session.execute(
+        database.update(PriceList)
+        .where(PriceList.id != price_list.id, PriceList.company == price_list.company, PriceList.is_selling.is_(True))
+        .values(is_default=False)
+    )
+    for item in database.session.execute(
+        database.select(Item).where(
+            Item.is_active.is_(True),
+            Item.is_sale_item.is_(True),
+            Item.standard_rate.is_not(None),
+            # Una tarifa legacy negativa no puede convertirse en precio utilizable (#1741).
+            Item.standard_rate >= 0,
+        )
+    ).scalars():
+        database.session.add(
+            ItemPrice(
+                item_code=item.code,
+                price_list_id=price_list.id,
+                uom=item.sale_uom or item.default_uom,
+                price=item.standard_rate,
+            )
+        )
+
+
+def _listado_listas_precio() -> tuple[list[PriceList], int, int, int]:
+    """Filtra, ordena y pagina las listas que el usuario puede gestionar."""
+    price_lists = _editable_price_lists()
+    search = (request.args.get("search") or "").strip().lower()
+    kind = (request.args.get("kind") or "").strip().lower()
+    company_filter = (request.args.get("company") or "").strip()
+    if kind == "selling":
+        price_lists = [price_list for price_list in price_lists if price_list.is_selling]
+    elif kind == "buying":
+        price_lists = [price_list for price_list in price_lists if price_list.is_buying]
+    if company_filter:
+        price_lists = [price_list for price_list in price_lists if price_list.company == company_filter]
+    if search:
+        price_lists = [
+            price_list
+            for price_list in price_lists
+            if search in f"{price_list.name or ''} {price_list.company or ''} {price_list.currency or ''}".lower()
+        ]
+    page = max(request.args.get("page", 1, type=int) or 1, 1)
+    per_page = 20
+    total = len(price_lists)
+    total_pages = max((total + per_page - 1) // per_page, 1)
+    return price_lists[(page - 1) * per_page : page * per_page], page, total, total_pages
+
+
 @admin.route("/settings/price-lists", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -1181,66 +1269,82 @@ def lista_precios():
     """Administra listas de precios."""
     _require_price_list_editor()
     if request.method == "POST":
-        company = request.form.get("company") or None
-        currency = request.form.get("currency") or None
-        if error := _price_list_reference_error(company, currency):
-            flash(error, "danger")
-            return redirect(url_for(ADMIN_LISTA_PRECIOS))
-        price_list = PriceList(
-            name=request.form.get("name") or "",
-            currency=currency,
-            company=company,
-            is_buying=bool(request.form.get("is_buying")),
-            is_selling=request.form.get("is_selling") is not None,
-            is_default=bool(request.form.get("is_default")),
-            is_active=request.form.get("is_active") is not None,
-        )
-        _require_price_list_company_access(price_list)
-        if price_list.is_default and not price_list.is_active:
-            flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
-            return redirect(url_for(ADMIN_LISTA_PRECIOS))
-        if price_list.is_default and price_list.is_selling:
-            from cacao_accounting.default_scope import lock_default_scope
+        return _crear_lista_precio_desde_form()
+    price_lists, page, total, total_pages = _listado_listas_precio()
+    return render_template(
+        "admin/price_lists.html",
+        price_lists=price_lists,
+        titulo=_("Listas de Precios"),
+        page=page,
+        total=total,
+        total_pages=total_pages,
+    )
 
-            # Serializa la sustitución de la lista predeterminada por compañía.
-            # Sin el lock, dos altas concurrentes pueden desmarcarse entre sí
-            # sobre snapshots distintos y dejar dos predeterminadas activas.
-            lock_default_scope("price_list_default", company, "selling")
-        database.session.add(price_list)
-        database.session.flush()
-        if price_list.is_default and price_list.is_selling:
-            database.session.execute(
-                database.update(PriceList)
-                .where(PriceList.id != price_list.id, PriceList.company == price_list.company, PriceList.is_selling.is_(True))
-                .values(is_default=False)
-            )
-            for item in database.session.execute(
-                database.select(Item).where(
-                    Item.is_active.is_(True),
-                    Item.is_sale_item.is_(True),
-                    Item.standard_rate.is_not(None),
-                    # Una tarifa legacy negativa no puede convertirse en precio
-                    # utilizable de la lista (#1741).
-                    Item.standard_rate >= 0,
-                )
-            ).scalars():
-                database.session.add(
-                    ItemPrice(
-                        item_code=item.code,
-                        price_list_id=price_list.id,
-                        uom=item.sale_uom or item.default_uom,
-                        price=item.standard_rate,
-                    )
-                )
-        database.session.commit()
-        flash(_("Lista de precios creada correctamente."), "success")
+
+@admin.route("/settings/price-lists/<price_list_id>", methods=["POST"])
+@login_required
+@modulo_activo("admin")
+def actualizar_lista_precio(price_list_id: str):
+    """Actualiza una lista de precios existente desde el modal estándar."""
+    _require_price_list_editor()
+    price_list = database.session.get(PriceList, price_list_id)
+    if price_list is None:
+        abort(404)
+    _require_price_list_company_access(price_list)
+    _lock_item_price_list(price_list.id)
+    database.session.expire(price_list)
+    price_list = database.session.get(PriceList, price_list_id)
+    if price_list is None:
+        abort(404)
+    _require_price_list_company_access(price_list)
+    company = (request.form.get("company") or "").strip() or None
+    currency = (request.form.get("currency") or "").strip() or None
+    if error := _price_list_reference_error(company, currency):
+        flash(error, "danger")
         return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    price_lists = [
-        price_list
-        for price_list in database.session.execute(database.select(PriceList).order_by(PriceList.name)).scalars().all()
-        if _can_access_price_list_company(price_list)
-    ]
-    return render_template("admin/price_lists.html", price_lists=price_lists, titulo=_("Listas de Precios"))
+    name = (request.form.get("edit_name") or request.form.get("name") or price_list.name or "").strip()
+    if not name:
+        flash(_("El nombre de la lista de precios es obligatorio."), "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    candidate = SimpleNamespace(
+        company=company,
+        is_buying=request.form.get("is_buying") is not None,
+        is_selling=request.form.get("is_selling") is not None,
+        is_default=request.form.get("is_default") is not None,
+        is_active=request.form.get("is_active") is not None,
+    )
+    if not user_can_edit_price_list(candidate):  # type: ignore[arg-type]
+        abort(403)
+    if candidate.is_default and not candidate.is_active:
+        flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    if company != price_list.company or currency != price_list.currency:
+        has_prices = database.session.execute(
+            database.select(ItemPrice.id).filter_by(price_list_id=price_list.id).limit(1)
+        ).scalar_one_or_none()
+        if has_prices:
+            flash(_("No se puede cambiar la compañía o moneda de una lista que ya tiene precios."), "danger")
+            return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    if candidate.is_default and candidate.is_selling:
+        from cacao_accounting.default_scope import lock_default_scope
+
+        lock_default_scope("price_list_default", company, "selling")
+    price_list.name = name
+    price_list.company = company
+    price_list.currency = currency
+    price_list.is_buying = candidate.is_buying
+    price_list.is_selling = candidate.is_selling
+    price_list.is_default = candidate.is_default
+    price_list.is_active = candidate.is_active
+    if candidate.is_default and candidate.is_selling:
+        database.session.execute(
+            database.update(PriceList)
+            .where(PriceList.id != price_list.id, PriceList.company == company, PriceList.is_selling.is_(True))
+            .values(is_default=False)
+        )
+    database.session.commit()
+    flash(_("Lista de precios actualizada correctamente."), "success")
+    return redirect(url_for(ADMIN_LISTA_PRECIOS))
 
 
 def _optional_non_negative_int(raw: str, label: str) -> int | None:
@@ -1381,12 +1485,7 @@ def _item_price_criteria_match(candidate: Any, min_qty: Any, valid_from: Any, va
 
 def _lock_item_price_list(price_list_id: str) -> None:
     """Serializa la validación y escritura de tarifas de una misma lista."""
-    if database.session.get_bind().dialect.name == "sqlite":
-        connection = database.session.connection()
-        raw_connection = getattr(connection.connection, "driver_connection", None)
-        if raw_connection is not None and not raw_connection.in_transaction:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-    database.session.execute(database.select(PriceList.id).filter_by(id=price_list_id).with_for_update()).scalar_one_or_none()
+    lock_price_list(price_list_id)
 
 
 def _duplicate_item_price_error(
@@ -1413,6 +1512,123 @@ def _duplicate_item_price_error(
     return None
 
 
+def _crear_precio_item_desde_form():
+    """Crea una tarifa de catálogo desde el modal estándar."""
+    price_list = database.session.get(PriceList, request.form.get("price_list_id") or "")
+    if not price_list:
+        abort(404)
+    _require_price_list_company_access(price_list)
+    try:
+        price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
+        min_qty = _decimal_form("min_qty", "0", max_fractional_digits=9)
+        valid_from = _date_form("valid_from")
+        valid_upto = _date_form("valid_upto")
+    except ValueError as exc:
+        flash(_(str(exc)), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    if not price_value.is_finite():
+        flash(_("El precio debe ser finito."), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    item_code = request.form.get("item_code") or ""
+    uom = request.form.get("uom") or None
+    reference_error = _validated_item_price_references(item_code, uom)
+    if reference_error:
+        flash(reference_error, "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    # SQLite reserva el turno de escritura; PostgreSQL bloquea la lista.
+    _lock_item_price_list(price_list.id)
+    duplicate_error = _duplicate_item_price_error(
+        request.form.get("price_list_id") or "", item_code, uom, min_qty, valid_from, valid_upto
+    )
+    if duplicate_error:
+        database.session.rollback()
+        flash(duplicate_error, "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    item_price = ItemPrice(
+        item_code=item_code,
+        price_list_id=request.form.get("price_list_id") or "",
+        uom=uom,
+        price=price_value,
+        min_qty=min_qty,
+        valid_from=valid_from,
+        valid_upto=valid_upto,
+    )
+    database.session.add(item_price)
+    try:
+        database.session.commit()
+    except IntegrityError:
+        database.session.rollback()
+        flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    flash(_("Precio de item creado correctamente."), "success")
+    return redirect(url_for(ADMIN_PRECIOS_ITEM))
+
+
+def _precios_item_query(allowed_list_ids: set[str]) -> Any:
+    """Construye la consulta filtrada de tarifas visibles."""
+    query = (
+        database.select(ItemPrice)
+        .join(PriceList, PriceList.id == ItemPrice.price_list_id)
+        .order_by(ItemPrice.item_code, PriceList.name)
+    )
+    query = query.where(ItemPrice.price_list_id.in_(allowed_list_ids)) if allowed_list_ids else query.where(database.false())
+    requested_list = (request.args.get("price_list_id") or "").strip()
+    if requested_list:
+        query = query.where(ItemPrice.price_list_id == requested_list)
+    search = (request.args.get("search") or "").strip()
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(
+            database.or_(
+                ItemPrice.item_code.ilike(pattern),
+                ItemPrice.uom.ilike(pattern),
+                PriceList.name.ilike(pattern),
+            )
+        )
+    company_filter = (request.args.get("company") or "").strip()
+    if company_filter:
+        query = query.where(PriceList.company == company_filter)
+    kind = (request.args.get("kind") or "").strip().lower()
+    if kind == "selling":
+        query = query.where(PriceList.is_selling.is_(True))
+    elif kind == "buying":
+        query = query.where(PriceList.is_buying.is_(True))
+    return query
+
+
+def _listar_precios_item_context() -> dict[str, Any]:
+    """Prepara listas, filtros, nombres y paginación de la pantalla de precios."""
+    editable_lists = _editable_price_lists()
+    price_lists = [price_list for price_list in editable_lists if price_list.is_active]
+    allowed_list_ids = {price_list.id for price_list in editable_lists}
+    requested_list = (request.args.get("price_list_id") or "").strip()
+    if requested_list and requested_list not in allowed_list_ids:
+        abort(403)
+    consulta = database.paginate(
+        _precios_item_query(allowed_list_ids),
+        page=max(request.args.get("page", 1, type=int) or 1, 1),
+        max_per_page=20,
+        count=True,
+    )
+    page_item_codes = {item_price.item_code for item_price in consulta.items}
+    item_names = (
+        {
+            item.code: item.name
+            for item in database.session.execute(database.select(Item).where(Item.code.in_(page_item_codes))).scalars()
+        }
+        if page_item_codes
+        else {}
+    )
+    return {
+        "item_prices": consulta.items,
+        "consulta": consulta,
+        "price_lists": price_lists,
+        "item_names": item_names,
+        "list_names": {price_list.id: price_list.name for price_list in editable_lists},
+        "list_currencies": {price_list.id: price_list.currency or "" for price_list in editable_lists},
+    }
+
+
 @admin.route("/settings/item-prices", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -1420,73 +1636,123 @@ def precios_item():
     """Administra precios por item."""
     _require_price_list_editor()
     if request.method == "POST":
-        price_list = database.session.get(PriceList, request.form.get("price_list_id") or "")
-        if not price_list:
-            abort(404)
-        _require_price_list_company_access(price_list)
-        try:
-            price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
-            min_qty = _decimal_form("min_qty", "0", max_fractional_digits=9)
-            valid_from = _date_form("valid_from")
-            valid_upto = _date_form("valid_upto")
-        except ValueError as exc:
-            flash(_(str(exc)), "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        if not price_value.is_finite():
-            flash(_("El precio debe ser finito."), "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        item_code = request.form.get("item_code") or ""
-        uom = request.form.get("uom") or None
-        reference_error = _validated_item_price_references(item_code, uom)
-        if reference_error:
-            flash(reference_error, "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        # SQLite reserva el turno de escritura; PostgreSQL bloquea la lista.
-        # La consulta de duplicados es corriente para releer tras adquirir el lock.
-        _lock_item_price_list(price_list.id)
-        duplicate_error = _duplicate_item_price_error(
-            request.form.get("price_list_id") or "", item_code, uom, min_qty, valid_from, valid_upto
-        )
-        if duplicate_error:
-            database.session.rollback()
-            flash(duplicate_error, "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        item_price = ItemPrice(
-            item_code=item_code,
-            price_list_id=request.form.get("price_list_id") or "",
-            uom=uom,
-            price=price_value,
-            min_qty=min_qty,
-            valid_from=valid_from,
-            valid_upto=valid_upto,
-        )
-        database.session.add(item_price)
-        try:
-            database.session.commit()
-        except IntegrityError:
-            database.session.rollback()
-            flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
-        flash(_("Precio de item creado correctamente."), "success")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
-    price_lists = [
+        return _crear_precio_item_desde_form()
+    return render_template("admin/item_prices.html", **_listar_precios_item_context(), titulo=_("Precios por Item"))
+
+
+def _editable_price_lists() -> list[PriceList]:
+    """Lista las listas de precios que el usuario actual puede editar."""
+    return [
         price_list
-        for price_list in database.session.execute(
-            database.select(PriceList).filter_by(is_active=True).order_by(PriceList.name)
-        )
-        .scalars()
-        .all()
-        if _can_access_price_list_company(price_list)
+        for price_list in database.session.execute(database.select(PriceList).order_by(PriceList.name)).scalars().all()
+        if user_can_edit_price_list(price_list)
     ]
-    allowed_list_ids = {price_list.id for price_list in price_lists}
-    item_prices = [
-        item_price
-        for item_price in database.session.execute(database.select(ItemPrice).order_by(ItemPrice.item_code)).scalars().all()
-        if item_price.price_list_id in allowed_list_ids
-    ]
+
+
+def _filtered_export_price_lists() -> list[PriceList]:
+    """Aplica los filtros de la pantalla a las listas exportables."""
+    price_lists = _editable_price_lists()
+    requested_list = (request.args.get("price_list_id") or "").strip()
+    if requested_list and requested_list not in {price_list.id for price_list in price_lists}:
+        abort(403)
+    if requested_list:
+        price_lists = [price_list for price_list in price_lists if price_list.id == requested_list]
+    company_filter = (request.args.get("company") or "").strip()
+    if company_filter:
+        price_lists = [price_list for price_list in price_lists if price_list.company == company_filter]
+    kind = (request.args.get("kind") or "").strip().lower()
+    if kind == "selling":
+        price_lists = [price_list for price_list in price_lists if price_list.is_selling]
+    elif kind == "buying":
+        price_lists = [price_list for price_list in price_lists if price_list.is_buying]
+    return price_lists
+
+
+@admin.route("/settings/item-prices/export")
+@login_required
+@modulo_activo("admin")
+def exportar_precios():
+    """Descarga la plantilla de precios filtrada para edición masiva."""
+    _require_price_list_editor()
+    rows = export_price_rows(_filtered_export_price_lists(), request.args.get("search"))
+    export_format = (request.args.get("format") or "xlsx").strip().lower()
+    try:
+        content, mimetype, filename = build_price_export(rows, export_format)
+    except PriceImportError as exc:
+        abort(400, description=str(exc))
+    return send_file(BytesIO(content), mimetype=mimetype, as_attachment=True, download_name=filename)
+
+
+@admin.route("/settings/item-prices/import/preview", methods=["POST"])
+@login_required
+@modulo_activo("admin")
+def previsualizar_importacion_precios():
+    """Valida y previsualiza una carga masiva sin escribir en la base."""
+    _require_price_list_editor()
+    archivo = request.files.get("file")
+    if not archivo or not archivo.filename:
+        flash(_("Debe seleccionar un archivo."), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    content = archivo.read()
+    editable_ids = {price_list.id for price_list in _editable_price_lists()}
+    try:
+        preview = preview_price_import(archivo.filename, content, editable_ids)
+        _token, info = save_preview_upload(archivo.filename, content, session)
+    except PriceImportError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    info["fingerprint"] = preview["fingerprint"]
+    session["price_import_preview"] = info
     return render_template(
-        "admin/item_prices.html", item_prices=item_prices, price_lists=price_lists, titulo=_("Precios por Item")
+        "admin/price_import_preview.html",
+        titulo=_("Previsualizar importación de precios"),
+        preview=preview,
+        filename=archivo.filename,
     )
+
+
+@admin.route("/settings/item-prices/import/confirm", methods=["POST"])
+@login_required
+@modulo_activo("admin")
+def confirmar_importacion_precios():
+    """Aplica la importación previsualizada si los datos no cambiaron."""
+    _require_price_list_editor()
+    pending = session.get("price_import_preview") or {}
+    uploaded = load_preview_upload(session)
+    if not uploaded:
+        flash(_("No hay una importación de precios pendiente o la previsualización expiró."), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    _token, filename, content = uploaded
+    editable_ids = {price_list.id for price_list in _editable_price_lists()}
+    try:
+        fresh = preview_price_import(filename, content, editable_ids)
+        if fresh["fingerprint"] != pending.get("fingerprint"):
+            clear_preview_upload(session)
+            flash(
+                _("Los datos cambiaron desde la previsualización. Genere una nueva previsualización antes de aplicar."),
+                "danger",
+            )
+            return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        result = apply_price_import(fresh)
+    except PriceImportError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    clear_preview_upload(session)
+    flash(
+        _("Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(error)s errores.")
+        % result,
+        "success" if result["error"] == 0 else "warning",
+    )
+    return redirect(url_for(ADMIN_PRECIOS_ITEM))
+
+
+def _item_price_redirect_target(item_code: str) -> str:
+    """Devuelve al detalle del articulo cuando el formulario proviene de alli."""
+    item_detail_url = url_for("inventario.inventario_articulo", item_id=item_code)
+    requested_target = (request.form.get("return_url") or "").strip()
+    if requested_target == item_detail_url:
+        return item_detail_url
+    return url_for(ADMIN_PRECIOS_ITEM)
 
 
 @admin.route("/settings/item-prices/<item_price_id>", methods=["POST"])
@@ -1498,6 +1764,7 @@ def actualizar_precio_item(item_price_id: str):
     item_price = database.session.get(ItemPrice, item_price_id)
     if not item_price:
         abort(404)
+    return_target = _item_price_redirect_target(item_price.item_code)
     price_list = database.session.get(PriceList, item_price.price_list_id)
     if not price_list:
         abort(404)
@@ -1517,27 +1784,27 @@ def actualizar_precio_item(item_price_id: str):
     reference_error = _validated_item_price_references(item_price.item_code, item_price.uom)
     if reference_error:
         flash(reference_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     try:
         price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
     except ValueError as exc:
         flash(_(str(exc)), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     if not price_value.is_finite():
         flash(_("El precio debe ser finito."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     expected_price = request.form.get("expected_price")
     if not expected_price or not expected_price.strip():
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     try:
         expected = Decimal(expected_price)
     except (InvalidOperation, ValueError):
         flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     if not expected.is_finite() or expected != item_price.price:
         flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     duplicate_error = _duplicate_item_price_error(
         item_price.price_list_id,
         item_price.item_code,
@@ -1550,7 +1817,7 @@ def actualizar_precio_item(item_price_id: str):
     if duplicate_error:
         database.session.rollback()
         flash(duplicate_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     # Transición atómica por versión: en SQLite FOR UPDATE no bloquea la fila y
     # dos POST con el mismo expected_price podrían perder una actualización.
     # El motor puede no informar filas encontradas cuando el UPDATE no cambia
@@ -1564,15 +1831,15 @@ def actualizar_precio_item(item_price_id: str):
         if getattr(updated, "rowcount", 0) != 1:
             database.session.rollback()
             flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-            return redirect(url_for(ADMIN_PRECIOS_ITEM))
+            return redirect(return_target)
     try:
         database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
+        return redirect(return_target)
     flash(_("Precio de item actualizado correctamente."), "success")
-    return redirect(url_for(ADMIN_PRECIOS_ITEM))
+    return redirect(return_target)
 
 
 def _matching_config_form_is_complete(model: str) -> bool:
