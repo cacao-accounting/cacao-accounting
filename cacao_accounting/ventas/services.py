@@ -4228,7 +4228,7 @@ def _cancel_linked_delivery_note(
             relation.status = "reverted"
             relation.reversed_at = utcnow()
             relation.reversal_reason = "invoice_cancelled"
-        database.session.flush()
+            database.session.flush()
     with approved_child_execution(invoice, dn, "delivery_note"):
         cancel_document(
             dn,

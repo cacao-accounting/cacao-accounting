@@ -280,9 +280,11 @@ class DocBase(BaseTabla):
     # identificable por tabla. Las subclases
     # con __table_args__ propio repiten este mismo CHECK porque el de un
     # mixin no se fusiona con el de la subclase.
+    # SQLAlchemy invokes this directive with the mapped subclass, not an instance.
     @declared_attr.directive
-    def __table_args__(cls) -> tuple[Any, ...]:
+    def __table_args__(cls) -> tuple[Any, ...]:  # pylint: disable=no-self-argument
         """Declara el CHECK de vocabulario con un nombre único por tabla."""
+        # pylint: disable-next=no-member
         return (database.CheckConstraint("docstatus IN (0, 1, 2)", name=f"ck_{cls.__tablename__}_docstatus_vocab"),)
 
     docstatus = database.Column(database.Integer(), default=0, nullable=False, index=True)
