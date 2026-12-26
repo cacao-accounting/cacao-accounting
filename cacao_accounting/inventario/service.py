@@ -1103,10 +1103,9 @@ def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
 def _resolved_item_operational_uoms(item: Item, params: ItemParams) -> tuple[str, str]:
     """Resuelve las UOM operativas al editar, corrigiendo el primer ingreso.
 
-    Cuando un artículo recién creado cambia su UOM base sin tener movimientos,
-    las UOM de compra y venta que heredaron la base anterior deben acompañar a
-    la nueva base. Si ya existen uso o una UOM operativa explícita distinta, la
-    regla de conversiones vigente sigue siendo la autoridad.
+    Las UOM operativas que heredaron la base anterior acompañan el cambio
+    cuando aún no existen documentos ni movimientos. Las UOM distintas
+    configuradas explícitamente se conservan y requieren su conversión.
     """
     purchase_uom, sale_uom = _resolved_operational_uoms(params)
     if item.default_uom == params.default_uom or _item_has_records(item.code):

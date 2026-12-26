@@ -61,6 +61,7 @@ def item_uom_scenario():
                 ),
                 UOM(code="EA", name="Unidad", is_active=True),
                 UOM(code="BOX", name="Caja", is_active=True),
+                UOM(code="HALF", name="Media caja", is_active=True),
             ]
         )
         database.session.commit()
@@ -138,24 +139,31 @@ def test_creacion_completa_uom_operativas_ausentes_con_base(item_uom_scenario):
         assert persisted_item.sale_uom == "EA"
 
 
-def test_primer_ingreso_actualiza_uom_base_y_operativas_sin_movimientos(item_uom_scenario):
-    """#2832: un artículo recién creado corrige su UOM base y arrastra compra/venta."""
+def test_primer_ingreso_conserva_uom_operativa_explicita_al_cambiar_base(item_uom_scenario):
+    """#2832: una UOM comercial explícita requiere conversión contra la nueva base."""
     with item_uom_scenario.app_context():
-        item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
+        item = create_item_with_uoms(
+            _params(
+                purchase_uom="HALF",
+                sale_uom="HALF",
+                uom_rows=[ItemUOMRow(uom_code="HALF", conversion_factor=Decimal("0.5"))],
+            )
+        )
         item_code = item.code
         database.session.commit()
 
-        update_item_with_uoms(
-            item_code,
-            _params(default_uom="BOX", purchase_uom="EA", sale_uom="EA"),
-        )
-        database.session.commit()
+        with pytest.raises(InventoryServiceError, match="requiere una conversión configurada"):
+            update_item_with_uoms(
+                item_code,
+                _params(default_uom="BOX", purchase_uom="HALF", sale_uom="HALF", uom_rows=[]),
+            )
+        database.session.rollback()
 
         persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
-        assert persisted_item.default_uom == "BOX"
-        assert persisted_item.purchase_uom == "BOX"
-        assert persisted_item.sale_uom == "BOX"
-        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is None
+        assert persisted_item.default_uom == "EA"
+        assert persisted_item.purchase_uom == "HALF"
+        assert persisted_item.sale_uom == "HALF"
+        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is not None
 
 
 def test_uom_base_con_movimiento_sigue_exigiendo_conversion(item_uom_scenario):
