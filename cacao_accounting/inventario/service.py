@@ -759,6 +759,8 @@ def update_item_with_uoms(
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
     validate_item_uom_policy(params, item=item)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
+    if item.default_uom != params.default_uom:
+        _reject_reused_uom_conversions_on_base_change(item, resolved_uom_rows)
     resolved_purchase_uom, resolved_sale_uom = _resolved_item_operational_uoms(item, params)
     validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     validate_default_warehouse(params.default_warehouse_id, action="editar")
@@ -1088,6 +1090,29 @@ def validate_item_uom_rows(default_uom: str, rows: list[ItemUOMRow]) -> None:
             raise InventoryServiceError(_("La UOM '%(uom_code)s' no existe.") % {"uom_code": row.uom_code})
         _positive_uom_factor(row.conversion_factor)
         seen.add(row.uom_code)
+
+
+def _reject_reused_uom_conversions_on_base_change(item: Item, rows: list[ItemUOMRow]) -> None:
+    """Impide reinterpretar conversiones existentes al cambiar la UOM base.
+
+    El formulario reenvía las conversiones precargadas. Reutilizar el mismo
+    factor contra una base distinta cambiaría silenciosamente su significado;
+    el usuario debe actualizar explícitamente el factor o retirar la conversión.
+    """
+    proposed = {
+        row.uom_code: Decimal(str(row.conversion_factor)) for row in rows if row.uom_code and row.conversion_factor is not None
+    }
+    existing = database.session.execute(select(ItemUOMConversion).filter_by(item_code=item.code)).scalars().all()
+    for conversion in existing:
+        factor = proposed.get(conversion.from_uom)
+        if factor is not None and factor == Decimal(str(conversion.conversion_factor)):
+            raise InventoryServiceError(
+                _(
+                    "Al cambiar la UOM base, actualice el factor de conversión de '%(uom_code)s'; "
+                    "no puede reutilizar el factor anterior."
+                )
+                % {"uom_code": conversion.from_uom}
+            )
 
 
 def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:

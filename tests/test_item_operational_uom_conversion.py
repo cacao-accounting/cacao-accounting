@@ -166,6 +166,62 @@ def test_primer_ingreso_conserva_uom_operativa_explicita_al_cambiar_base(item_uo
         assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is not None
 
 
+def test_cambio_base_rechaza_reutilizar_conversion_existente(item_uom_scenario):
+    """#2832: mudar la base no puede reinterpretar el factor ya configurado."""
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(
+            _params(
+                purchase_uom=None,
+                sale_uom=None,
+                uom_rows=[ItemUOMRow(uom_code="HALF", conversion_factor=Decimal("0.5"))],
+            )
+        )
+        item_code = item.code
+        database.session.commit()
+
+        with pytest.raises(InventoryServiceError, match="actualice el factor de conversión"):
+            update_item_with_uoms(
+                item_code,
+                _params(
+                    default_uom="BOX",
+                    purchase_uom=None,
+                    sale_uom=None,
+                    uom_rows=[ItemUOMRow(uom_code="HALF", conversion_factor=Decimal("0.5"))],
+                ),
+            )
+        database.session.rollback()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        conversion = database.session.execute(
+            database.select(ItemUOMConversion).filter_by(item_code=item_code, from_uom="HALF")
+        ).scalar_one()
+        assert persisted_item.default_uom == "EA"
+        assert persisted_item.purchase_uom == "EA"
+        assert conversion.to_uom == "EA"
+        assert conversion.conversion_factor == Decimal("0.5")
+
+        update_item_with_uoms(
+            item_code,
+            _params(
+                default_uom="BOX",
+                purchase_uom=None,
+                sale_uom=None,
+                uom_rows=[ItemUOMRow(uom_code="HALF", conversion_factor=Decimal("2"))],
+            ),
+        )
+        database.session.commit()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        conversion = database.session.execute(
+            database.select(ItemUOMConversion).filter_by(item_code=item_code, from_uom="HALF")
+        ).scalar_one()
+        assert persisted_item.default_uom == "BOX"
+        assert persisted_item.purchase_uom == "BOX"
+        assert persisted_item.sale_uom == "BOX"
+        assert conversion.to_uom == "BOX"
+        assert conversion.conversion_factor == Decimal("2")
+
+
 def test_uom_base_con_movimiento_sigue_exigiendo_conversion(item_uom_scenario):
     """#2832: si el artículo ya tiene movimiento, no se cambia la base sobre la marcha."""
     from datetime import date
