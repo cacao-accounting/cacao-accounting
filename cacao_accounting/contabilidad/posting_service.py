@@ -73,6 +73,7 @@ from cacao_accounting.warehouse_accounting import (
 from cacao_accounting.contabilidad.default_accounts import (
     CAPITALIZED_INVENTORY_REFERENCE,
     DefaultAccountError,
+    MONETARY_NOTE_ADJUSTMENT_REFERENCE,
     validate_gl_account_usage,
 )
 from cacao_accounting.contabilidad.journal_constants import JOURNAL_REVERSAL_RETRY_PREFIX
@@ -1425,6 +1426,7 @@ def _append_monetary_note_context_entries(
                     account_id=discount_account_id,
                     debit=discount_debit,
                     credit=discount_credit,
+                    reference_type=MONETARY_NOTE_ADJUSTMENT_REFERENCE,
                     entry_remarks=_("Descuento sobre ventas") if sales_note else _("Descuento sobre compras"),
                 ),
             )
@@ -6586,7 +6588,12 @@ def _create_gl_reversals(
                 is_fiscal_year_closing=entry.is_fiscal_year_closing,
                 reference_type=(
                     entry.reference_type
-                    if entry.reference_type in {ROUNDING_REFERENCE, CAPITALIZED_INVENTORY_REFERENCE}
+                    if entry.reference_type
+                    in {
+                        ROUNDING_REFERENCE,
+                        CAPITALIZED_INVENTORY_REFERENCE,
+                        MONETARY_NOTE_ADJUSTMENT_REFERENCE,
+                    }
                     else None
                 ),
             ),

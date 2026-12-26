@@ -1602,12 +1602,13 @@ def _process_monetary_note_reconciliation_line(
         raise _document_flow_error(_("No se puede aplicar la misma factura dos veces en la conciliación."), 409)
     processed.add(key)
     try:
-        relation = apply_monetary_note_to_invoice(
+        apply_monetary_note_to_invoice(
             note,
             invoice,
             allocated,
             allocation_date=allocation_date,
             application_key=str(raw_line.get("uid") or raw_line.get("application_key") or "") or None,
+            reconciliation_id=reconciliation_id,
         )
     except ValueError as exc:
         raise _document_flow_error(str(exc), 409) from exc
@@ -1626,9 +1627,6 @@ def _process_monetary_note_reconciliation_line(
             status="reconciled",
         )
     )
-    metadata = json.loads(relation.metadata_json)
-    metadata["reconciliation_id"] = reconciliation_id
-    relation.metadata_json = json.dumps(metadata, sort_keys=True)
 
 
 def _parse_reconciliation_line(raw_line: dict[str, Any]) -> _ReconciliationLineValues:

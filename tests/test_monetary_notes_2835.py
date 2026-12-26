@@ -430,6 +430,198 @@ def test_nota_credito_venta_abierta_y_conciliacion_posterior(entorno_contable_ai
         assert compute_outstanding_amount(invoice) == Decimal("100")
 
 
+def test_aplicaciones_de_nota_monetaria_bajo_controles_internos_2835(entorno_contable_aislado):
+    """Las notas se registran con la cuenta descuento y controles internos activos (#2835).
+
+    Las relaciones se insertan con sus metadatos completos para no reescribir
+    evidencia después del flush. La cuenta payment_discount solo se autoriza
+    en la línea contable de ajuste de una nota monetaria.
+    """
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    client = _client(entorno.app, entorno)
+    invoice_id = _create_sales_invoice(client, seed, Decimal("100"))
+    with entorno.app.app_context():
+        discount_account = database.session.get(Accounts, seed["discount_account_id"])
+        assert discount_account is not None
+        discount_account.account_type = "payment_discount"
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        defaults.sales_discount_account_id = discount_account.id
+        database.session.commit()
+        seed["discount_account_id"] = str(discount_account.id)
+    entorno.app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+
+    allocated_marker = f"NC-ICFR-A-{uuid4().hex[:6]}"
+    response = client.post(
+        "/sales/sales-invoice/monetary-credit-note/new",
+        data={
+            "company": "cacao",
+            "customer_id": seed["customer_id"],
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "amount": "25",
+            "adjustment_account_id": seed["discount_account_id"],
+            "remarks": allocated_marker,
+            "allocation_" + invoice_id: "25",
+        },
+    )
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with entorno.app.app_context():
+        allocated_note = database.session.execute(select(SalesInvoice).filter_by(remarks=allocated_marker)).scalar_one()
+        allocated_note_id = str(allocated_note.id)
+
+    response = client.post(f"/sales/sales-invoice/{allocated_note_id}/submit", follow_redirects=True)
+    assert response.status_code == 200, response.get_data(as_text=True)
+    with entorno.app.app_context():
+        allocated_note = database.session.get(SalesInvoice, allocated_note_id)
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert allocated_note is not None and allocated_note.docstatus == 1
+        assert compute_outstanding_amount(allocated_note) == Decimal("0")
+        assert compute_outstanding_amount(invoice) == Decimal("75")
+        discount_entries = (
+            database.session.execute(
+                select(GLEntry).filter_by(voucher_id=allocated_note_id, account_id=seed["discount_account_id"])
+            )
+            .scalars()
+            .all()
+        )
+        assert discount_entries
+        assert all(entry.reference_type == "monetary_note_adjustment" for entry in discount_entries)
+
+    open_marker = f"NC-ICFR-O-{uuid4().hex[:6]}"
+    response = client.post(
+        "/sales/sales-invoice/monetary-credit-note/new",
+        data={
+            "company": "cacao",
+            "customer_id": seed["customer_id"],
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "amount": "20",
+            "adjustment_account_id": seed["discount_account_id"],
+            "remarks": open_marker,
+        },
+    )
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with entorno.app.app_context():
+        note = database.session.execute(select(SalesInvoice).filter_by(remarks=open_marker)).scalar_one()
+        note_id = str(note.id)
+        assert note.docstatus == 0
+
+    response = client.post(f"/sales/sales-invoice/{note_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    response = client.get(
+        "/api/document-flow/payment-reconciliation-candidates",
+        query_string={"company": "cacao", "party_type": "customer", "party_id": seed["customer_id"], "include_notes": "1"},
+    )
+    assert response.status_code == 200
+    assert any(row["note_id"] == note_id for row in response.get_json()["notes"])
+
+    payload = {
+        "company": "cacao",
+        "party_type": "customer",
+        "party_id": seed["customer_id"],
+        "allocation_date": "2026-05-21",
+        "lines": [
+            {
+                "source_kind": "monetary_note",
+                "note_id": note_id,
+                "reference_type": "sales_invoice",
+                "flow_source_type": "sales_invoice",
+                "reference_id": invoice_id,
+                "allocated_amount": 20,
+            }
+        ],
+    }
+    response = client.post(
+        "/cash_management/payment-reconciliation",
+        data={"payment_reconciliation_payload": json.dumps(payload)},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        note = database.session.get(SalesInvoice, note_id)
+        invoice = database.session.get(SalesInvoice, invoice_id)
+        assert compute_outstanding_amount(note) == Decimal("0")
+        assert compute_outstanding_amount(invoice) == Decimal("55")
+        relation = database.session.execute(
+            select(DocumentRelation).filter_by(target_type="sales_credit_note", target_id=note_id)
+        ).scalar_one()
+        metadata = json.loads(relation.metadata_json)
+        assert metadata["monetary_note_allocation"] is True
+        assert metadata["reconciliation_id"]
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+def test_cuenta_payment_discount_se_permite_solo_en_posting_de_nota_monetaria(
+    entorno_contable_aislado,
+    side,
+):
+    """Las notas monetarias permiten sus cuentas predeterminadas tipadas como descuento de pago."""
+    from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
+
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    client = _client(entorno.app, entorno)
+    is_sales = side == "sales"
+    model = SalesInvoice if is_sales else PurchaseInvoice
+    party_field = "customer_id" if is_sales else "supplier_id"
+    route_prefix = "sales/sales-invoice" if is_sales else "buying/purchase-invoice"
+    invoice_id = (
+        _create_sales_invoice(client, seed, Decimal("100"))
+        if is_sales
+        else _create_purchase_invoice(client, seed, Decimal("100"))
+    )
+    marker = f"{side.upper()}-PAYMENT-DISCOUNT-{uuid4().hex[:8]}"
+
+    with entorno.app.app_context():
+        discount_account = database.session.get(Accounts, seed["discount_account_id"])
+        assert discount_account is not None
+        discount_account.account_type = "payment_discount"
+        defaults = database.session.execute(select(CompanyDefaultAccount).filter_by(company="cacao")).scalar_one()
+        setattr(defaults, "sales_discount_account_id" if is_sales else "purchase_discount_account_id", discount_account.id)
+        discount_account_id = str(discount_account.id)
+        database.session.commit()
+        with pytest.raises(DefaultAccountError):
+            validate_gl_account_usage(discount_account_id, "sales_invoice" if is_sales else "purchase_invoice")
+
+    response = client.post(
+        f"/{route_prefix}/monetary-credit-note/new",
+        data={
+            "company": "cacao",
+            party_field: seed[party_field],
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "amount": "25",
+            "adjustment_account_id": discount_account_id,
+            "remarks": marker,
+        },
+    )
+    assert response.status_code == 302, response.get_data(as_text=True)
+    with entorno.app.app_context():
+        note = database.session.execute(select(model).filter_by(remarks=marker)).scalar_one()
+        note_id = str(note.id)
+    response = client.post(f"/{route_prefix}/{note_id}/submit", follow_redirects=True)
+    assert response.status_code == 200, response.get_data(as_text=True)
+
+    with entorno.app.app_context():
+        note_entries = (
+            database.session.execute(select(GLEntry).filter_by(voucher_id=note_id, account_id=discount_account_id))
+            .scalars()
+            .all()
+        )
+        assert note_entries
+        assert all(entry.reference_type == "monetary_note_adjustment" for entry in note_entries)
+        invoice = database.session.get(model, invoice_id)
+        assert invoice is not None and compute_outstanding_amount(invoice) == Decimal("100")
+
+    response = client.post(
+        f"/{route_prefix}/{note_id}/cancel",
+        data={"reason": "Prueba de reversión de nota monetaria"},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+
+
 def test_formulario_nota_monetaria_carga_facturas_abiertas(entorno_contable_aislado):
     """El formulario de nota monetaria muestra facturas abiertas del tercero."""
     entorno = entorno_contable_aislado

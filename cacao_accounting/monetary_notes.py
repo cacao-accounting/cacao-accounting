@@ -882,7 +882,7 @@ def _create_note_allocation_relations(
     invoice_type = "sales_invoice" if is_sales_note(document_type) else "purchase_invoice"
     relation_type = "monetary_credit_allocation" if is_credit_note(document_type) else "monetary_note_origin"
     for invoice, invoice_amount, note_amount, invoice_to_note_rate in allocations:
-        relation = create_document_relation(
+        create_document_relation(
             source_type=str(invoice.document_type or invoice_type),
             source_id=str(invoice.id),
             source_item_id=None,
@@ -893,19 +893,43 @@ def _create_note_allocation_relations(
             rate=invoice_to_note_rate,
             amount=invoice_amount if is_credit_note(document_type) else Decimal("0"),
             relation_type=relation_type,
+            metadata_json=_note_allocation_metadata(
+                note,
+                invoice,
+                invoice_amount=invoice_amount,
+                note_amount=note_amount,
+                invoice_to_note_rate=invoice_to_note_rate,
+                application_date=note.posting_date,
+            ),
         )
-        relation.metadata_json = json.dumps(
-            {
-                "monetary_note_allocation": True,
-                "application_date": note.posting_date.isoformat(),
-                "invoice_currency": str(invoice.transaction_currency or ""),
-                "invoice_amount": str(invoice_amount),
-                "note_currency": str(note.transaction_currency or ""),
-                "note_amount": str(note_amount),
-                "invoice_to_note_rate": str(invoice_to_note_rate),
-            },
-            sort_keys=True,
-        )
+
+
+def _note_allocation_metadata(
+    note: SalesInvoice | PurchaseInvoice,
+    invoice: SalesInvoice | PurchaseInvoice,
+    *,
+    invoice_amount: Decimal,
+    note_amount: Decimal,
+    invoice_to_note_rate: Decimal,
+    application_date: date,
+    application_key: str | None = None,
+    reconciliation_id: str | None = None,
+) -> str:
+    """Serializa evidencia completa de una aplicación de nota monetaria."""
+    return json.dumps(
+        {
+            "monetary_note_allocation": True,
+            "application_key": application_key,
+            "application_date": application_date.isoformat(),
+            "invoice_currency": str(invoice.transaction_currency or ""),
+            "invoice_amount": str(invoice_amount),
+            "note_currency": str(note.transaction_currency or ""),
+            "note_amount": str(note_amount),
+            "invoice_to_note_rate": str(invoice_to_note_rate),
+            "reconciliation_id": reconciliation_id,
+        },
+        sort_keys=True,
+    )
 
 
 def create_monetary_note(
@@ -1039,6 +1063,7 @@ def apply_monetary_note_to_invoice(
     *,
     allocation_date: date | None = None,
     application_key: str | None = None,
+    reconciliation_id: str | None = None,
 ) -> DocumentRelation:
     """Aplica una nota monetaria abierta contra una factura del mismo tercero."""
     from cacao_accounting.document_flow.service import get_document_fresh, lock_document_flow_document
@@ -1076,20 +1101,16 @@ def apply_monetary_note_to_invoice(
         rate=invoice_to_note_rate,
         amount=invoice_amount,
         relation_type=relation_type,
-    )
-    relation.metadata_json = json.dumps(
-        {
-            "monetary_note_allocation": True,
-            "application_key": application_key,
-            "application_date": application_date.isoformat(),
-            "invoice_currency": str(invoice.transaction_currency or ""),
-            "invoice_amount": str(invoice_amount),
-            "note_currency": str(note.transaction_currency or ""),
-            "note_amount": str(note_amount),
-            "invoice_to_note_rate": str(invoice_to_note_rate),
-        },
-        default=str,
-        sort_keys=True,
+        metadata_json=_note_allocation_metadata(
+            note,
+            invoice,
+            invoice_amount=invoice_amount,
+            note_amount=note_amount,
+            invoice_to_note_rate=invoice_to_note_rate,
+            application_date=application_date,
+            application_key=application_key,
+            reconciliation_id=reconciliation_id,
+        ),
     )
     from cacao_accounting.contabilidad.arap_ledger_service import post_monetary_note_application
 
