@@ -269,6 +269,9 @@ def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, ento
         )
         database.session.add_all([account, payment])
         database.session.flush()
+        # El pago bancario sin partida vinculada alimenta el diagnóstico de
+        # la matriz de conciliaciones (#2833).
+        payment.bank_account_id = account.id
         transaction = BankTransaction(
             bank_account_id=account.id,
             posting_date=date(2026, 5, 15),
@@ -316,6 +319,10 @@ def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, ento
         assert bank_label in html
         assert payment_label in html
         assert all(internal_id not in html for internal_id in internal_ids)
+        # El pago bancario sin partida vinculada genera un diagnóstico cuyo
+        # estado se presenta traducido, no como código técnico (#2833).
+        assert "Pago sin partida bancaria" in html
+        assert "posting_without_bank_transaction" not in html
 
         csv_response = client.get(f"/reports/reconciliations?{query}&export=csv")
         assert csv_response.status_code == 200
@@ -323,6 +330,7 @@ def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, ento
         assert bank_label in csv_body
         assert payment_label in csv_body
         assert all(internal_id not in csv_body for internal_id in internal_ids)
+        assert "Pago sin partida bancaria" in csv_body
     finally:
         with app.app_context():
             database.session.execute(database.delete(ReconciliationItem).where(ReconciliationItem.id == cleanup_ids["item"]))

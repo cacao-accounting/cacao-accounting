@@ -31385,3 +31385,21 @@ msgid ""
 msgstr ""
 "When changing the base UOM, update the conversion factor for "
 "'%(uom_code)s'; you cannot reuse the previous factor."
+
+msgid "En registro"
+msgstr "Posting"
+
+msgid "Vínculo de pago huérfano"
+msgstr "Orphan payment link"
+
+msgid "Pago sin asiento de banco"
+msgstr "Payment without bank journal entry"
+
+msgid "Pago sin partida bancaria"
+msgstr "Payment without bank transaction"
+
+msgid "Partida de conciliación huérfana"
+msgstr "Orphan reconciliation item"
+
+msgid "Partida de conciliación sin contexto cambiario"
+msgstr "Reconciliation item without currency context"

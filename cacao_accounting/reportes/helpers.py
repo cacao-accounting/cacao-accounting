@@ -459,6 +459,25 @@ def _format_cell(column: str, value: object, ledger_currency: str | None) -> str
             "cash_closing": _("EFECTIVO AL FINAL DEL PERÍODO"),
         }
         return section_labels.get(str(value), str(value))
+    if column == "status":
+        status_labels = {
+            "reconciled": _("Conciliado"),
+            "partial": _("Parcial"),
+            "cancelled": _("Cancelado"),
+            "pending": _("Pendiente"),
+            "submitted": _("Contabilizado"),
+            "draft": _("Borrador"),
+            "difference": _("Diferencia"),
+            "available": _("Disponible"),
+            "delivered": _("Entregado"),
+            "posting": _("En registro"),
+            "orphan_payment_link": _("Vínculo de pago huérfano"),
+            "payment_without_bank_gl": _("Pago sin asiento de banco"),
+            "posting_without_bank_transaction": _("Pago sin partida bancaria"),
+            "orphan_reconciliation_item": _("Partida de conciliación huérfana"),
+            "reconciliation_item_missing_context": _("Partida de conciliación sin contexto cambiario"),
+        }
+        return status_labels.get(str(value).lower(), str(value))
     return str(value)
 
 
