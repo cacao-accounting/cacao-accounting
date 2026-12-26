@@ -8,6 +8,7 @@
 # Libreria estandar
 # --------------------------------------------------------------------------------------
 from os import environ
+from datetime import date
 
 # ---------------------------------------------------------------------------------------
 # Librerias de terceros
@@ -67,6 +68,7 @@ def pagina_inicio():
             "entity": period.entity,
             "start": period.start.isoformat(),
             "end": period.end.isoformat(),
+            "open": bool(period.enabled and not period.is_closed),
         }
         for period in periodos
     ]
@@ -76,6 +78,7 @@ def pagina_inicio():
         periodos=periodos,
         dashboard_entities=dashboard_entities,
         dashboard_periods=dashboard_periods,
+        dashboard_today=date.today().isoformat(),
         active_company=get_active_company(),
     )
 

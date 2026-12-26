@@ -67,6 +67,9 @@
       charts: {},
       init() {
         if (this.filters.company) {
+          const openPeriods = this.availablePeriods().filter((period) => period.open);
+          const current = openPeriods.find((period) => period.start <= config.today && period.end >= config.today);
+          this.filters.period = (current || openPeriods[0])?.id || "";
           this.fetchData();
         }
       },
