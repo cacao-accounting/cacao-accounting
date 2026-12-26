@@ -344,6 +344,8 @@ def _allocation_tax_components(
     components = _invoice_tax_components(invoice, document_type)
     if invoice_grand_total <= 0 or not components:
         return [], Decimal("0")
+    if invoice_amount > invoice_grand_total:
+        raise ValueError(_("El monto de la nota no puede exceder el total de la factura origen."))
     ratio = invoice_amount / invoice_grand_total
     scaled: list[dict[str, Any]] = []
     tax_total = Decimal("0")
@@ -472,13 +474,18 @@ def _form_source_and_company(
     values: Mapping[str, Any],
     from_invoice_id: str | None,
 ) -> tuple[Any, str]:
-    """Resuelve la factura origen y la compañía del formulario."""
+    """Resuelve la factura origen y la compañía autorizada del formulario."""
     source_invoice = None
     if from_invoice_id:
         source_invoice = database.session.get(invoice_model_for(document_type), str(from_invoice_id))
+    if source_invoice is not None and str(source_invoice.company) not in company_codes:
+        source_invoice = None
     company = str(values.get("company") or (source_invoice.company if source_invoice else "") or "").strip()
-    if not company and company_codes:
-        company = sorted(company_codes)[0]
+    if company_codes:
+        if company not in company_codes:
+            company = str(source_invoice.company) if source_invoice is not None else sorted(company_codes)[0]
+    else:
+        company = ""
     return source_invoice, company
 
 

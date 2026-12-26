@@ -3682,6 +3682,8 @@ def compras_factura_compra_editar(invoice_id: str):
     if not registro:
         abort(404)
     _require_purchase_document_access(registro, "editar")
+    if getattr(registro, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     from cacao_accounting.approval_engine import ApprovalEngine
 
     try:
@@ -3786,6 +3788,8 @@ def compras_factura_compra_duplicar(invoice_id: str):
     if not origen:
         abort(404)
     _require_purchase_document_access(origen, "crear")
+    if getattr(origen, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     if origen.docstatus == 2:
         abort(400)
 

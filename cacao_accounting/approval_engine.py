@@ -165,6 +165,10 @@ def _cancel_posted_document(
     target_type = getattr(document, "document_type", None) or doctype
     revert_relations_for_target(target_type, document.id)
     refresh_source_caches_for_target(target_type, document.id)
+    if getattr(document, "is_monetary_adjustment", False):
+        from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+        refresh_monetary_note_invoices(document)
     _refresh_reversal_cache(document, target_type)
 
 

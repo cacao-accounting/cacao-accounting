@@ -869,7 +869,10 @@ def ventas_factura_venta_nota_debito_lista():
     consulta = _paginate_list(
         SalesInvoice,
         (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
-        database.select(SalesInvoice).filter_by(document_type="sales_debit_note"),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_debit_note",
+            SalesInvoice.is_monetary_adjustment.is_(False),
+        ),
     )
     titulo = _("Listado de Notas de Débito de Venta") + " - " + APPNAME
     return render_template(
@@ -893,7 +896,10 @@ def ventas_factura_venta_devolucion_lista():
     consulta = _paginate_list(
         SalesInvoice,
         (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
-        database.select(SalesInvoice).filter(SalesInvoice.document_type.in_(["sales_credit_note", "sales_return"])),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type.in_(["sales_credit_note", "sales_return"]),
+            SalesInvoice.is_monetary_adjustment.is_(False),
+        ),
     )
     titulo = _("Listado de Devoluciones de Venta") + " - " + APPNAME
     return render_template(
@@ -2725,6 +2731,8 @@ def _validate_sales_invoice_editable(registro: SalesInvoice | None) -> SalesInvo
     if not registro:
         abort(404)
     _require_sales_document_access(registro, "editar")
+    if getattr(registro, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     from cacao_accounting.approval_engine import ApprovalEngine
 
     try:
@@ -2854,6 +2862,8 @@ def ventas_factura_venta_duplicar(invoice_id: str):
     if not origen:
         abort(404)
     _require_sales_document_access(origen, "crear")
+    if getattr(origen, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     if origen.docstatus == 2:
         abort(400)
 
