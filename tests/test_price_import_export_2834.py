@@ -141,6 +141,11 @@ def test_previsualizacion_y_confirmacion_actualizan_y_crean(app, entorno_contabl
         assert "Importación completada" in confirm_html
         assert "1 creados" in confirm_html
         assert "1 actualizados" in confirm_html
+        # El resumen reporta el conteo de filas con error, no una lista vacía,
+        # y una importación con errores se presenta como advertencia (#2834).
+        assert "1 errores" in confirm_html
+        assert "[] errores" not in confirm_html
+        assert "alert-warning" in confirm_html
         with app.app_context():
             assert database.session.get(ItemPrice, ids["existing_id"]).price == Decimal("15.00")
             assert database.session.get(ItemPrice, ids["untouched_id"]).price == Decimal("20.00")
@@ -169,6 +174,46 @@ def test_previsualizacion_y_confirmacion_actualizan_y_crean(app, entorno_contabl
                 .__len__()
                 == 3
             )
+    finally:
+        _cleanup(app, ids)
+
+
+def test_confirmacion_exitosa_reporta_cero_errores_con_exito(app, entorno_contable, authenticated_client):
+    """Una importación sin filas con error se presenta como éxito con conteo en cero."""
+    del entorno_contable
+    ids = _seed_prices(app)
+    client = authenticated_client("admin")
+    csv_bytes = _csv_import(
+        "cacao",
+        ids["price_list"],
+        ids["item"],
+        [
+            ("UND", "12.50", "0", ""),
+            ("UND", "8.00", "5", ""),
+        ],
+    )
+    try:
+        preview_response = client.post(
+            "/settings/item-prices/import/preview",
+            data={"file": (io.BytesIO(csv_bytes), "precios.csv")},
+            content_type="multipart/form-data",
+        )
+        assert preview_response.status_code == 200
+        confirm_response = client.post("/settings/item-prices/import/confirm", follow_redirects=True)
+        assert confirm_response.status_code == 200
+        confirm_html = confirm_response.get_data(as_text=True)
+        assert "Importación completada" in confirm_html
+        assert "1 creados" in confirm_html
+        assert "1 actualizados" in confirm_html
+        assert "0 errores" in confirm_html
+        assert "[] errores" not in confirm_html
+        assert "alert-success" in confirm_html
+        with app.app_context():
+            assert database.session.get(ItemPrice, ids["existing_id"]).price == Decimal("12.50")
+            created = database.session.execute(
+                database.select(ItemPrice).filter_by(price_list_id=ids["price_list_id"], min_qty=Decimal("5"))
+            ).scalar_one()
+            assert created.price == Decimal("8.00")
     finally:
         _cleanup(app, ids)
 

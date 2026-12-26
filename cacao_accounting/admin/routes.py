@@ -1739,9 +1739,9 @@ def confirmar_importacion_precios():
         return redirect(url_for(ADMIN_PRECIOS_ITEM))
     clear_preview_upload(session)
     flash(
-        _("Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(errors)s errores.")
+        _("Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(error)s errores.")
         % result,
-        "success" if result["errors"] == 0 else "warning",
+        "success" if result["error"] == 0 else "warning",
     )
     return redirect(url_for(ADMIN_PRECIOS_ITEM))
 

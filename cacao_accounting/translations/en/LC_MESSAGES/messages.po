@@ -31064,8 +31064,8 @@ msgid "Los datos cambiaron desde la previsualización. Genere una nueva previsua
 msgstr "Data changed since the preview. Generate a new preview before applying."
 
 #: cacao_accounting/price_management.py
-msgid "Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(errors)s errores."
-msgstr "Import completed: %(created)s created, %(updated)s updated, %(unchanged)s unchanged, %(errors)s errors."
+msgid "Importación completada: %(created)s creados, %(updated)s actualizados, %(unchanged)s iguales, %(error)s errores."
+msgstr "Import completed: %(created)s created, %(updated)s updated, %(unchanged)s unchanged, %(error)s errors."
 
 #: cacao_accounting/price_management.py
 msgid "Listas de precios de compra"
