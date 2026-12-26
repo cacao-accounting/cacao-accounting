@@ -31372,3 +31372,16 @@ msgstr "The party is not enabled for the payment company."
 
 msgid "Las líneas cambiaron durante la importación; vuelva a intentarlo."
 msgstr "The lines changed during import; please try again."
+
+msgid "Las notas monetarias no se editan ni duplican con el formulario estándar."
+msgstr "Monetary notes cannot be edited or duplicated with the standard form."
+
+msgid "El monto de la nota no puede exceder el total de la factura origen."
+msgstr "The note amount cannot exceed the source invoice total."
+
+msgid ""
+"Al cambiar la UOM base, actualice el factor de conversión de '%(uom_code)s'; "
+"no puede reutilizar el factor anterior."
+msgstr ""
+"When changing the base UOM, update the conversion factor for "
+"'%(uom_code)s'; you cannot reuse the previous factor."
