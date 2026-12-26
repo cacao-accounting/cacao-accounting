@@ -217,6 +217,38 @@ def test_traslados_no_exponen_transfer_id_como_columna_visible(app, entorno_cont
         assert report.rows[0].values["transfer_id"] == entry.id
 
 
+def test_matriz_reconciliacion_resuelve_cuentas_sin_ulids_internos(app, entorno_contable):
+    """La matriz muestra códigos/nombres de cuenta y oculta los IDs internos."""
+    del entorno_contable
+    from cacao_accounting.database import Accounts, Book, database
+    from cacao_accounting.reportes.services import ReconciliationFilters, get_reconciliation_matrix
+
+    with app.app_context():
+        book = database.session.execute(database.select(Book).filter_by(entity="cacao", status="activo")).scalars().first()
+        assert book is not None
+        report = get_reconciliation_matrix(
+            ReconciliationFilters(company="cacao", ledger=book.id, as_of_date=date(2026, 5, 15))
+        )
+        assert report.rows
+        assert "__account_ids" not in report.columns
+        raw_ids = {
+            account_id for row in report.rows for account_id in row.values.get("__account_ids", "").split(",") if account_id
+        }
+        accounts = {
+            str(account.id): account
+            for account in database.session.execute(database.select(Accounts).where(Accounts.id.in_(raw_ids))).scalars()
+        }
+        assert raw_ids
+        for row in report.rows:
+            visible = row.values["account_ids"]
+            row_ids = [account_id for account_id in row.values.get("__account_ids", "").split(",") if account_id]
+            assert all(account_id not in visible for account_id in row_ids)
+            for account_id in row_ids:
+                account = accounts.get(account_id)
+                if account is not None:
+                    assert account.code in visible
+
+
 def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, entorno_contable, authenticated_client):
     """La vista y exportación de conciliaciones muestran números documentales, no ULIDs."""
     del entorno_contable

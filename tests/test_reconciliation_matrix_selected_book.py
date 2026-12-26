@@ -665,9 +665,13 @@ def test_tax_reconciliation_uses_invoice_accounts_and_historical_snapshot(entorn
         )
         row = _reconcile_tax_row(context)
 
-        assert row.values["account_ids"] == ",".join(
-            sorted([historical_sales_account.id, second_sales_account.id, purchase_default.id])
-        )
+        raw_ids = sorted([historical_sales_account.id, second_sales_account.id, purchase_default.id])
+        assert row.values["__account_ids"] == ",".join(raw_ids)
+        visible_labels = row.values["account_ids"]
+        for account in (historical_sales_account, second_sales_account, purchase_default):
+            assert account.code in visible_labels
+            assert account.name in visible_labels
+        assert all(account_id not in visible_labels for account_id in raw_ids)
         assert row.values["subledger_amount"] == Decimal("-10.0000")
         assert row.values["gl_control_amount"] == Decimal("-10.0000")
         assert row.values["difference"] == Decimal("0.0000")

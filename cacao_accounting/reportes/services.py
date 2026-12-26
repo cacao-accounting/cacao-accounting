@@ -841,6 +841,16 @@ def _reconciliation_gl_amount(
     return _decimal_value(database.session.execute(query).scalar_one())
 
 
+def _account_reference_label(account_ids: Sequence[str]) -> str:
+    """Resuelve IDs de cuenta a referencias legibles sin exponer ULIDs."""
+    ids = {str(account_id) for account_id in account_ids if account_id}
+    if not ids:
+        return "—"
+    accounts = database.session.execute(select(Accounts.id, Accounts.code, Accounts.name).where(Accounts.id.in_(ids))).all()
+    labels_by_id = {str(account_id): f"{code or ''} - {name or ''}".strip(" -") or "—" for account_id, code, name in accounts}
+    return ", ".join(sorted({labels_by_id.get(account_id, "—") for account_id in ids}))
+
+
 def _reconciliation_row(
     area: str,
     account_ids: Sequence[str],
@@ -857,7 +867,8 @@ def _reconciliation_row(
         values={
             "area": area,
             "basis": basis,
-            "account_ids": ",".join(sorted(set(account_ids))),
+            "account_ids": _account_reference_label(account_ids),
+            "__account_ids": ",".join(sorted(set(account_ids))),
             "subledger_amount": subledger_amount,
             "gl_control_amount": gl_amount,
             "difference": difference,
@@ -1296,7 +1307,7 @@ def get_reconciliation_matrix(filters: ReconciliationFilters) -> PaginatedReport
             "gl_control_amount": sum((_decimal_value(row.values["gl_control_amount"]) for row in rows), Decimal("0")),
             "difference": sum((_decimal_value(row.values["difference"]) for row in rows), Decimal("0")),
         },
-        columns=list(rows[0].values.keys()),
+        columns=[key for key in rows[0].values if not key.startswith("__")] if rows else [],
         total_rows=len(rows),
         page=1,
         page_size=len(rows),
