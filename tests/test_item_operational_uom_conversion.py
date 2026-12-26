@@ -356,3 +356,60 @@ def test_edicion_no_cambia_conversiones_con_documento_historico(item_uom_scenari
         assert persisted_line.uom == "BOX"
         assert persisted_line.rate == Decimal("10")
         assert persisted_line.amount == Decimal("10")
+
+
+def test_primer_ingreso_migra_uom_operativas_heredadas_al_cambiar_base(item_uom_scenario):
+    """#2832: cambiar la base de un artículo sin movimientos arrastra las UOM heredadas.
+
+    El formulario de edición reenvía la base anterior en compra/venta cuando
+    nunca se configuraron UOM explícitas. Sin documentos ni movimientos, esas
+    unidades deben seguir a la nueva base en lugar de exigir conversiones.
+    """
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params(purchase_uom=None, sale_uom=None))
+        item_code = item.code
+        assert item.purchase_uom == "EA"
+        assert item.sale_uom == "EA"
+        database.session.commit()
+
+        update_item_with_uoms(
+            item_code,
+            _params(default_uom="BOX", purchase_uom="EA", sale_uom="EA", uom_rows=[]),
+        )
+        database.session.commit()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "BOX"
+        assert persisted_item.purchase_uom == "BOX"
+        assert persisted_item.sale_uom == "BOX"
+        assert database.session.execute(database.select(ItemUOMConversion).filter_by(item_code=item_code)).first() is None
+
+
+def test_saldo_en_bodega_sin_kardex_bloquea_cambio_de_uom_base(item_uom_scenario):
+    """#2832: un saldo migrado en StockBin cuenta como historia aunque no haya kardex."""
+    from cacao_accounting.database import StockBin, Warehouse
+
+    with item_uom_scenario.app_context():
+        warehouse = Warehouse(company="cacao", code="WH-2832B", name="Bodega 2832B")
+        item = create_item_with_uoms(_params())
+        item_code = item.code
+        database.session.add(warehouse)
+        database.session.flush()
+        database.session.add(
+            StockBin(
+                company="cacao",
+                item_code=item_code,
+                warehouse=warehouse.code,
+                actual_qty=Decimal("5"),
+                reserved_qty=Decimal("0"),
+                stock_value=Decimal("50"),
+            )
+        )
+        database.session.commit()
+
+        with pytest.raises(InventoryServiceError, match="No se puede cambiar la UOM base"):
+            update_item_with_uoms(item_code, _params(default_uom="BOX", uom_rows=[]))
+        database.session.rollback()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "EA"
