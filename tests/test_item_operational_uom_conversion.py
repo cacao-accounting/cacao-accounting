@@ -413,3 +413,94 @@ def test_saldo_en_bodega_sin_kardex_bloquea_cambio_de_uom_base(item_uom_scenario
 
         persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
         assert persisted_item.default_uom == "EA"
+
+
+def test_conversion_a_base_relee_el_articulo_contra_instancia_obsoleta(item_uom_scenario):
+    """#2832: el cálculo base no puede resolver la UOM sobre una instancia cacheada.
+
+    Una segunda sesión cambia la base del artículo. El funnel de conversión
+    debe ver la base real (lectura fresca) y normalizar contra ella, en lugar
+    de tratar EA como base vigente desde la instancia ya cargada en sesión.
+    """
+    from sqlalchemy import update as sql_update
+    from sqlalchemy.orm import Session
+
+    from cacao_accounting.inventario.service import item_qty_in_base_uom
+
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params(uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("12"))]))
+        item_code = item.code
+        database.session.commit()
+
+        stale_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert stale_item.default_uom == "EA"
+        with Session(database.engine) as other_session:
+            other_session.execute(sql_update(Item).where(Item.code == item_code).values(default_uom="BOX"))
+            other_session.commit()
+        assert stale_item.default_uom == "EA"
+
+        # La base vigente es BOX: EA deja de ser base y la conversión
+        # existente (BOX->EA = 12) invierte su factor sobre la lectura fresca.
+        assert item_qty_in_base_uom(item_code, Decimal("1"), "EA") == Decimal("0.083333333")
+
+
+def test_documento_confirmado_durante_la_edicion_aborta_el_cambio_de_base(item_uom_scenario, monkeypatch):
+    """#2832: si otra sesión confirma uso tras la comprobación, la edición se descarta.
+
+    Reproducción determinista de la intercalación observada: la primera
+    comprobación de uso pasa sin registros y, justo después, otra sesión
+    guarda y confirma una solicitud de venta en la base antigua. La
+    revalidación posterior al UPDATE debe ver ese documento y abortar la
+    edición completa, dejando el artículo con su base original.
+    """
+    from cacao_accounting.database import Party, SalesRequest, SalesRequestItem
+    from cacao_accounting.inventario import service as inventario_service
+
+    with item_uom_scenario.app_context():
+        item = create_item_with_uoms(_params())
+        item_code = item.code
+        database.session.commit()
+
+        original_check = inventario_service._item_has_records
+        fired = {"done": False}
+
+        def _commit_document_after_first_check(code: str) -> bool:
+            has_records = original_check(code)
+            if not fired["done"]:
+                fired["done"] = True
+                with database.session.no_autoflush:
+                    customer = Party(code="CLI-RACE-2832", name="Cliente carrera 2832", is_customer=True)
+                    request = SalesRequest(
+                        company="cacao",
+                        posting_date=FECHA,
+                        docstatus=1,
+                        customer_id=customer.id,
+                        customer_name=customer.name,
+                    )
+                    database.session.add_all([customer, request])
+                    database.session.flush()
+                    database.session.add(
+                        SalesRequestItem(
+                            sales_request_id=request.id,
+                            item_code=code,
+                            item_name="Artículo UOM",
+                            qty=Decimal("1"),
+                            qty_in_base_uom=Decimal("1"),
+                            uom="EA",
+                            rate=Decimal("10"),
+                            amount=Decimal("10"),
+                        )
+                    )
+                    database.session.commit()
+            return has_records
+
+        monkeypatch.setattr(inventario_service, "_item_has_records", _commit_document_after_first_check)
+        with pytest.raises(InventoryServiceError, match="durante la edición"):
+            update_item_with_uoms(item_code, _params(default_uom="BOX", uom_rows=[]))
+        database.session.rollback()
+
+        persisted_item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one()
+        assert persisted_item.default_uom == "EA"
+        request_line = database.session.execute(database.select(SalesRequestItem).filter_by(item_code=item_code)).scalar_one()
+        assert request_line.uom == "EA"
+        assert request_line.qty_in_base_uom == Decimal("1")

@@ -31418,3 +31418,6 @@ msgstr "Overdue"
 
 msgid "Devolución de compra"
 msgstr "Purchase Return"
+
+msgid "El artículo registró documentos durante la edición; el cambio de UOM se ha descartado."
+msgstr "The item recorded documents while it was being edited; the UOM change has been discarded."
