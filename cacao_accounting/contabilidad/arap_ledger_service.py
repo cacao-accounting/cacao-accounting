@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
+from types import SimpleNamespace
 from typing import Any, Iterable, cast
 
 from sqlalchemy import and_, or_, select
@@ -1114,6 +1115,7 @@ class ApplicationMovementContext:
     payment_opening: ARAPLedgerEntry
     target_cache: ARAPOpenItem | None
     payment_cache: ARAPOpenItem | None
+    application_id: str | None = None
 
 
 def _application_book_rate(
@@ -1256,14 +1258,16 @@ def _build_application_movements(context: ApplicationMovementContext) -> list[AR
     else:
         target_direction = "credit"
     target_delta = -context.amount if target_direction == "debit" else context.amount
+    reference_type = "monetary_note_application" if context.application_id else context.payment_type
+    reference_id = context.application_id or context.payment_id
     already_applied = database.session.execute(
         select(ARAPLedgerEntry)
         .where(
             ARAPLedgerEntry.document_type == context.document_type,
             ARAPLedgerEntry.document_id == str(context.document.id),
             ARAPLedgerEntry.event_type == "allocation",
-            ARAPLedgerEntry.reference_type == "payment_entry",
-            ARAPLedgerEntry.reference_id == context.payment_id,
+            ARAPLedgerEntry.reference_type == reference_type,
+            ARAPLedgerEntry.reference_id == reference_id,
             ARAPLedgerEntry.is_reversal.is_(False),
         )
         .order_by(ARAPLedgerEntry.id)
@@ -1280,8 +1284,8 @@ def _build_application_movements(context: ApplicationMovementContext) -> list[AR
         amount=target_delta,
         event_type="allocation",
         options=MovementOptions(
-            reference_type="payment_entry",
-            reference_id=context.payment_id,
+            reference_type=reference_type,
+            reference_id=reference_id,
             ledger_type=target_ledger_type,
             party_type=context.party_type,
             party_id=context.party_id,
@@ -1460,6 +1464,87 @@ def post_payment_application_ar_ap(
     )
     movements.extend(alloc_movements)
     return movements
+
+
+def post_monetary_note_application(note: Any, document: Any, relation: Any, *, note_amount: Decimal, at_date: date) -> None:
+    """Append both sides of a credit application using historical book values."""
+    existing = database.session.scalar(
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.reference_type == "monetary_note_application",
+            ARAPLedgerEntry.reference_id == str(relation.id),
+            ARAPLedgerEntry.document_type == _document_type(document),
+            ARAPLedgerEntry.document_id == str(document.id),
+        )
+        .limit(1)
+    )
+    if existing:
+        return
+    company = str(note.company)
+    party_type = "customer" if _ledger_type(note) == "AR" else "supplier"
+    party_id = str(_party_id(note))
+    ledger_type = _ledger_type(note)
+    amount = _decimal(relation.amount)
+    target_opening, target_cache, _ = _resolve_application_target_item(
+        company,
+        document,
+        _document_type(document),
+        _currency(document),
+        party_type,
+        party_id,
+        ledger_type,
+        amount,
+        at_date,
+    )
+    note_opening, note_cache, _ = _resolve_application_target_item(
+        company,
+        note,
+        _document_type(note),
+        _currency(note),
+        party_type,
+        party_id,
+        ledger_type,
+        note_amount,
+        at_date,
+    )
+    target_cache, note_cache = _lock_and_validate_application_caches(target_cache, note_cache, amount, note_amount)
+    payment_view = SimpleNamespace(
+        id=note.id,
+        company=company,
+        document_type=_document_type(note),
+        transaction_currency=_currency(note),
+        base_currency=note.base_currency,
+        exchange_rate=note.exchange_rate,
+        posting_date=note.posting_date,
+        document_no=note.document_no,
+        party_type=party_type,
+        party_id=party_id,
+        payment_type="receive" if party_type == "customer" else "pay",
+    )
+    _build_application_movements(
+        ApplicationMovementContext(
+            company=company,
+            payment=payment_view,
+            document=document,
+            document_type=_document_type(document),
+            payment_type=_document_type(note),
+            payment_id=str(note.id),
+            document_currency=_currency(document),
+            payment_currency=_currency(note),
+            party_type=party_type,
+            party_id=party_id,
+            target_ledger_type=ledger_type,
+            amount=amount,
+            consumed=note_amount,
+            allocation_date=at_date,
+            reference_type=_document_type(document),
+            target_opening=target_opening,
+            payment_opening=note_opening,
+            target_cache=target_cache,
+            payment_cache=note_cache,
+            application_id=str(relation.id),
+        )
+    )
 
 
 def _cache_for_movement(movement: ARAPLedgerEntry) -> ARAPOpenItem | None:
@@ -2140,6 +2225,7 @@ def _cancellation_originals(
     else:
         source_filter = (
             (ARAPLedgerEntry.document_type.in_(source_types)) & (ARAPLedgerEntry.document_id.in_(source_ids))
+            | (ARAPLedgerEntry.voucher_type.in_(source_types)) & (ARAPLedgerEntry.voucher_id.in_(source_ids))
             | (ARAPLedgerEntry.reference_type == "journal_entry")
             & (ARAPLedgerEntry.reference_id == str(reference_id or document.id))
             | (ARAPLedgerEntry.voucher_type == "journal_entry") & (ARAPLedgerEntry.voucher_id == str(document.id))
@@ -2251,6 +2337,18 @@ def cancel_document_ar_ap(document: Any, *, cancellation_date: date | None = Non
     reversals = [_reverse_arap_movement(original, document, cancellation_date) for original in originals]
     if isinstance(document, PaymentEntry):
         _refresh_reversed_payment_targets(originals)
+    if getattr(document, "is_monetary_adjustment", False):
+        from cacao_accounting.database import ReconciliationItem
+
+        items = database.session.scalars(
+            select(ReconciliationItem).where(
+                ReconciliationItem.source_type == _document_type(document),
+                ReconciliationItem.source_id == str(document.id),
+                ReconciliationItem.status.in_(("reconciled", "partial")),
+            )
+        ).all()
+        for item in items:
+            item.status = "cancelled"
     _refresh_reversal_document_caches(document)
     return reversals
 

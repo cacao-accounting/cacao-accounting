@@ -9,6 +9,8 @@ from decimal import Decimal
 import json
 from uuid import uuid4
 
+import pytest
+
 from sqlalchemy import func, select
 
 from cacao_accounting.database import (
@@ -30,6 +32,30 @@ from cacao_accounting.database import (
 )
 from cacao_accounting.document_flow.payment import compute_outstanding_amount
 from cacao_accounting.document_identifiers import ensure_default_naming_series_for_company
+
+
+def test_tax_aggregation_preserves_distinct_original_treatments():
+    """Same-named taxes from different invoices retain inclusion and rule snapshots."""
+    from cacao_accounting.monetary_notes import _aggregate_tax_components
+
+    common = {
+        "concept": "IVA",
+        "tax_type": "tax",
+        "calculation_method": "percentage",
+        "account_id": "original-tax-account",
+        "rate": Decimal("15"),
+        "accounting_treatment": "separate_tax_account",
+        "base_amount": Decimal("100"),
+        "amount": Decimal("15"),
+    }
+    components = [
+        dict(common, included_in_price=False, rule_snapshot_json='{"rule": "original"}'),
+        dict(common, included_in_price=True, rule_snapshot_json='{"rule": "original"}'),
+        dict(common, included_in_price=False, rule_snapshot_json='{"rule": "other"}'),
+    ]
+    result = _aggregate_tax_components(components)
+    assert len(result) == 3
+    assert result == components
 
 
 def _prepare(entorno, suffix: str) -> dict[str, str]:
@@ -236,7 +262,7 @@ def test_nota_credito_venta_aplica_monto_sin_inventario_y_rebaja_tributo(entorno
                 source_id=invoice_id,
                 target_type="sales_credit_note",
                 target_id=note_id,
-                relation_type="invoice_reversal",
+                relation_type="monetary_credit_allocation",
             )
         ).scalar_one()
         assert relation.amount == Decimal("23.00000000")
@@ -275,6 +301,51 @@ def test_nota_credito_venta_aplica_monto_sin_inventario_y_rebaja_tributo(entorno
             ).scalar_one()
             == 0
         )
+
+        from cacao_accounting.monetary_notes import create_monetary_note
+
+        defaults = database.session.scalar(select(CompanyDefaultAccount).filter_by(company="cacao"))
+        defaults.default_sales_tax_account_id = seed["discount_account_id"]
+        sourced_note = create_monetary_note(
+            "sales_credit_note",
+            {
+                "company": "cacao",
+                "customer_id": seed["customer_id"],
+                "currency": "NIO",
+                "posting_date": "2026-05-20",
+                "amount": "46",
+                "from_invoice": invoice_id,
+                "allocation_" + invoice_id: "23",
+            },
+            None,
+        )
+        sourced_id = str(sourced_note.id)
+        assert (sourced_note.total, sourced_note.tax_total) == (Decimal("40"), Decimal("6"))
+        tax_summary = database.session.scalar(select(DocumentTaxSummary).filter_by(document_id=sourced_id))
+        tax = database.session.scalar(select(DocumentTaxLine).filter_by(document_tax_summary_id=tax_summary.id))
+        assert tax.account_id == seed["tax_account_id"]
+        assert tax.rate == Decimal("15")
+        assert tax.base_amount == Decimal("40")
+        origin = database.session.scalar(
+            select(DocumentRelation).filter_by(
+                target_id=sourced_id,
+                source_id=invoice_id,
+                relation_type="monetary_note_origin",
+            )
+        )
+        assert origin is not None and origin.amount == 0
+        database.session.commit()
+    response = client.post(f"/sales/sales-invoice/{sourced_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, sourced_id)) == Decimal("23")
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, invoice_id)) == Decimal("69")
+        from cacao_accounting.database import ARAPLedgerEntry
+        from cacao_accounting.monetary_notes import post_initial_monetary_allocations
+
+        before = database.session.scalar(select(func.count()).select_from(ARAPLedgerEntry))
+        post_initial_monetary_allocations(database.session.get(SalesInvoice, sourced_id))
+        assert database.session.scalar(select(func.count()).select_from(ARAPLedgerEntry)) == before
 
 
 def test_nota_credito_venta_abierta_y_conciliacion_posterior(entorno_contable_aislado):
@@ -439,8 +510,8 @@ def test_nota_credito_venta_rechaza_aplicacion_excesiva(entorno_contable_aislado
         assert database.session.execute(select(SalesInvoice).filter_by(is_monetary_adjustment=True)).scalars().all() == []
 
 
-def test_nota_debito_venta_aumenta_saldo_de_factura(entorno_contable_aislado):
-    """La nota de débito de venta incrementa el saldo de la factura aplicada."""
+def test_nota_debito_venta_conserva_saldo_propio(entorno_contable_aislado):
+    """La nota de débito mantiene su saldo sin modificar la factura origen."""
     entorno = entorno_contable_aislado
     seed = _prepare(entorno, uuid4().hex[:6])
     client = _client(entorno.app, entorno)
@@ -456,7 +527,7 @@ def test_nota_debito_venta_aumenta_saldo_de_factura(entorno_contable_aislado):
             "amount": "10",
             "adjustment_account_id": seed["discount_account_id"],
             "remarks": marker,
-            "allocation_" + invoice_id: "10",
+            "from_invoice": invoice_id,
         },
     )
     assert response.status_code == 302
@@ -469,8 +540,8 @@ def test_nota_debito_venta_aumenta_saldo_de_factura(entorno_contable_aislado):
         note = database.session.get(SalesInvoice, note_id)
         invoice = database.session.get(SalesInvoice, invoice_id)
         assert note is not None and note.docstatus == 1, response.get_data(as_text=True)[-1500:]
-        assert compute_outstanding_amount(note) == Decimal("0")
-        assert compute_outstanding_amount(invoice) == Decimal("110")
+        assert compute_outstanding_amount(note) == Decimal("10")
+        assert compute_outstanding_amount(invoice) == Decimal("100")
 
 
 def test_nota_credito_compra_espejo_y_nota_debito_aumenta_saldo(entorno_contable_aislado):
@@ -521,7 +592,7 @@ def test_nota_credito_compra_espejo_y_nota_debito_aumenta_saldo(entorno_contable
             "amount": "10",
             "adjustment_account_id": seed["discount_account_id"],
             "remarks": marker_debit,
-            "allocation_" + invoice_id: "10",
+            "from_invoice": invoice_id,
         },
     )
     assert response.status_code == 302
@@ -534,5 +605,410 @@ def test_nota_credito_compra_espejo_y_nota_debito_aumenta_saldo(entorno_contable
         debit_note = database.session.get(PurchaseInvoice, debit_note_id)
         invoice = database.session.get(PurchaseInvoice, invoice_id)
         assert debit_note is not None and debit_note.docstatus == 1, response.get_data(as_text=True)[-1500:]
-        assert compute_outstanding_amount(debit_note) == Decimal("0")
-        assert compute_outstanding_amount(invoice) == Decimal("85")
+        assert compute_outstanding_amount(debit_note) == Decimal("10")
+        assert compute_outstanding_amount(invoice) == Decimal("75")
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+def test_independent_notes_keep_taxes_and_offset_only_opposite_balances(entorno_contable_aislado, side):
+    """Credit applications consume both balances without changing tax evidence or stock."""
+    from cacao_accounting.monetary_notes import apply_monetary_note_to_invoice, create_monetary_note
+
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    client = _client(entorno.app, entorno)
+    prefix = "sales/sales-invoice" if side == "sales" else "buying/purchase-invoice"
+    model = SalesInvoice if side == "sales" else PurchaseInvoice
+    party_field = "customer_id" if side == "sales" else "supplier_id"
+    ids = {}
+    for kind in ("debit", "credit"):
+        marker = f"INDEPENDENT-{kind}-{uuid4().hex[:8]}"
+        values = {
+            "company": "cacao",
+            party_field: seed[party_field],
+            "currency": "NIO",
+            "posting_date": "2026-05-20",
+            "amount": "115",
+            "adjustment_account_id": seed["discount_account_id"],
+            "remarks": marker,
+            "independent_taxes": json.dumps(
+                [{"concept": "IVA", "base_amount": "100", "rate": "15", "account_id": seed["tax_account_id"]}]
+            ),
+        }
+        response = client.post(f"/{prefix}/monetary-{kind}-note/new", data=values)
+        assert response.status_code == 302
+        with entorno.app.app_context():
+            note = database.session.execute(select(model).filter_by(remarks=marker)).scalar_one()
+            ids[kind] = str(note.id)
+            assert note.total == Decimal("100")
+            assert note.tax_total == Decimal("15")
+        response = client.post(f"/{prefix}/{ids[kind]}/submit", follow_redirects=True)
+        assert response.status_code == 200
+    with entorno.app.app_context():
+        credit = database.session.get(model, ids["credit"])
+        debit = database.session.get(model, ids["debit"])
+        assert credit.docstatus == debit.docstatus == 1
+        stock_before = database.session.scalar(select(func.count()).select_from(StockLedgerEntry))
+        gl_before = database.session.scalar(select(func.count()).select_from(GLEntry))
+        taxes_before = [
+            (row.id, row.amount, row.base_amount, row.account_id)
+            for row in database.session.scalars(select(DocumentTaxLine)).all()
+        ]
+        with pytest.raises(ValueError):
+            apply_monetary_note_to_invoice(debit, credit, Decimal("10"), allocation_date=debit.posting_date)
+        from cacao_accounting.database import AccountingPeriod
+
+        period = database.session.scalar(
+            select(AccountingPeriod).where(
+                AccountingPeriod.entity == "cacao",
+                AccountingPeriod.start <= debit.posting_date,
+                AccountingPeriod.end >= debit.posting_date,
+            )
+        )
+        period.is_closed = True
+        database.session.flush()
+        with pytest.raises(ValueError):
+            apply_monetary_note_to_invoice(credit, debit, Decimal("40"), allocation_date=debit.posting_date)
+        period.is_closed = False
+        database.session.flush()
+        first_relation = apply_monetary_note_to_invoice(
+            credit,
+            debit,
+            Decimal("40"),
+            allocation_date=debit.posting_date,
+            application_key="first-partial",
+        )
+        database.session.commit()
+        assert compute_outstanding_amount(credit) == Decimal("75")
+        assert compute_outstanding_amount(debit) == Decimal("75")
+        metadata = first_relation.metadata_json
+        for corrupted in ("{", "[]", json.dumps({"monetary_note_allocation": True})):
+            first_relation.metadata_json = corrupted
+            database.session.flush()
+            with pytest.raises(ValueError):
+                compute_outstanding_amount(credit)
+        first_relation.metadata_json = metadata
+        database.session.flush()
+        assert compute_outstanding_amount(credit) == Decimal("75")
+        with pytest.raises(ValueError):
+            apply_monetary_note_to_invoice(
+                credit,
+                debit,
+                Decimal("40"),
+                allocation_date=debit.posting_date,
+                application_key="first-partial",
+            )
+        apply_monetary_note_to_invoice(credit, debit, Decimal("75"), allocation_date=debit.posting_date)
+        database.session.commit()
+        assert compute_outstanding_amount(credit) == compute_outstanding_amount(debit) == 0
+        assert [
+            (row.id, row.amount, row.base_amount, row.account_id)
+            for row in database.session.scalars(select(DocumentTaxLine)).all()
+        ] == taxes_before
+        assert database.session.scalar(select(func.count()).select_from(StockLedgerEntry)) == stock_before
+        assert database.session.scalar(select(func.count()).select_from(GLEntry)) == gl_before
+        with pytest.raises(ValueError):
+            apply_monetary_note_to_invoice(credit, debit, Decimal("1"), allocation_date=debit.posting_date)
+        invalid_values = dict(values, independent_taxes='{"invalid": true}')
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", invalid_values, None)
+        database.session.rollback()
+    response = client.post(f"/{prefix}/{ids['credit']}/cancel", data={"reason": "Test reversal"}, follow_redirects=True)
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        credit = database.session.get(model, ids["credit"])
+        debit = database.session.get(model, ids["debit"])
+        assert credit.docstatus == 2
+        assert compute_outstanding_amount(debit) == Decimal("115")
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+def test_note_application_multicurrency_multibook_and_atomic_missing_rate(entorno_contable_aislado, side):
+    """Different currencies retain book values and realize only the rounding FX delta."""
+    from cacao_accounting.database import Book, Currency
+    from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
+    from cacao_accounting.monetary_notes import apply_monetary_note_to_invoice
+
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    client = _client(entorno.app, entorno)
+    prefix = "sales/sales-invoice" if side == "sales" else "buying/purchase-invoice"
+    party_field = "customer_id" if side == "sales" else "supplier_id"
+    party_type = "customer" if side == "sales" else "supplier"
+    model = SalesInvoice if side == "sales" else PurchaseInvoice
+    with entorno.app.app_context():
+        accounts = []
+        for code, classification in (("FXGAIN2835", "income"), ("FXLOSS2835", "expense")):
+            account = Accounts(
+                entity="cacao",
+                code=code,
+                name=code,
+                classification=classification,
+                account_type=classification,
+                group=False,
+                active=True,
+                enabled=True,
+            )
+            database.session.add(account)
+            accounts.append(account)
+        database.session.flush()
+        defaults = database.session.scalar(select(CompanyDefaultAccount).filter_by(company="cacao"))
+        defaults.exchange_gain_account_id, defaults.exchange_loss_account_id = [row.id for row in accounts]
+        database.session.add(Book(entity="cacao", code="USD2835", name="USD book", status="activo", currency="USD"))
+        database.session.commit()
+    invoice_id = (_create_sales_invoice if side == "sales" else _create_purchase_invoice)(client, seed, Decimal("100"))
+    marker = f"FX-NOTE-{uuid4().hex[:8]}"
+    response = client.post(
+        f"/{prefix}/monetary-credit-note/new",
+        data={
+            "company": "cacao",
+            party_field: seed[party_field],
+            "currency": "USD",
+            "posting_date": "2026-05-20",
+            "amount": "10",
+            "adjustment_account_id": seed["discount_account_id"],
+            "remarks": marker,
+        },
+    )
+    assert response.status_code == 302
+    with entorno.app.app_context():
+        note = database.session.scalar(select(model).filter_by(remarks=marker))
+        note_id = str(note.id)
+    response = client.post(f"/{prefix}/{note_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        note = database.session.get(model, note_id)
+        assert note.docstatus == 1
+        active_books = set(database.session.scalars(select(Book.id).filter_by(entity="cacao", status="activo")))
+        note_books = set(database.session.scalars(select(GLEntry.ledger_id).filter_by(voucher_id=note_id)))
+        assert note_books == active_books
+        database.session.add(Currency(code="EUR", name="Euro", decimals=2, active=True))
+        database.session.flush()
+        database.session.add(Book(entity="cacao", code="EUR2835", name="EUR book", status="activo", currency="EUR"))
+        database.session.commit()
+        before_relations = database.session.scalar(select(func.count()).select_from(DocumentRelation))
+        before_gl = database.session.scalar(select(func.count()).select_from(GLEntry))
+    payload = {
+        "company": "cacao",
+        "party_type": party_type,
+        "party_id": seed[party_field],
+        "allocation_date": "2026-05-20",
+        "lines": [
+            {
+                "uid": "FX-APPLICATION",
+                "discount_amount": "1",
+                "source_kind": "monetary_note",
+                "note_id": note_id,
+                "flow_source_type": f"{side}_invoice",
+                "reference_id": invoice_id,
+                "allocated_amount": "100",
+            }
+        ],
+    }
+    response = client.post(
+        "/cash_management/payment-reconciliation", data={"payment_reconciliation_payload": json.dumps(payload)}
+    )
+    assert response.status_code == 409
+    payload["lines"][0].pop("discount_amount")
+    response = client.post(
+        "/cash_management/payment-reconciliation", data={"payment_reconciliation_payload": json.dumps(payload)}
+    )
+    assert response.status_code == 409
+    with entorno.app.app_context():
+        assert database.session.scalar(select(func.count()).select_from(DocumentRelation)) == before_relations
+        assert database.session.scalar(select(func.count()).select_from(GLEntry)) == before_gl
+        note = database.session.get(model, note_id)
+        invoice = database.session.get(model, invoice_id)
+        assert compute_outstanding_amount(note) == Decimal("10")
+        assert compute_outstanding_amount(invoice) == Decimal("100")
+        euro_book = database.session.scalar(select(Book).filter_by(code="EUR2835"))
+        euro_book.status = "inactivo"
+        database.session.commit()
+    response = client.post(
+        "/cash_management/payment-reconciliation", data={"payment_reconciliation_payload": json.dumps(payload)}
+    )
+    assert response.status_code == 302
+    with entorno.app.app_context():
+        note = database.session.get(model, note_id)
+        invoice = database.session.get(model, invoice_id)
+        assert compute_outstanding_amount(note) == Decimal("7.26")
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        fx = list(database.session.scalars(select(GLEntry).filter_by(voucher_id=note_id, reference_type="realized_exchange")))
+        nio_books = set(database.session.scalars(select(Book.id).filter_by(entity="cacao", status="activo", currency="NIO")))
+        assert len(fx) == 2 * len(nio_books)
+        assert {row.ledger_id for row in fx} == nio_books
+        for ledger_id in nio_books:
+            ledger_fx = [row for row in fx if row.ledger_id == ledger_id]
+            assert sum(row.debit for row in ledger_fx) == sum(row.credit for row in ledger_fx) == Decimal("0.01")
+        reconcile_arap_to_gl(company="cacao", party_type=party_type, party_id=seed[party_field], as_of_date=note.posting_date)
+    response = client.post(
+        "/cash_management/payment-reconciliation", data={"payment_reconciliation_payload": json.dumps(payload)}
+    )
+    assert response.status_code == 409
+
+    response = client.post(f"/{prefix}/{note_id}/cancel", data={"reason": "Reverse FX allocation"}, follow_redirects=True)
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        from cacao_accounting.database import ReconciliationItem
+
+        note = database.session.get(model, note_id)
+        invoice = database.session.get(model, invoice_id)
+        assert note.docstatus == 2
+        assert compute_outstanding_amount(invoice) == Decimal("100")
+        items = list(database.session.scalars(select(ReconciliationItem).filter_by(source_id=note_id)))
+        assert items and all(row.status == "cancelled" for row in items)
+        reconcile_arap_to_gl(company="cacao", party_type=party_type, party_id=seed[party_field], as_of_date=note.posting_date)
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+@pytest.mark.parametrize("kind", ["credit", "debit"])
+def test_independent_note_explicit_taxes_withholding_and_exemption(entorno_contable_aislado, side, kind):
+    """The four note types preserve explicit taxes, withholding and zero-rate evidence."""
+    from cacao_accounting.monetary_notes import create_monetary_note
+
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    client = _client(entorno.app, entorno)
+    prefix = "sales/sales-invoice" if side == "sales" else "buying/purchase-invoice"
+    party_field = "customer_id" if side == "sales" else "supplier_id"
+    model = SalesInvoice if side == "sales" else PurchaseInvoice
+    taxes = [
+        {"concept": "IVA", "rate": "15", "tax_type": "tax"},
+        {"concept": "Retention", "rate": "2", "tax_type": "withholding"},
+        {"concept": "Exempt", "rate": "0", "tax_type": "tax"},
+    ]
+    for tax in taxes:
+        tax.update(base_amount="100", account_id=seed["tax_account_id"])
+    marker = f"TAXES-{side}-{kind}-{uuid4().hex[:8]}"
+    values = {
+        "company": "cacao",
+        party_field: seed[party_field],
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "amount": "113",
+        "adjustment_account_id": seed["discount_account_id"],
+        "remarks": marker,
+        "independent_taxes": json.dumps(taxes),
+    }
+    response = client.post(f"/{prefix}/monetary-{kind}-note/new", data=values)
+    assert response.status_code == 302
+    with entorno.app.app_context():
+        note = database.session.scalar(select(model).filter_by(remarks=marker))
+        assert note is not None
+        note_id = str(note.id)
+        assert (note.total, note.tax_total, note.grand_total) == (Decimal("100"), Decimal("13"), Decimal("113"))
+        summary = database.session.scalar(select(DocumentTaxSummary).filter_by(document_id=note_id))
+        assert summary.document_tax_total == Decimal("15")
+        assert summary.withholding_total == Decimal("2")
+        lines = list(database.session.scalars(select(DocumentTaxLine).filter_by(document_tax_summary_id=summary.id)))
+        assert sorted(row.amount for row in lines) == [Decimal("0"), Decimal("2"), Decimal("15")]
+        assert all(not row.affects_inventory for row in lines)
+        invalid = [dict(taxes[0], rate="NaN")]
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_{kind}_note", dict(values, independent_taxes=json.dumps(invalid)), None)
+        invalid = [dict(taxes[0], account_id="missing-account")]
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_{kind}_note", dict(values, independent_taxes=json.dumps(invalid)), None)
+        invalid = [dict(taxes[0], rate="-1")]
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_{kind}_note", dict(values, independent_taxes=json.dumps(invalid)), None)
+        database.session.rollback()
+    response = client.post(f"/{prefix}/{note_id}/submit", follow_redirects=True)
+    assert response.status_code == 200
+    with entorno.app.app_context():
+        note = database.session.get(model, note_id)
+        assert note.docstatus == 1
+        assert compute_outstanding_amount(note) == Decimal("113")
+        entries = list(database.session.scalars(select(GLEntry).filter_by(voucher_id=note_id)))
+        for ledger_id in {row.ledger_id for row in entries}:
+            book_entries = [row for row in entries if row.ledger_id == ledger_id]
+            assert sum(row.debit for row in book_entries) == sum(row.credit for row in book_entries) == Decimal("115")
+        assert (
+            database.session.scalar(
+                select(func.count()).select_from(StockLedgerEntry).where(StockLedgerEntry.voucher_id == note_id)
+            )
+            == 0
+        )
+
+
+@pytest.mark.parametrize("side", ["sales", "purchase"])
+def test_note_creation_rejects_invalid_headers_without_partial_documents(entorno_contable_aislado, side):
+    """Invalid monetary headers and accounts cannot create draft evidence."""
+    from cacao_accounting.monetary_notes import create_monetary_note
+    from cacao_accounting.database import Entity, Currency
+
+    entorno = entorno_contable_aislado
+    seed = _prepare(entorno, uuid4().hex[:6])
+    party_field = "customer_id" if side == "sales" else "supplier_id"
+    model = SalesInvoice if side == "sales" else PurchaseInvoice
+    values = {
+        "company": "cacao",
+        party_field: seed[party_field],
+        "currency": "NIO",
+        "posting_date": "2026-05-20",
+        "amount": "115",
+        "adjustment_account_id": seed["discount_account_id"],
+    }
+    invalid_headers = [
+        {"company": ""},
+        {"company": "MISSING"},
+        {party_field: ""},
+        {party_field: "missing-party"},
+        {"currency": "MISSING"},
+        {"posting_date": ""},
+        {"posting_date": "invalid-date"},
+        {"amount": ""},
+        {"amount": "NaN"},
+        {"amount": "Infinity"},
+        {"amount": "invalid"},
+        {"amount": "-1"},
+        {"amount": "0.0000000001"},
+        {"independent_taxes": "invalid-json"},
+        {"independent_taxes": "[1]"},
+        {"from_invoice": "missing-invoice"},
+        {"allocation_missing-invoice": "1"},
+        {"allocation_invalid": "NaN"},
+        {"allocation_invalid": "-1"},
+    ]
+    with entorno.app.app_context():
+        before = database.session.scalar(select(func.count()).select_from(model))
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_invoice", values, None)
+        for kind in ("credit", "debit"):
+            for invalid in invalid_headers:
+                with pytest.raises(ValueError):
+                    create_monetary_note(f"{side}_{kind}_note", dict(values, **invalid), None)
+        account = database.session.get(Accounts, seed["discount_account_id"])
+        for field in ("active", "enabled"):
+            setattr(account, field, False)
+            database.session.flush()
+            with pytest.raises(ValueError):
+                create_monetary_note(f"{side}_credit_note", values, None)
+            setattr(account, field, True)
+        account.group = True
+        database.session.flush()
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", values, None)
+        account.group = False
+        entity = database.session.scalar(select(Entity).filter_by(code="cacao"))
+        entity.enabled = False
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", values, None)
+        entity.enabled = True
+        currency = database.session.scalar(select(Currency).filter_by(code="NIO"))
+        currency.active = False
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", values, None)
+        currency.active = True
+        defaults = database.session.scalar(select(CompanyDefaultAccount).filter_by(company="cacao"))
+        field = f"{side}_discount_account_id"
+        original = getattr(defaults, field)
+        setattr(defaults, field, None)
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", dict(values, adjustment_account_id=""), None)
+        setattr(defaults, field, original)
+        excessive_tax = json.dumps([{"base_amount": "100", "rate": "1000", "account_id": account.id}])
+        with pytest.raises(ValueError):
+            create_monetary_note(f"{side}_credit_note", dict(values, independent_taxes=excessive_tax), None)
+        assert database.session.scalar(select(func.count()).select_from(model)) == before
+        database.session.rollback()

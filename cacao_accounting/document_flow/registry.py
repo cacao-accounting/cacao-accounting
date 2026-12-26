@@ -729,6 +729,8 @@ DOCUMENT_TYPES: dict[str, DocumentType] = {
 
 
 ALLOWED_FLOWS: dict[tuple[str, str], FlowSpec] = {
+    ("sales_debit_note", "sales_credit_note"): FlowSpec("sales_debit_note", "sales_credit_note", "credit_note"),
+    ("purchase_debit_note", "purchase_credit_note"): FlowSpec("purchase_debit_note", "purchase_credit_note", "credit_note"),
     ("purchase_request", "purchase_request"): FlowSpec("purchase_request", "purchase_request", "reuse"),
     ("purchase_request", "purchase_quotation"): FlowSpec("purchase_request", "purchase_quotation", "quotation"),
     ("purchase_request", "supplier_quotation"): FlowSpec("purchase_request", "supplier_quotation", "quotation"),

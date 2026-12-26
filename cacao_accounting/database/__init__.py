@@ -4364,8 +4364,8 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
             "target_item_id",
             "relation_type",
             unique=True,
-            sqlite_where=text("status = 'active'"),
-            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active' AND relation_type <> 'monetary_credit_allocation'"),
+            postgresql_where=text("status = 'active' AND relation_type <> 'monetary_credit_allocation'"),
         ).ddl_if(dialect=DDL_DIALECTS),
     )
     source_type = database.Column(database.String(50), nullable=False)

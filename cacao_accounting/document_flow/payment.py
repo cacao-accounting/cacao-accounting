@@ -535,13 +535,6 @@ def compute_outstanding_amount(
         if is_return:
             allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
         balance += allocated_notes if is_return else -allocated_notes
-        balance = _apply_monetary_debit_note_allocations(
-            balance,
-            document,
-            document_type=document_type,
-            as_of_date=as_of_date,
-            current_view=current_view,
-        )
         return _outstanding_result(balance, is_return=is_return, signed=signed)
     allocated_payments = sum(
         decimal_or_zero(reference.allocated_amount)
@@ -556,13 +549,6 @@ def compute_outstanding_amount(
     if is_return:
         allocated_notes = _compute_applied_credit_amount(document, as_of_date=as_of_date, current_view=current_view)
     outstanding = grand_total - allocated_payments - allocated_notes
-    outstanding = _apply_monetary_debit_note_allocations(
-        outstanding,
-        document,
-        document_type=document_type,
-        as_of_date=as_of_date,
-        current_view=current_view,
-    )
     return _outstanding_result(outstanding, is_return=is_return, signed=signed)
 
 
@@ -587,6 +573,21 @@ def _note_relation_amount_subquery(
     exclude_note_id: str | None = None,
 ):
     """Construye la subconsulta de importes de notas aplicadas a un documento."""
+    from cacao_accounting.database import ARAPLedgerEntry
+
+    represented = (
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.reference_type == "monetary_note_application",
+            ARAPLedgerEntry.reference_id == DocumentRelation.id,
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.event_type == "allocation",
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        )
+        .correlate(DocumentRelation)
+        .exists()
+    )
     query = (
         select(
             DocumentRelation.source_id.label("source_id"),
@@ -612,6 +613,7 @@ def _note_relation_amount_subquery(
         .where(
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
+            ~represented,
             _relation_active_at_cutoff(as_of_date),
             (
                 DocumentRelation.created <= utcnow()
@@ -726,13 +728,13 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
 
     def _sum_applications(source_model: Any, source_type: str, credit_types: tuple[str, ...]) -> Decimal:
         query = (
-            select(func.sum(DocumentRelation.amount))
+            select(DocumentRelation)
             .join(source_model, DocumentRelation.source_id == source_model.id)
             .where(
-                DocumentRelation.source_type == source_type,
+                DocumentRelation.source_type.in_((source_type, source_type.replace("invoice", "debit_note"))),
                 DocumentRelation.target_type == document_type,
                 DocumentRelation.target_id == document_id,
-                DocumentRelation.relation_type == "invoice_reversal",
+                DocumentRelation.relation_type.in_(("invoice_reversal", "monetary_credit_allocation")),
                 _relation_active_at_cutoff(as_of_date),
                 (
                     DocumentRelation.created <= utcnow()
@@ -746,114 +748,41 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
                 source_model.document_type.notin_(credit_types),
             )
         )
-        return decimal_or_zero(database.session.execute(query).scalar_one())
+        return sum(
+            (_monetary_relation_amount(relation, "note") for relation in database.session.execute(query).scalars()),
+            Decimal("0"),
+        )
 
     sales = _sum_applications(
         SalesInvoice,
         "sales_invoice",
-        ("sales_credit_note", "sales_debit_note", "sales_return"),
+        ("sales_credit_note", "sales_return"),
     )
     purchases = _sum_applications(
         PurchaseInvoice,
         "purchase_invoice",
-        ("purchase_credit_note", "purchase_debit_note"),
+        ("purchase_credit_note",),
     )
     return max(sales + purchases - decimal_or_zero(represented_amount), Decimal("0"))
 
 
-def _compute_monetary_debit_note_allocations(
-    document: Any,
-    *,
-    document_type: str,
-    as_of_date: date,
-    current_view: bool,
-) -> Decimal:
-    """Suma las aplicaciones de notas de débito monetarias al documento."""
-    from cacao_accounting.monetary_notes import DEBIT_NOTE_TYPES, MONETARY_DEBIT_NOTE_RELATION
-
-    document_id = str(getattr(document, "id", ""))
-    company = getattr(document, "company", None)
-    if not document_id or not company:
-        return Decimal("0")
-    if document_type in DEBIT_NOTE_TYPES:
-        invoice_type = "sales_invoice" if document_type.startswith("sales_") else "purchase_invoice"
-        invoice_model = SalesInvoice if invoice_type == "sales_invoice" else PurchaseInvoice
-        query = (
-            select(func.sum(DocumentRelation.amount))
-            .join(
-                invoice_model,
-                (invoice_model.id == DocumentRelation.source_id) & (DocumentRelation.source_type == invoice_type),
-            )
-            .where(
-                DocumentRelation.target_type == document_type,
-                DocumentRelation.target_id == document_id,
-                DocumentRelation.relation_type == MONETARY_DEBIT_NOTE_RELATION,
-                _relation_active_at_cutoff(as_of_date),
-                (
-                    DocumentRelation.created <= utcnow()
-                    if current_view
-                    else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
-                ),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(invoice_model, as_of_date),
-                invoice_model.company == company,
-                invoice_model.posting_date <= as_of_date,
-            )
-        )
-        return decimal_or_zero(database.session.execute(query).scalar_one())
-    if document_type in {"sales_invoice", "purchase_invoice"}:
-        note_type = "sales_debit_note" if document_type == "sales_invoice" else "purchase_debit_note"
-        note_model = SalesInvoice if document_type == "sales_invoice" else PurchaseInvoice
-        query = (
-            select(func.sum(DocumentRelation.amount))
-            .join(
-                note_model,
-                (note_model.id == DocumentRelation.target_id) & (DocumentRelation.target_type == note_type),
-            )
-            .where(
-                DocumentRelation.source_type == document_type,
-                DocumentRelation.source_id == document_id,
-                DocumentRelation.relation_type == MONETARY_DEBIT_NOTE_RELATION,
-                _relation_active_at_cutoff(as_of_date),
-                (
-                    DocumentRelation.created <= utcnow()
-                    if current_view
-                    else DocumentRelation.created < _cutoff_exclusive_start(as_of_date)
-                ),
-                or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
-                _document_active_at_cutoff(note_model, as_of_date),
-                note_model.company == company,
-                note_model.posting_date <= as_of_date,
-            )
-        )
-        return decimal_or_zero(database.session.execute(query).scalar_one())
-    return Decimal("0")
-
-
-def _apply_monetary_debit_note_allocations(
-    balance: Decimal,
-    document: Any,
-    *,
-    document_type: str,
-    as_of_date: date,
-    current_view: bool,
-) -> Decimal:
-    """Ajusta el saldo por aplicaciones de notas de débito monetarias."""
-    from cacao_accounting.monetary_notes import DEBIT_NOTE_TYPES
-
-    allocated = _compute_monetary_debit_note_allocations(
-        document,
-        document_type=document_type,
-        as_of_date=as_of_date,
-        current_view=current_view,
-    )
-    if not allocated:
-        return balance
-    if document_type in DEBIT_NOTE_TYPES:
-        return balance - allocated
-    if document_type in {"sales_invoice", "purchase_invoice"}:
-        return balance + allocated
-    return balance
+def _monetary_relation_amount(relation: DocumentRelation, side: str) -> Decimal:
+    """Devuelve el importe de una aplicación en moneda de nota o de factura."""
+    if not relation.metadata_json:
+        return decimal_or_zero(relation.amount)
+    try:
+        metadata = json.loads(relation.metadata_json)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(_("La aplicación monetaria tiene metadatos inválidos.")) from exc
+    if not isinstance(metadata, dict):
+        raise ValueError(_("La aplicación monetaria tiene metadatos inválidos."))
+    if not metadata.get("monetary_note_allocation"):
+        return decimal_or_zero(relation.amount)
+    key = "note_amount" if side == "note" else "invoice_amount"
+    value = metadata.get(key)
+    if value is None:
+        raise ValueError(_("La aplicación monetaria no conserva el importe de cada moneda."))
+    return decimal_or_zero(value)
 
 
 def _compute_cash_consumed_from_reference(
@@ -1568,7 +1497,9 @@ def apply_payment_reconciliation(
     payment_remaining: dict[str, Decimal] = {}
     for raw_line in lines:
         if str(raw_line.get("source_kind") or "") == "monetary_note" or raw_line.get("note_id"):
-            _process_monetary_note_reconciliation_line(raw_line, company, party_type, party_id, allocation_date, processed)
+            _process_monetary_note_reconciliation_line(
+                raw_line, company, party_type, party_id, allocation_date, processed, reconciliation.id
+            )
             continue
         _process_reconciliation_line(
             raw_line, company, party_type, party_id, allocation_date, reconciliation.id, processed, payment_remaining
@@ -1590,7 +1521,7 @@ def apply_payment_reconciliation(
             )
         ).scalars()
     }
-    if payment_ids and posted_payment_ids == payment_ids:
+    if posted_payment_ids == payment_ids:
         try:
             reconcile_arap_to_gl(
                 company=company,
@@ -1634,15 +1565,15 @@ def _load_reconciliation_invoice(
     party_type: str,
 ) -> tuple[str, str, SalesInvoice | PurchaseInvoice]:
     """Carga la factura destino validando tipo, compañía y tercero."""
-    from cacao_accounting.monetary_notes import INVOICE_TYPES
+    from cacao_accounting.monetary_notes import INVOICE_TYPES, DEBIT_NOTE_TYPES, is_sales_note
 
     flow_source_type = normalize_doctype(str(raw_line.get("flow_source_type") or raw_line.get("reference_type") or ""))
-    if flow_source_type not in INVOICE_TYPES:
+    if flow_source_type not in INVOICE_TYPES | DEBIT_NOTE_TYPES:
         raise _document_flow_error(_("La nota monetaria solo puede aplicarse a facturas."), 409)
-    if (party_type == "customer") != (flow_source_type == "sales_invoice"):
+    if (party_type == "customer") != is_sales_note(flow_source_type):
         raise _document_flow_error(_("La factura no corresponde al tipo de tercero."), 409)
     document_id = str(raw_line.get("reference_id") or raw_line.get("document_id") or "").strip()
-    invoice_model = SalesInvoice if flow_source_type == "sales_invoice" else PurchaseInvoice
+    invoice_model = SalesInvoice if is_sales_note(flow_source_type) else PurchaseInvoice
     invoice = database.session.get(invoice_model, document_id) if document_id else None
     if invoice is None or str(invoice.company) != str(company) or str(invoice.document_type or "") != flow_source_type:
         raise _document_flow_error(_("La factura indicada no existe o no corresponde a la compañía."), 404)
@@ -1656,6 +1587,7 @@ def _process_monetary_note_reconciliation_line(
     party_id: str,
     allocation_date: date,
     processed: set[tuple[str, str, str]],
+    reconciliation_id: str,
 ) -> None:
     """Aplica una línea de conciliación cuyo origen es una nota monetaria."""
     from cacao_accounting.monetary_notes import apply_monetary_note_to_invoice
@@ -1663,6 +1595,8 @@ def _process_monetary_note_reconciliation_line(
     note, note_id = _load_reconciliation_monetary_note(raw_line, company, party_type, party_id)
     flow_source_type, document_id, invoice = _load_reconciliation_invoice(raw_line, company, party_type)
     allocated = decimal_or_zero(raw_line.get("allocated_amount"))
+    if any(decimal_or_zero(raw_line.get(field)) for field in ("discount_amount", "gain_loss_amount", "difference_amount")):
+        raise _document_flow_error(_("La aplicación de notas solo permite vincular saldos existentes."), 409)
     if allocated <= 0:
         raise _document_flow_error(_MSG_MONTO_MAYOR_CERO, 409)
     key = (note_id, flow_source_type, document_id)
@@ -1670,9 +1604,33 @@ def _process_monetary_note_reconciliation_line(
         raise _document_flow_error(_("No se puede aplicar la misma factura dos veces en la conciliación."), 409)
     processed.add(key)
     try:
-        apply_monetary_note_to_invoice(note, invoice, allocated, allocation_date=allocation_date)
+        relation = apply_monetary_note_to_invoice(
+            note,
+            invoice,
+            allocated,
+            allocation_date=allocation_date,
+            application_key=str(raw_line.get("uid") or raw_line.get("application_key") or "") or None,
+        )
     except ValueError as exc:
         raise _document_flow_error(str(exc), 409) from exc
+    database.session.add(
+        ReconciliationItem(
+            reconciliation_id=reconciliation_id,
+            reference_type=flow_source_type,
+            reference_id=document_id,
+            amount=allocated,
+            allocated_amount=allocated,
+            reconciliation_date=allocation_date,
+            source_type=str(note.document_type),
+            source_id=note_id,
+            target_type=flow_source_type,
+            target_id=document_id,
+            status="reconciled",
+        )
+    )
+    metadata = json.loads(relation.metadata_json)
+    metadata["reconciliation_id"] = reconciliation_id
+    relation.metadata_json = json.dumps(metadata, sort_keys=True)
 
 
 def _parse_reconciliation_line(raw_line: dict[str, Any]) -> _ReconciliationLineValues:

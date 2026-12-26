@@ -31075,6 +31075,34 @@ msgstr "Purchase price lists"
 msgid "Listas de precios de venta"
 msgstr "Sales price lists"
 
+#: cacao_accounting/admin/routes.py
+msgid "No se puede cambiar la compañía o moneda de una lista que ya tiene precios."
+msgstr "The company or currency of a price list with existing prices cannot be changed."
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Diagnóstico bancario"
+msgstr "Bank diagnostic"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Conciliación de compras"
+msgstr "Purchase reconciliation"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Línea de recepción de compra"
+msgstr "Purchase receipt line"
+
+#: cacao_accounting/reportes/helpers.py
+msgid "Asiento contable"
+msgstr "Journal entry"
+
+#: cacao_accounting/reportes/services.py
+msgid "Pago sin número"
+msgstr "Payment without a number"
+
+#: cacao_accounting/reportes/services.py
+msgid "Recepción sin número"
+msgstr "Receipt without a number"
+
 msgid "Aplicar a facturas"
 msgstr "Apply to invoices"
 
@@ -31213,8 +31241,8 @@ msgstr "The note and invoice must belong to the same party."
 msgid "La nota y la factura deben usar la misma moneda."
 msgstr "The note and invoice must use the same currency."
 
-msgid "La nota y las facturas deben usar la misma moneda. Los impuestos se rebajan proporcionalmente al monto aplicado."
-msgstr "The note and invoices must use the same currency. Taxes are reduced proportionally to the applied amount."
+msgid "Los impuestos se determinan al emitir la nota. La conciliación posterior solo aplica saldos."
+msgstr "Taxes are determined when issuing the note. Subsequent reconciliation only allocates balances."
 
 msgid "La nota ya está aplicada a esta factura."
 msgstr "The note is already applied to this invoice."
@@ -31278,3 +31306,69 @@ msgstr "Monetary notes can only be applied to approved invoices."
 
 msgid "Solo un usuario con acceso a Contabilidad puede cambiar la cuenta de descuento."
 msgstr "Only a user with Accounting access can change the discount account."
+
+msgid "La configuración fiscal de la nota es inválida."
+msgstr "The note tax configuration is invalid."
+
+msgid "Impuestos de la nota independiente"
+msgstr "Independent note taxes"
+
+msgid "Sin factura asociada, indique los impuestos aplicables o deje la lista vacía. Con factura asociada se hereda su configuración fiscal."
+msgstr "Without an associated invoice, enter applicable taxes or leave the list empty. An associated invoice supplies its tax configuration."
+
+msgid "Solo se pueden compensar documentos de saldo contrario."
+msgstr "Only documents with opposite balances can be offset."
+
+msgid "Solo se pueden compensar documentos aprobados del mismo módulo."
+msgstr "Only posted documents in the same module can be offset."
+
+msgid "Cuenta de impuesto"
+msgstr "Tax account"
+
+msgid "La fecha de aplicación no puede ser anterior a los documentos."
+msgstr "The allocation date cannot precede the documents."
+
+msgid "La aplicación monetaria tiene metadatos inválidos."
+msgstr "The monetary allocation has invalid metadata."
+
+msgid "La aplicación monetaria no conserva el importe de cada moneda."
+msgstr "The monetary allocation does not retain each currency amount."
+
+msgid "La aplicación ya fue registrada."
+msgstr "The allocation has already been recorded."
+
+msgid "Factura de origen (opcional)"
+msgstr "Original invoice (optional)"
+
+msgid "La aplicación de notas solo permite vincular saldos existentes."
+msgstr "Note allocation only permits linking existing balances."
+
+msgid "La factura no conserva el detalle fiscal necesario para heredar sus impuestos."
+msgstr "The invoice lacks the tax detail required to inherit its taxes."
+
+msgid "La nota monetaria no conserva su detalle fiscal."
+msgstr "The monetary note lacks its tax detail."
+
+msgid "La factura requiere una moneda transaccional explícita."
+msgstr "The invoice requires an explicit transaction currency."
+
+msgid "El monto convertido debe ser mayor que cero."
+msgstr "The converted amount must be greater than zero."
+
+msgid "La moneda de la referencia requiere precisión decimal configurada."
+msgstr "The reference currency requires configured decimal precision."
+
+msgid "La diferencia de cambio no puede ser negativa."
+msgstr "The exchange difference cannot be negative."
+
+msgid "La forma de pago no es válida."
+msgstr "The payment method is invalid."
+
+msgid "El tercero seleccionado no está activo o no tiene el rol indicado."
+msgstr "The selected party is inactive or lacks the required role."
+
+msgid "El tercero no está habilitado para la compañía del pago."
+msgstr "The party is not enabled for the payment company."
+
+msgid "Las líneas cambiaron durante la importación; vuelva a intentarlo."
+msgstr "The lines changed during import; please try again."

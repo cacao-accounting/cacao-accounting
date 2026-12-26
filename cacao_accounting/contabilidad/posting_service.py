@@ -1341,9 +1341,6 @@ def _create_payable_entry(
 
 def _monetary_note_tax_lines(
     document: Any,
-    *,
-    sales_note: bool,
-    defaults: Any,
 ) -> tuple[list[tuple[Any, Decimal, str]], Decimal]:
     """Resuelve las líneas fiscales de una nota monetaria y su total."""
     from cacao_accounting.fiscal_persistence_service import load_document_fiscal_lines
@@ -1357,23 +1354,16 @@ def _monetary_note_tax_lines(
         if amount <= 0:
             continue
         account_id = getattr(tax_line, "account_id", None)
-        if not account_id and defaults is not None:
-            account_id = defaults.default_sales_tax_account_id if sales_note else defaults.default_purchase_tax_account_id
         if not account_id:
             raise PostingError(_("Falta la cuenta contable del impuesto de la nota monetaria."))
         normalized.append((tax_line, amount, str(account_id)))
-        tax_total += amount
+        tax_total += -amount if tax_line.tax_type in {"withholding", "deduction"} else amount
     if normalized:
         return normalized, tax_total
     fallback_total = abs(_decimal_value(getattr(document, "tax_total", None)))
     if fallback_total <= 0:
         return [], Decimal("0")
-    account_id = None
-    if defaults is not None:
-        account_id = defaults.default_sales_tax_account_id if sales_note else defaults.default_purchase_tax_account_id
-    if not account_id:
-        raise PostingError(_("Falta la cuenta contable del impuesto de la nota monetaria."))
-    return [(None, fallback_total, str(account_id))], fallback_total
+    raise PostingError(_("La nota monetaria no conserva su detalle fiscal."))
 
 
 def _monetary_note_party_account(document: Any, company: str, sales_note: bool) -> str:
@@ -1450,14 +1440,15 @@ def _append_monetary_note_tax_entries(
     tax_debit: bool,
 ) -> None:
     """Agrega las entradas GL de impuestos de la nota monetaria."""
-    for _tax_line, amount, account_id in tax_lines:
+    for tax_line, amount, account_id in tax_lines:
+        debit_tax = not tax_debit if getattr(tax_line, "tax_type", None) in {"withholding", "deduction"} else tax_debit
         entries.append(
             _create_gl_entry(
                 context=context,
                 params=GLEntryParams(
                     account_id=account_id,
-                    debit=amount if tax_debit else Decimal("0"),
-                    credit=Decimal("0") if tax_debit else amount,
+                    debit=amount if debit_tax else Decimal("0"),
+                    credit=Decimal("0") if debit_tax else amount,
                     entry_remarks=_("Impuesto de nota monetaria"),
                 ),
             )
@@ -1466,7 +1457,6 @@ def _append_monetary_note_tax_entries(
 
 def _post_monetary_note(document: Any, ledger_code: str | None = None) -> list[GLEntry]:
     """Contabiliza una nota monetaria contra la cuenta de descuento y el mayor."""
-    from cacao_accounting.contabilidad.default_accounts import get_company_default_accounts
     from cacao_accounting.monetary_notes import default_discount_account_id, is_credit_note, is_sales_note
 
     company = _company_for(document)
@@ -1480,8 +1470,7 @@ def _post_monetary_note(document: Any, ledger_code: str | None = None) -> list[G
         getattr(document, "adjustment_account_id", None) or default_discount_account_id(company, document_type),
         _("Falta la cuenta de descuento configurada para la compañía."),
     )
-    defaults = get_company_default_accounts(company)
-    tax_lines, tax_total = _monetary_note_tax_lines(document, sales_note=sales_note, defaults=defaults)
+    tax_lines, tax_total = _monetary_note_tax_lines(document)
     base_amount = total - tax_total
     if base_amount < 0:
         raise PostingError(_("Los impuestos de la nota superan el monto total del documento."))
@@ -6175,6 +6164,9 @@ def _post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> None:
         post_journal_ar_ap(document, entries)
     else:
         post_document_ar_ap(document, entries)
+        from cacao_accounting.monetary_notes import post_initial_monetary_allocations
+
+        post_initial_monetary_allocations(document)
 
 
 def submit_document(document: Any, ledger_code: str | None = None) -> list[GLEntry]:

@@ -188,7 +188,7 @@
                   <template x-for="payment in payments" :key="'payment:' + payment.payment_id">
                     <option :value="'payment:' + payment.payment_id" x-text="payment.document_no + ' - ' + formatMoney(payment.unallocated_amount)"></option>
                   </template>
-                  <template x-for="note in notes" :key="'note:' + note.note_id">
+                  <template x-for="note in notes.filter(note => note.note_type === 'credit')" :key="'note:' + note.note_id">
                     <option :value="'note:' + note.note_id" x-text="note.document_no + ' - ' + formatMoney(note.unallocated_amount)"></option>
                   </template>
                 </select>
@@ -196,15 +196,15 @@
               <td>
                 <select class="form-select form-select-sm" x-model="line.reference_key" @change="selectDocument(line)">
                   <option value="">{{ _("Seleccione") }}</option>
-                  <template x-for="document in documents" :key="document.flow_source_type + ':' + document.reference_id">
+                  <template x-for="document in documentsFor(line)" :key="document.flow_source_type + ':' + document.reference_id">
                     <option :value="document.flow_source_type + ':' + document.reference_id" x-text="document.document_no"></option>
                   </template>
                 </select>
               </td>
               <td class="text-end" x-text="formatMoney(line.outstanding_amount)"></td>
               <td><input class="form-control form-control-sm text-end" type="number" min="0.0001" step="0.0001" x-model.number="line.allocated_amount"></td>
-              <td><input class="form-control form-control-sm text-end" type="number" min="0" step="0.0001" x-model.number="line.discount_amount"></td>
-              <td><input class="form-control form-control-sm text-end" type="number" step="0.0001" x-model.number="line.gain_loss_amount"></td>
+              <td><input class="form-control form-control-sm text-end" type="number" min="0" step="0.0001" x-model.number="line.discount_amount" :disabled="line.source_kind === 'monetary_note'"></td>
+              <td><input class="form-control form-control-sm text-end" type="number" step="0.0001" x-model.number="line.gain_loss_amount" :disabled="line.source_kind === 'monetary_note'"></td>
               <td><input class="form-control form-control-sm" type="text" x-model="line.notes"></td>
               <td>
                 <button class="btn btn-sm btn-outline-danger" type="button" @click="lines.splice(index, 1)">
@@ -386,6 +386,8 @@ function paymentReconciliation(initialCompany = '') {
         line.source_kind = 'monetary_note';
         line.note_id = value.slice(5);
         line.payment_id = '';
+        line.discount_amount = 0;
+        line.gain_loss_amount = 0;
         return;
       }
       if (value.startsWith('payment:')) {
@@ -397,6 +399,12 @@ function paymentReconciliation(initialCompany = '') {
       line.source_kind = 'payment';
       line.payment_id = '';
       line.note_id = '';
+    },
+    documentsFor(line) {
+      if (line.source_kind === 'monetary_note') {
+        return this.documents.filter(document => ['sales_invoice', 'purchase_invoice', 'sales_debit_note', 'purchase_debit_note'].includes(document.flow_source_type));
+      }
+      return this.documents;
     },
     selectDocument(line) {
       const document = this.documents.find((item) => `${item.flow_source_type}:${item.reference_id}` === line.reference_key);
@@ -416,6 +424,7 @@ function paymentReconciliation(initialCompany = '') {
         lines: this.lines
           .filter((line) => (line.payment_id || line.note_id) && line.reference_id && Number(line.allocated_amount || 0) > 0)
           .map((line) => ({
+            uid: line.uid,
             source_kind: line.source_kind || 'payment',
             payment_id: line.payment_id || '',
             note_id: line.note_id || '',

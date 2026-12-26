@@ -11,8 +11,11 @@ físicas.
 
 from __future__ import annotations
 
+import json
+
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 from sqlalchemy import select
@@ -50,7 +53,6 @@ MONETARY_NOTE_TYPES = SALES_MONETARY_TYPES | PURCHASE_MONETARY_TYPES
 CREDIT_NOTE_TYPES = frozenset({"sales_credit_note", "purchase_credit_note"})
 DEBIT_NOTE_TYPES = frozenset({"sales_debit_note", "purchase_debit_note"})
 INVOICE_TYPES = frozenset({"sales_invoice", "purchase_invoice"})
-MONETARY_DEBIT_NOTE_RELATION = "monetary_debit_note_allocation"
 
 DOCUMENT_TYPE_LABELS = {
     "sales_credit_note": "Nota de Crédito de Venta",
@@ -95,6 +97,21 @@ def _quantize_amount(value: Decimal, currency: str | None) -> Decimal:
     if not currency:
         return value
     return quantize_currency_amount(value, currency)
+
+
+def _conversion_rate(origin: str, destination: str, at_date: date) -> Decimal:
+    """Resuelve la conversión histórica exigida para una aplicación monetaria."""
+    if origin == destination:
+        return Decimal("1")
+    from cacao_accounting.document_flow.currency_resolver import CurrencyResolverError, resolve_conversion_rate
+
+    try:
+        rate = resolve_conversion_rate(origin, destination, at_date)
+    except CurrencyResolverError as exc:
+        raise ValueError(str(exc)) from exc
+    if rate <= 0:
+        raise ValueError(_("El tipo de cambio debe ser mayor que cero."))
+    return rate
 
 
 def _decimal_from_form(values: Mapping[str, Any], key: str) -> Decimal:
@@ -259,8 +276,6 @@ def get_open_invoices(
     rows: list[dict[str, Any]] = []
     for invoice in database.session.execute(query).scalars():
         document_currency = str(invoice.transaction_currency or "")
-        if currency and document_currency != currency:
-            continue
         outstanding = compute_outstanding_amount(invoice)
         if outstanding <= 0:
             continue
@@ -287,8 +302,10 @@ def _invoice_tax_components(invoice: Any, document_type: str) -> list[dict[str, 
     components: list[dict[str, Any]] = []
     for line in lines:
         amount = abs(Decimal(str(line.amount or "0")))
-        if amount <= 0 or not bool(getattr(line, "affects_document_total", True)):
+        if not bool(getattr(line, "affects_document_total", True)):
             continue
+        if amount > 0 and not line.account_id:
+            raise ValueError(_("La factura no conserva el detalle fiscal necesario para heredar sus impuestos."))
         components.append(
             {
                 "rule_id": line.rule_id,
@@ -300,6 +317,7 @@ def _invoice_tax_components(invoice: Any, document_type: str) -> list[dict[str, 
                 "amount": amount,
                 "accounting_treatment": line.accounting_treatment or "separate_tax_account",
                 "account_id": line.account_id,
+                "included_in_price": line.included_in_price,
                 "notes": line.notes,
                 "metadata_json": line.metadata_json,
                 "rule_snapshot_json": line.rule_snapshot_json,
@@ -311,34 +329,14 @@ def _invoice_tax_components(invoice: Any, document_type: str) -> list[dict[str, 
     tax_total = abs(Decimal(str(getattr(invoice, "tax_total", None) or "0")))
     if tax_total <= 0:
         return []
-    defaults = get_company_default_accounts(str(invoice.company))
-    account_id = None
-    if defaults is not None:
-        field = "default_sales_tax_account_id" if is_sales_note(document_type) else "default_purchase_tax_account_id"
-        account_id = getattr(defaults, field, None)
-    return [
-        {
-            "rule_id": None,
-            "concept": "Impuesto",
-            "tax_type": "percentage",
-            "calculation_method": "manual",
-            "base_amount": max(abs(Decimal(str(getattr(invoice, "grand_total", None) or "0"))) - tax_total, Decimal("0")),
-            "rate": Decimal("0"),
-            "amount": tax_total,
-            "accounting_treatment": "separate_tax_account",
-            "account_id": account_id,
-            "notes": None,
-            "metadata_json": None,
-            "rule_snapshot_json": None,
-            "source_payload_json": None,
-        }
-    ]
+    raise ValueError(_("La factura no conserva el detalle fiscal necesario para heredar sus impuestos."))
 
 
 def _allocation_tax_components(
     invoice: Any,
-    allocation_amount: Decimal,
+    invoice_amount: Decimal,
     note_currency: str,
+    invoice_to_note_rate: Decimal,
     document_type: str,
 ) -> tuple[list[dict[str, Any]], Decimal]:
     """Prorratea los impuestos de la factura según el monto aplicado."""
@@ -346,28 +344,19 @@ def _allocation_tax_components(
     components = _invoice_tax_components(invoice, document_type)
     if invoice_grand_total <= 0 or not components:
         return [], Decimal("0")
-    ratio = allocation_amount / invoice_grand_total
+    ratio = invoice_amount / invoice_grand_total
     scaled: list[dict[str, Any]] = []
     tax_total = Decimal("0")
     for component in components:
-        amount = _quantize_amount(component["amount"] * ratio, note_currency)
-        if amount <= 0:
-            continue
+        amount = _quantize_amount(component["amount"] * ratio * invoice_to_note_rate, note_currency)
         item = dict(component)
         item["amount"] = amount
-        item["base_amount"] = _quantize_amount(component["base_amount"] * ratio, note_currency)
+        item["base_amount"] = _quantize_amount(component["base_amount"] * ratio * invoice_to_note_rate, note_currency)
         scaled.append(item)
-        tax_total += amount
-    if tax_total > allocation_amount:
-        excess = tax_total - allocation_amount
-        for item in reversed(scaled):
-            reducible = min(item["amount"], excess)
-            item["amount"] -= reducible
-            excess -= reducible
-            tax_total -= reducible
-            if excess <= 0:
-                break
-        scaled = [item for item in scaled if item["amount"] > 0]
+        tax_total += -amount if item.get("tax_type") in {"withholding", "deduction"} else amount
+    note_amount = _quantize_amount(invoice_amount * invoice_to_note_rate, note_currency)
+    if tax_total > note_amount:
+        raise ValueError(_("Los impuestos de la nota no pueden exceder el monto total."))
     return scaled, _quantize_amount(tax_total, note_currency)
 
 
@@ -382,6 +371,8 @@ def _aggregate_tax_components(components: list[dict[str, Any]]) -> list[dict[str
             str(component.get("account_id") or ""),
             str(component.get("rate") or "0"),
             component.get("accounting_treatment"),
+            bool(component.get("included_in_price", False)),
+            component.get("rule_snapshot_json"),
         )
         current = aggregated.get(key)
         if current is None:
@@ -410,10 +401,16 @@ def _persist_note_tax_snapshot(
         document_id=str(note.id),
         currency=currency,
         subtotal=_quantize_amount(amount - tax_total, currency),
-        document_tax_total=tax_total,
+        document_tax_total=sum(
+            (row["amount"] for row in tax_components if row.get("tax_type") not in {"withholding", "deduction"}), Decimal("0")
+        ),
         capitalizable_tax_total=Decimal("0"),
-        separate_tax_total=tax_total,
-        withholding_total=Decimal("0"),
+        separate_tax_total=sum(
+            (row["amount"] for row in tax_components if row.get("tax_type") not in {"withholding", "deduction"}), Decimal("0")
+        ),
+        withholding_total=sum(
+            (row["amount"] for row in tax_components if row.get("tax_type") in {"withholding", "deduction"}), Decimal("0")
+        ),
         grand_total=amount,
     )
     database.session.add(summary)
@@ -435,7 +432,7 @@ def _persist_note_tax_snapshot(
                 affects_inventory=False,
                 affects_document_total=True,
                 affects_settlement=False,
-                included_in_price=False,
+                included_in_price=bool(component.get("included_in_price", False)),
                 notes=component.get("notes"),
                 metadata_json=component.get("metadata_json"),
                 rule_snapshot_json=component.get("rule_snapshot_json"),
@@ -563,8 +560,6 @@ def _form_invoice_choices(
     if source_invoice is None or any(row["id"] == str(source_invoice.id) for row in invoices):
         return invoices
     source_outstanding = compute_outstanding_amount(source_invoice)
-    if source_outstanding <= 0:
-        return invoices
     invoices.insert(
         0,
         {
@@ -622,6 +617,19 @@ def prepare_form_context(
         "invoices": invoices,
         "allocations": {row["id"]: str(values.get(f"allocation_{row['id']}") or "") for row in invoices},
         "from_invoice_id": str(from_invoice_id or ""),
+        "independent_taxes": str(values.get("independent_taxes") or "[]"),
+        "tax_accounts": list(
+            database.session.execute(
+                select(Accounts)
+                .where(
+                    Accounts.entity == company,
+                    Accounts.active.is_(True),
+                    Accounts.enabled.is_(True),
+                    Accounts.group.is_(False),
+                )
+                .order_by(Accounts.code)
+            ).scalars()
+        ),
         **account_context,
     }
 
@@ -655,6 +663,8 @@ def _resolve_note_header(
     if not base_currency:
         raise ValueError(_("La compañía requiere una moneda funcional configurada."))
     amount = _quantize_amount(_decimal_from_form(values, "amount"), currency)
+    if amount <= 0:
+        raise ValueError(_("Debe indicar un monto mayor que cero."))
     account = resolve_discount_account(company, document_type, values.get("adjustment_account_id"), user_id)
     return {
         "company": company,
@@ -677,7 +687,6 @@ def _validated_allocation_invoice(
     *,
     company: str,
     party_id: str | None,
-    currency: str,
     allocation_amount: Decimal,
 ) -> Decimal:
     """Valida una factura destino y devuelve el monto cuantizado."""
@@ -690,9 +699,10 @@ def _validated_allocation_invoice(
         raise ValueError(_("Solo se pueden aplicar notas monetarias a facturas aprobadas."))
     if str(_party_identifier(invoice) or "") != str(party_id):
         raise ValueError(_("La factura seleccionada no pertenece al tercero de la nota."))
-    if str(invoice.transaction_currency or "") != currency:
-        raise ValueError(_("La nota y la factura deben usar la misma moneda."))
-    amount = _quantize_amount(allocation_amount, currency)
+    invoice_currency = str(invoice.transaction_currency or "")
+    if not invoice_currency:
+        raise ValueError(_("La factura requiere una moneda transaccional explícita."))
+    amount = _quantize_amount(allocation_amount, invoice_currency)
     if is_credit_note(document_type) and amount > compute_outstanding_amount(invoice):
         raise ValueError(_("El monto aplicado excede el saldo pendiente de la factura."))
     return amount
@@ -702,14 +712,16 @@ def _collect_note_allocations(
     document_type: str,
     values: Mapping[str, Any],
     header: dict[str, Any],
-) -> tuple[list[tuple[Any, Decimal]], list[dict[str, Any]], Decimal]:
+) -> tuple[list[tuple[Any, Decimal, Decimal, Decimal]], list[dict[str, Any]], Decimal]:
     """Valida las aplicaciones de la nota y prorratea sus impuestos."""
     invoice_model = invoice_model_for(document_type)
-    validated: list[tuple[Any, Decimal]] = []
+    validated: list[tuple[Any, Decimal, Decimal, Decimal]] = []
     tax_components: list[dict[str, Any]] = []
     tax_total = Decimal("0")
     total_allocated = Decimal("0")
     for invoice_id, raw_amount in _allocation_rows_from_form(values):
+        if not is_credit_note(document_type):
+            raise ValueError(_("Solo se pueden compensar documentos de saldo contrario."))
         invoice = database.session.get(invoice_model, invoice_id)
         allocation_amount = _validated_allocation_invoice(
             document_type,
@@ -717,22 +729,94 @@ def _collect_note_allocations(
             invoice,
             company=header["company"],
             party_id=header["party_id"],
-            currency=header["currency"],
             allocation_amount=raw_amount,
         )
-        total_allocated += allocation_amount
+        invoice_currency = str(invoice.transaction_currency or "")
+        invoice_to_note_rate = _conversion_rate(invoice_currency, header["currency"], header["posting_date"])
+        note_amount = _quantize_amount(allocation_amount * invoice_to_note_rate, header["currency"])
+        total_allocated += note_amount
         if total_allocated > header["amount"]:
             raise ValueError(_("El monto aplicado no puede exceder el monto total de la nota."))
         components, component_tax_total = _allocation_tax_components(
-            invoice, allocation_amount, header["currency"], document_type
+            invoice, allocation_amount, header["currency"], invoice_to_note_rate, document_type
         )
         tax_components.extend(components)
         tax_total += component_tax_total
-        validated.append((invoice, allocation_amount))
+        validated.append((invoice, allocation_amount, note_amount, invoice_to_note_rate))
     tax_total = _quantize_amount(tax_total, header["currency"])
     if tax_total > header["amount"]:
         raise ValueError(_("Los impuestos de la nota no pueden exceder el monto total."))
     return validated, tax_components, tax_total
+
+
+def _independent_note_taxes(
+    document_type: str, values: Mapping[str, Any], header: dict[str, Any]
+) -> tuple[list[dict[str, Any]], Decimal]:
+    """Calculate explicitly captured taxes without selecting company tax rules."""
+    from cacao_accounting.fiscal_resolution_service import calculate_document_fiscal_result, manual_tax_rules_from_payload
+
+    raw = values.get("independent_taxes") or "[]"
+    try:
+        payload = json.loads(str(raw))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(_("La configuración fiscal de la nota es inválida.")) from exc
+    if not isinstance(payload, list):
+        raise ValueError(_("La configuración fiscal de la nota es inválida."))
+    components = []
+    for index, line in enumerate(payload):
+        if not isinstance(line, dict):
+            raise ValueError(_("La configuración fiscal de la nota es inválida."))
+        account = _validated_account(header["company"], line.get("account_id"))
+        rule_payload = {
+            "manual": True,
+            "concept": str(line.get("concept") or "Impuesto"),
+            "base_amount": line.get("base_amount"),
+            "rate": line.get("rate"),
+            "calculation_method": str(line.get("calculation_method") or "percentage"),
+            "tax_type": str(line.get("tax_type") or "tax"),
+            "amount": line.get("amount"),
+            "account_id": account.id,
+        }
+        event = "sales_invoice_confirmed" if is_sales_note(document_type) else "purchase_invoice_confirmed"
+        result = calculate_document_fiscal_result(
+            SimpleNamespace(
+                document_type=document_type,
+                company=header["company"],
+                posting_date=header["posting_date"],
+                transaction_currency=header["currency"],
+                base_currency=header["base_currency"],
+            ),
+            [],
+            company=header["company"],
+            rules=[],
+            extra_rules=manual_tax_rules_from_payload([rule_payload], event, start_order=index + 1),
+            base_amount=header["amount"],
+        )
+        if result.errors:
+            raise ValueError("; ".join(result.errors))
+        for fiscal_line in result.tax_lines:
+            components.append(
+                {
+                    "concept": fiscal_line.concept,
+                    "base_amount": fiscal_line.base_amount,
+                    "rate": fiscal_line.rate,
+                    "amount": fiscal_line.amount,
+                    "account_id": account.id,
+                    "calculation_method": fiscal_line.calculation_method,
+                    "tax_type": fiscal_line.type,
+                    "accounting_treatment": "separate_tax_account",
+                }
+            )
+    total = _quantize_amount(
+        sum(
+            (-line["amount"] if line["tax_type"] in {"withholding", "deduction"} else line["amount"] for line in components),
+            Decimal("0"),
+        ),
+        header["currency"],
+    )
+    if total > header["amount"]:
+        raise ValueError(_("Los impuestos de la nota no pueden exceder el monto total."))
+    return components, total
 
 
 def _build_monetary_note(
@@ -785,13 +869,13 @@ def _build_monetary_note(
 def _create_note_allocation_relations(
     note: SalesInvoice | PurchaseInvoice,
     document_type: str,
-    allocations: list[tuple[Any, Decimal]],
+    allocations: list[tuple[Any, Decimal, Decimal, Decimal]],
 ) -> None:
     """Registra las relaciones de aplicación de la nota a sus facturas."""
     invoice_type = "sales_invoice" if is_sales_note(document_type) else "purchase_invoice"
-    relation_type = "invoice_reversal" if is_credit_note(document_type) else MONETARY_DEBIT_NOTE_RELATION
-    for invoice, allocation_amount in allocations:
-        create_document_relation(
+    relation_type = "monetary_credit_allocation" if is_credit_note(document_type) else "monetary_note_origin"
+    for invoice, invoice_amount, note_amount, invoice_to_note_rate in allocations:
+        relation = create_document_relation(
             source_type=str(invoice.document_type or invoice_type),
             source_id=str(invoice.id),
             source_item_id=None,
@@ -799,9 +883,21 @@ def _create_note_allocation_relations(
             target_id=str(note.id),
             target_item_id=None,
             qty=Decimal("1"),
-            rate=allocation_amount,
-            amount=allocation_amount,
+            rate=invoice_to_note_rate,
+            amount=invoice_amount if is_credit_note(document_type) else Decimal("0"),
             relation_type=relation_type,
+        )
+        relation.metadata_json = json.dumps(
+            {
+                "monetary_note_allocation": True,
+                "application_date": note.posting_date.isoformat(),
+                "invoice_currency": str(invoice.transaction_currency or ""),
+                "invoice_amount": str(invoice_amount),
+                "note_currency": str(note.transaction_currency or ""),
+                "note_amount": str(note_amount),
+                "invoice_to_note_rate": str(invoice_to_note_rate),
+            },
+            sort_keys=True,
         )
 
 
@@ -815,6 +911,24 @@ def create_monetary_note(
         raise ValueError(_("El tipo de documento no corresponde a una nota monetaria."))
     header = _resolve_note_header(document_type, values, user_id)
     allocations, tax_components, tax_total = _collect_note_allocations(document_type, values, header)
+    source_id = str(values.get("from_invoice") or "").strip()
+    source_invoice = None
+    if source_id:
+        source_invoice = database.session.get(invoice_model_for(document_type), source_id)
+        _validated_allocation_invoice(
+            document_type,
+            source_id,
+            source_invoice,
+            company=header["company"],
+            party_id=header["party_id"],
+            allocation_amount=Decimal("0"),
+        )
+        rate = _conversion_rate(str(source_invoice.transaction_currency), header["currency"], header["posting_date"])
+        tax_components, tax_total = _allocation_tax_components(
+            source_invoice, header["amount"] / rate, header["currency"], rate, document_type
+        )
+    elif not allocations:
+        tax_components, tax_total = _independent_note_taxes(document_type, values, header)
     note = _build_monetary_note(document_type, header, values, tax_total)
     database.session.add(note)
     database.session.flush()
@@ -834,6 +948,19 @@ def create_monetary_note(
         tax_total,
     )
     _create_note_allocation_relations(note, document_type, allocations)
+    if source_invoice is not None:
+        create_document_relation(
+            source_type=str(source_invoice.document_type),
+            source_id=str(source_invoice.id),
+            source_item_id=None,
+            target_type=document_type,
+            target_id=str(note.id),
+            target_item_id=None,
+            qty=Decimal("1"),
+            rate=Decimal("1"),
+            amount=Decimal("0"),
+            relation_type="monetary_note_origin",
+        )
     note = _refresh_note_amounts(note)
     log_create(note)
     database.session.flush()
@@ -857,14 +984,17 @@ def _validate_note_relation_identity(
         raise ValueError(_("El documento no es una nota monetaria."))
     if getattr(note, "docstatus", 0) != 1:
         raise ValueError(_("La nota monetaria debe estar aprobada para aplicarse."))
-    if str(getattr(invoice, "document_type", "") or "") not in INVOICE_TYPES:
+    if not is_credit_note(str(note.document_type or "")):
+        raise ValueError(_("Solo se pueden compensar documentos de saldo contrario."))
+    target_types = INVOICE_TYPES | DEBIT_NOTE_TYPES
+    if str(getattr(invoice, "document_type", "") or "") not in target_types:
         raise ValueError(_("La nota monetaria solo puede aplicarse a facturas."))
+    if getattr(invoice, "docstatus", 0) != 1 or is_sales_note(note.document_type) != is_sales_note(invoice.document_type):
+        raise ValueError(_("Solo se pueden compensar documentos aprobados del mismo módulo."))
     if str(note.company) != str(invoice.company):
         raise ValueError(_("La nota y la factura deben pertenecer a la misma compañía."))
     if str(_party_identifier(note) or "") != str(_party_identifier(invoice) or ""):
         raise ValueError(_("La nota y la factura deben pertenecer al mismo tercero."))
-    if str(note.transaction_currency or "") != str(invoice.transaction_currency or ""):
-        raise ValueError(_("La nota y la factura deben usar la misma moneda."))
     return str(note.document_type or "")
 
 
@@ -874,36 +1004,25 @@ def _validate_note_application_amounts(
     amount: Decimal,
     document_type: str,
     allocation_date: date | None,
-) -> Decimal:
-    """Valida el monto aplicado contra los saldos disponibles."""
-    amount = _quantize_amount(Decimal(str(amount)), str(note.transaction_currency or ""))
-    if not amount.is_finite() or amount <= 0:
+) -> tuple[Decimal, Decimal, Decimal, date]:
+    """Valida montos en ambas monedas y resuelve la tasa de la aplicación."""
+    invoice_currency = str(invoice.transaction_currency or "")
+    note_currency = str(note.transaction_currency or "")
+    application_date = allocation_date or date.today()
+    raw_amount = Decimal(str(amount))
+    if not raw_amount.is_finite() or raw_amount <= 0:
         raise ValueError(_("El monto aplicado debe ser mayor que cero."))
-    if amount > compute_outstanding_amount(note, as_of_date=allocation_date):
+    invoice_amount = _quantize_amount(raw_amount, invoice_currency)
+    invoice_to_note_rate = _conversion_rate(invoice_currency, note_currency, application_date)
+    note_amount = _quantize_amount(invoice_amount * invoice_to_note_rate, note_currency)
+    if note_amount <= 0:
+        raise ValueError(_("El monto convertido debe ser mayor que cero."))
+    if note_amount > compute_outstanding_amount(note, as_of_date=application_date):
         raise ValueError(_("El monto aplicado excede el saldo disponible de la nota."))
     if is_credit_note(document_type):
-        if amount > compute_outstanding_amount(invoice, as_of_date=allocation_date):
+        if invoice_amount > compute_outstanding_amount(invoice, as_of_date=application_date):
             raise ValueError(_("El monto aplicado excede el saldo pendiente de la factura."))
-    return amount
-
-
-def _existing_note_relation(
-    note: SalesInvoice | PurchaseInvoice,
-    invoice: SalesInvoice | PurchaseInvoice,
-    document_type: str,
-    relation_type: str,
-) -> DocumentRelation | None:
-    """Busca una aplicación activa previa entre factura y nota."""
-    return database.session.execute(
-        select(DocumentRelation).where(
-            DocumentRelation.source_type == str(invoice.document_type or ""),
-            DocumentRelation.source_id == str(invoice.id),
-            DocumentRelation.target_type == document_type,
-            DocumentRelation.target_id == str(note.id),
-            DocumentRelation.relation_type == relation_type,
-            DocumentRelation.status == "active",
-        )
-    ).scalar_one_or_none()
+    return invoice_amount, note_amount, invoice_to_note_rate, application_date
 
 
 def apply_monetary_note_to_invoice(
@@ -912,13 +1031,33 @@ def apply_monetary_note_to_invoice(
     amount: Decimal,
     *,
     allocation_date: date | None = None,
+    application_key: str | None = None,
 ) -> DocumentRelation:
     """Aplica una nota monetaria abierta contra una factura del mismo tercero."""
+    from cacao_accounting.document_flow.service import get_document_fresh, lock_document_flow_document
+    from cacao_accounting.document_identifiers import validate_accounting_period
+
+    for document in sorted((note, invoice), key=lambda row: (str(row.document_type), str(row.id))):
+        lock_document_flow_document(str(document.document_type), str(document.id))
+        get_document_fresh(str(document.document_type), str(document.id))
     document_type = _validate_note_relation_identity(note, invoice)
-    amount = _validate_note_application_amounts(note, invoice, amount, document_type, allocation_date)
-    relation_type = "invoice_reversal" if is_credit_note(document_type) else MONETARY_DEBIT_NOTE_RELATION
-    if _existing_note_relation(note, invoice, document_type, relation_type) is not None:
-        raise ValueError(_("La nota ya está aplicada a esta factura."))
+    if application_key:
+        prior = database.session.scalars(
+            select(DocumentRelation).where(
+                DocumentRelation.target_type == document_type,
+                DocumentRelation.target_id == str(note.id),
+                DocumentRelation.relation_type == "monetary_credit_allocation",
+            )
+        ).all()
+        if any(json.loads(row.metadata_json or "{}").get("application_key") == application_key for row in prior):
+            raise ValueError(_("La aplicación ya fue registrada."))
+    invoice_amount, note_amount, invoice_to_note_rate, application_date = _validate_note_application_amounts(
+        note, invoice, amount, document_type, allocation_date
+    )
+    validate_accounting_period(str(note.company), application_date)
+    if application_date < max(note.posting_date, invoice.posting_date):
+        raise ValueError(_("La fecha de aplicación no puede ser anterior a los documentos."))
+    relation_type = "monetary_credit_allocation"
     relation = create_document_relation(
         source_type=str(invoice.document_type or ""),
         source_id=str(invoice.id),
@@ -927,15 +1066,60 @@ def apply_monetary_note_to_invoice(
         target_id=str(note.id),
         target_item_id=None,
         qty=Decimal("1"),
-        rate=amount,
-        amount=amount,
+        rate=invoice_to_note_rate,
+        amount=invoice_amount,
         relation_type=relation_type,
     )
+    relation.metadata_json = json.dumps(
+        {
+            "monetary_note_allocation": True,
+            "application_key": application_key,
+            "application_date": application_date.isoformat(),
+            "invoice_currency": str(invoice.transaction_currency or ""),
+            "invoice_amount": str(invoice_amount),
+            "note_currency": str(note.transaction_currency or ""),
+            "note_amount": str(note_amount),
+            "invoice_to_note_rate": str(invoice_to_note_rate),
+        },
+        default=str,
+        sort_keys=True,
+    )
+    from cacao_accounting.contabilidad.arap_ledger_service import post_monetary_note_application
+
+    post_monetary_note_application(note, invoice, relation, note_amount=note_amount, at_date=application_date)
     from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
 
     refresh_outstanding_amount_cache(note)
     refresh_outstanding_amount_cache(invoice)
     return relation
+
+
+def post_initial_monetary_allocations(note: Any) -> None:
+    """Record creation-time credit applications after opening the note ledger."""
+    if not is_monetary_note(note) or not is_credit_note(note.document_type):
+        return
+    from cacao_accounting.contabilidad.arap_ledger_service import post_monetary_note_application
+
+    relations = database.session.scalars(
+        select(DocumentRelation).where(
+            DocumentRelation.target_type == str(note.document_type),
+            DocumentRelation.target_id == str(note.id),
+            DocumentRelation.relation_type == "monetary_credit_allocation",
+            DocumentRelation.status == "active",
+        )
+    ).all()
+    for relation in relations:
+        invoice = database.session.get(invoice_model_for(relation.source_type), relation.source_id)
+        metadata = json.loads(relation.metadata_json)
+        post_monetary_note_application(
+            note,
+            invoice,
+            relation,
+            note_amount=Decimal(metadata["note_amount"]),
+            at_date=note.posting_date,
+        )
+    _refresh_note_amounts(note)
+    refresh_monetary_note_invoices(note)
 
 
 def refresh_monetary_note_invoices(note: SalesInvoice | PurchaseInvoice) -> None:
