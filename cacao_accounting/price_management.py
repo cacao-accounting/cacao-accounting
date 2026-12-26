@@ -244,7 +244,7 @@ def _find_existing_price(
     else:
         query = query.filter_by(min_qty=min_qty)
     if for_update:
-        query = query.with_for_update()
+        query = query.with_for_update().execution_options(populate_existing=True)
     return list(database.session.execute(query).scalars().all())
 
 

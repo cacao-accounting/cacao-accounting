@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from openpyxl import load_workbook
 import pytest
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 
 from cacao_accounting.database import Item, ItemPrice, PriceList, UOM, database
 from cacao_accounting.price_management import (
@@ -213,6 +215,29 @@ def test_aplicar_preview_no_sobrescribe_cambio_concurrente(app, entorno_contable
             with pytest.raises(PriceImportError, match="Los datos cambiaron desde la previsualización"):
                 apply_price_import(preview)
 
+            assert database.session.get(ItemPrice, ids["existing_id"]).price == Decimal("11")
+    finally:
+        _cleanup(app, ids)
+
+
+def test_aplicar_preview_relee_tarifa_cambiada_por_otra_sesion(app, entorno_contable):
+    """A cached ORM row cannot hide a committed price change from another session."""
+    del entorno_contable
+    ids = _seed_prices(app)
+    csv_bytes = _csv_import("cacao", ids["price_list"], ids["item"], [("UND", "15.00", "0", "")])
+    try:
+        with app.app_context():
+            preview = preview_price_import("precios.csv", csv_bytes, {ids["price_list_id"]})
+            cached_price = database.session.get(ItemPrice, ids["existing_id"])
+            assert cached_price.price == Decimal("10")
+            with Session(database.engine) as concurrent_session:
+                concurrent_session.execute(
+                    update(ItemPrice).where(ItemPrice.id == ids["existing_id"]).values(price=Decimal("11"))
+                )
+                concurrent_session.commit()
+            assert cached_price.price == Decimal("10")
+            with pytest.raises(PriceImportError, match="Los datos cambiaron desde la previsualización"):
+                apply_price_import(preview)
             assert database.session.get(ItemPrice, ids["existing_id"]).price == Decimal("11")
     finally:
         _cleanup(app, ids)
