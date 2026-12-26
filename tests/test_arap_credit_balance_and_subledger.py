@@ -17,6 +17,7 @@ from cacao_accounting.contabilidad.balance_confirmation import get_open_document
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     Party,
+    PaymentEntry,
     PurchaseInvoice,
     SalesInvoice,
     database,
@@ -40,6 +41,81 @@ def _customer_id() -> str:
 def _supplier_id() -> str:
     """Devuelve el proveedor del escenario contable."""
     return str(database.session.execute(select(Party.id).filter_by(code="PRV001")).scalar_one())
+
+
+def test_subledger_solo_abiertos_respeta_fecha_y_totales(entorno_contable_aislado):
+    """Una nota liquidada desaparece solo después de su aplicación."""
+    with entorno_contable_aislado.app.app_context():
+        party_id = _customer_id()
+        closed_note = _credit_note(party_id, Decimal("500"), "sales_credit_note", is_return=False)
+        open_note = _credit_note(party_id, Decimal("200"), "sales_credit_note", is_return=False)
+        _ledger_row(closed_note, party_id, Decimal("-500"), "opening")
+        _ledger_row(closed_note, party_id, Decimal("500"), "allocation", posting_date=date(2026, 5, 25))
+        _ledger_row(open_note, party_id, Decimal("-200"), "opening")
+        database.session.commit()
+
+        def report(cutoff, open_only):
+            return get_ar_ap_subledger(
+                SubledgerFilters(
+                    company="cacao", party_type="customer", party_id=party_id, as_of_date=cutoff, open_only=open_only
+                )
+            )
+
+        before = report(date(2026, 5, 20), True)
+        after = report(CORTE, True)
+        complete = report(CORTE, False)
+        assert {row.source_id for row in before.rows} == {closed_note.id, open_note.id}
+        assert {row.source_id for row in after.rows} == {open_note.id}
+        assert {row.source_id for row in complete.rows} == {closed_note.id, open_note.id}
+        assert after.totals["outstanding_amount"] == Decimal("-200")
+        assert after.totals["original_amount"] == Decimal("-200")
+
+
+def test_subledger_solo_abiertos_incluye_anticipos_pendientes(entorno_contable_aislado):
+    """Un cobro queda fuera únicamente después de aplicar todo su anticipo."""
+    with entorno_contable_aislado.app.app_context():
+        party_id = _customer_id()
+        payment = PaymentEntry(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            payment_type="receive",
+            docstatus=1,
+            posting_date=date(2026, 5, 15),
+            currency="NIO",
+            received_amount=Decimal("100"),
+            base_received_amount=Decimal("100"),
+        )
+        database.session.add(payment)
+        database.session.flush()
+        for posting_date, event_type, amount in (
+            (date(2026, 5, 15), "opening", Decimal("-100")),
+            (date(2026, 5, 20), "allocation", Decimal("100")),
+        ):
+            database.session.add(
+                ARAPLedgerEntry(
+                    company="cacao",
+                    ledger_type="ar",
+                    party_type="customer",
+                    party_id=party_id,
+                    document_type="payment_entry",
+                    document_id=str(payment.id),
+                    document_no="COBRO-2840",
+                    posting_date=posting_date,
+                    event_type=event_type,
+                    currency="NIO",
+                    document_amount=amount,
+                )
+            )
+        database.session.commit()
+
+        def report(cutoff):
+            return get_ar_ap_subledger(
+                SubledgerFilters(company="cacao", party_type="customer", party_id=party_id, as_of_date=cutoff, open_only=True)
+            )
+
+        assert [row.source_id for row in report(date(2026, 5, 19)).rows] == [payment.id]
+        assert report(date(2026, 5, 20)).rows == []
 
 
 def _credit_note(party_id: str, amount: Decimal, document_type: str, is_return: bool) -> SalesInvoice:
@@ -69,6 +145,7 @@ def _ledger_row(
     party_id: str,
     amount: Decimal,
     event_type: str,
+    posting_date: date = date(2026, 5, 15),
 ) -> ARAPLedgerEntry:
     """Registra una fila AR canónica para el documento."""
     row = ARAPLedgerEntry(
@@ -79,7 +156,7 @@ def _ledger_row(
         document_type=str(document.document_type),
         document_id=str(document.id),
         document_no=document.document_no or str(document.id),
-        posting_date=date(2026, 5, 15),
+        posting_date=posting_date,
         event_type=event_type,
         currency="NIO",
         document_amount=amount,

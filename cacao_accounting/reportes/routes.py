@@ -911,7 +911,7 @@ def accounts_receivable():
     as_of_date = _resolve_as_of_date(company)
     party_id = request.args.get("party_id") or None
     report = get_ar_ap_subledger(
-        SubledgerFilters(company=company, party_type="customer", party_id=party_id, as_of_date=as_of_date)
+        SubledgerFilters(company=company, party_type="customer", party_id=party_id, as_of_date=as_of_date, open_only=True)
     )
     return _render_operational_framework(
         "accounts-receivable",

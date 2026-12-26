@@ -89,6 +89,7 @@ class SubledgerFilters:
     page_size: int = 100
     period_from: str | None = None
     period_to: str | None = None
+    open_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -765,6 +766,8 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
     for document in database.session.execute(query.order_by(document_model.posting_date)).scalars():
         amounts.append(_subledger_row(document, document_type, party_labels, effective_as_of, filters.company))
     amounts.extend(_payment_subledger_rows(filters, effective_as_of, party_labels))
+    if filters.open_only:
+        amounts = [amount for amount in amounts if amount[3] != 0]
 
     return PaginatedReport(
         rows=[amounts[0] for amounts in amounts],
