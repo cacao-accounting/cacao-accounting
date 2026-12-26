@@ -11,9 +11,17 @@ from decimal import Decimal
 from uuid import uuid4
 
 from openpyxl import load_workbook
+import pytest
 
 from cacao_accounting.database import Item, ItemPrice, PriceList, UOM, database
-from cacao_accounting.price_management import PRICE_IMPORT_HEADERS
+from cacao_accounting.price_management import (
+    PRICE_IMPORT_HEADERS,
+    PriceImportError,
+    apply_price_import,
+    build_price_export,
+    _parse_price_rows,
+    preview_price_import,
+)
 
 
 def _csv_import(company: str, price_list: str, item: str, rows: list[tuple[str, str, str, str]]) -> bytes:
@@ -190,6 +198,90 @@ def test_confirmacion_se_bloquea_si_los_precios_cambiaron(app, entorno_contable,
         _cleanup(app, ids)
 
 
+def test_aplicar_preview_no_sobrescribe_cambio_concurrente(app, entorno_contable):
+    """La aplicación detecta cambios ocurridos después de crear la previsualización."""
+    del entorno_contable
+    ids = _seed_prices(app)
+    csv_bytes = _csv_import("cacao", ids["price_list"], ids["item"], [("UND", "15.00", "0", "")])
+    try:
+        with app.app_context():
+            preview = preview_price_import("precios.csv", csv_bytes, {ids["price_list_id"]})
+            price = database.session.get(ItemPrice, ids["existing_id"])
+            price.price = Decimal("11")
+            database.session.commit()
+
+            with pytest.raises(PriceImportError, match="Los datos cambiaron desde la previsualización"):
+                apply_price_import(preview)
+
+            assert database.session.get(ItemPrice, ids["existing_id"]).price == Decimal("11")
+    finally:
+        _cleanup(app, ids)
+
+
+def test_aplicar_preview_rechaza_tarifa_creada_concurrentemente(app, entorno_contable):
+    """La aplicación no crea un duplicado si otro proceso insertó los mismos criterios."""
+    del entorno_contable
+    ids = _seed_prices(app)
+    csv_bytes = _csv_import("cacao", ids["price_list"], ids["item"], [("UND", "15.00", "5", "")])
+    try:
+        with app.app_context():
+            preview = preview_price_import("precios.csv", csv_bytes, {ids["price_list_id"]})
+            database.session.add(
+                ItemPrice(
+                    item_code=ids["item"],
+                    price_list_id=ids["price_list_id"],
+                    uom="UND",
+                    price=Decimal("12"),
+                    min_qty=Decimal("5"),
+                )
+            )
+            database.session.commit()
+
+            with pytest.raises(PriceImportError, match="Los datos cambiaron desde la previsualización"):
+                apply_price_import(preview)
+
+            matching = (
+                database.session.execute(
+                    database.select(ItemPrice).filter_by(
+                        price_list_id=ids["price_list_id"], item_code=ids["item"], min_qty=Decimal("5")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(matching) == 1
+            assert matching[0].price == Decimal("12")
+    finally:
+        _cleanup(app, ids)
+
+
+def test_aplicar_preview_rechaza_cambio_de_moneda_de_lista(app, entorno_contable):
+    """Una moneda distinta no reinterpreta el precio confirmado en la preview."""
+    del entorno_contable
+    ids = _seed_prices(app)
+    csv_bytes = _csv_import("cacao", ids["price_list"], ids["item"], [("UND", "15.00", "0", "")])
+    try:
+        with app.app_context():
+            database.session.execute(database.delete(ItemPrice).where(ItemPrice.price_list_id == ids["price_list_id"]))
+            database.session.commit()
+            preview = preview_price_import("precios.csv", csv_bytes, {ids["price_list_id"]})
+            price_list = database.session.get(PriceList, ids["price_list_id"])
+            price_list.currency = None
+            database.session.commit()
+
+            with pytest.raises(PriceImportError, match="Los datos cambiaron desde la previsualización"):
+                apply_price_import(preview)
+
+            assert (
+                database.session.execute(database.select(ItemPrice).filter_by(price_list_id=ids["price_list_id"]))
+                .scalars()
+                .all()
+                == []
+            )
+    finally:
+        _cleanup(app, ids)
+
+
 def test_exportacion_genera_plantilla_xlsx_y_csv(app, entorno_contable, authenticated_client):
     """La descarga expone columnas legibles y el nombre de la lista, no su ULID."""
     del entorno_contable
@@ -203,6 +295,13 @@ def test_exportacion_genera_plantilla_xlsx_y_csv(app, entorno_contable, authenti
         assert tuple(rows[0]) == PRICE_IMPORT_HEADERS
         assert any(row[1] == ids["price_list"] and row[2] == ids["item"] for row in rows[1:])
         assert all(ids["price_list_id"] not in str(cell or "") for row in rows[1:] for cell in row)
+
+        item_search = client.get(
+            f"/settings/item-prices/export?format=xlsx&price_list_id={ids['price_list_id']}&search={ids['item']}"
+        )
+        assert item_search.status_code == 200
+        searched_rows = list(load_workbook(io.BytesIO(item_search.data)).active.values)
+        assert any(row[2] == ids["item"] for row in searched_rows[1:])
 
         csv_response = client.get(f"/settings/item-prices/export?format=csv&price_list_id={ids['price_list_id']}")
         assert csv_response.status_code == 200
@@ -222,3 +321,50 @@ def test_exportacion_genera_plantilla_xlsx_y_csv(app, entorno_contable, authenti
         assert "Errores" in roundtrip_html
     finally:
         _cleanup(app, ids)
+
+
+def test_export_xlsx_escribe_codigos_controlados_por_usuario_como_texto():
+    """Un nombre del catálogo con fórmula potencial permanece como dato literal."""
+    content, _, _ = build_price_export(
+        [
+            {
+                "Compañía": "cacao",
+                "Lista de precios": '=HYPERLINK("https://example.invalid")',
+                "Artículo": "ITEM-1",
+                "UOM": "UND",
+                "Precio": "10",
+                "Cantidad mínima": "0",
+                "Válido desde": "",
+                "Válido hasta": "",
+            }
+        ],
+        "xlsx",
+    )
+
+    cell = load_workbook(io.BytesIO(content)).active["B2"]
+    assert cell.value == '=HYPERLINK("https://example.invalid")'
+    assert cell.data_type == "s"
+
+
+def test_export_csv_escapa_formula_y_preserva_el_valor_al_reimportar():
+    """La protección del CSV evita fórmulas y conserva el dato al reimportarlo."""
+    formula_like_name = '=HYPERLINK("https://example.invalid")'
+    content, _, _ = build_price_export(
+        [
+            {
+                "Compañía": "cacao",
+                "Lista de precios": formula_like_name,
+                "Artículo": "ITEM-1",
+                "UOM": "UND",
+                "Precio": "10",
+                "Cantidad mínima": "0",
+                "Válido desde": "",
+                "Válido hasta": "",
+            }
+        ],
+        "csv",
+    )
+
+    assert b"'=HYPERLINK" in content
+    imported = _parse_price_rows("precios.csv", content)
+    assert imported[0]["Lista de precios"] == formula_like_name

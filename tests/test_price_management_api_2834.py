@@ -280,3 +280,59 @@ def test_roles_revocados_o_sin_rol_no_acceden_a_precios(price_role_scenario):
     menu_member = _client(application, ids["member"]).get("/sales", follow_redirects=True).get_data(as_text=True)
     assert "kind=selling" not in menu_member
     assert "ca-no-access" in menu_member
+
+
+def test_lista_con_precios_no_cambia_compania_ni_moneda(price_role_scenario):
+    """Cambiar compañía o moneda no reinterpreta precios ya configurados."""
+    application, ids = price_role_scenario
+    with application.app_context():
+        suffix = ids["buyer"].rsplit("-", maxsplit=1)[-1]
+        database.session.add_all(
+            [
+                Currency(code="USD", name="Dólar", decimals=2, active=True, default=False),
+                Entity(
+                    code="beta",
+                    name="Beta",
+                    company_name=f"Beta {suffix}",
+                    tax_id=f"TAX-BETA-{suffix}",
+                    currency="NIO",
+                    enabled=True,
+                    status="default",
+                ),
+                UserCompanyAccess(user_id=ids["buyer"], company_code="beta"),
+                ItemPrice(
+                    item_code=ids["item"],
+                    price_list_id=ids["buying_id"],
+                    uom="UND",
+                    price=Decimal("25"),
+                    min_qty=Decimal("0"),
+                ),
+            ]
+        )
+        database.session.commit()
+
+    client = _client(application, ids["buyer"])
+    changes = (
+        {"company": "beta", "currency": "NIO"},
+        {"company": "alpha", "currency": "USD"},
+    )
+    for change in changes:
+        response = client.post(
+            f"/settings/price-lists/{ids['buying_id']}",
+            data={
+                **change,
+                "edit_name": ids["buying_name"],
+                "is_buying": "on",
+                "is_active": "on",
+            },
+            follow_redirects=True,
+        )
+        assert response.status_code == 200
+        assert "No se puede cambiar la compañía o moneda" in response.get_data(as_text=True)
+
+    with application.app_context():
+        price_list = database.session.get(PriceList, ids["buying_id"])
+        price = database.session.execute(database.select(ItemPrice).filter_by(price_list_id=ids["buying_id"])).scalar_one()
+        assert price_list.company == "alpha"
+        assert price_list.currency == "NIO"
+        assert price.price == Decimal("25")

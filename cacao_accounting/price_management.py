@@ -43,6 +43,8 @@ _DATE_FORMATS = (
     "%d/%m/%Y",
     "%Y/%m/%d",
 )
+_FORMULA_PREFIXES = ("=", "+", "-", "@")
+_FORMULA_LEADING_SPACE = "\x00\t\n\r\v\f \u00a0\ufeff"
 
 
 class PriceImportError(ValueError):
@@ -98,7 +100,7 @@ def _parse_decimal_value(
     return number
 
 
-def export_price_rows(price_lists: Sequence[PriceList]) -> list[dict[str, str]]:
+def export_price_rows(price_lists: Sequence[PriceList], search: str | None = None) -> list[dict[str, str]]:
     """Construye filas exportables de precios para las listas indicadas."""
     list_ids = [price_list.id for price_list in price_lists]
     if not list_ids:
@@ -114,22 +116,25 @@ def export_price_rows(price_lists: Sequence[PriceList]) -> list[dict[str, str]]:
         .scalars()
         .all()
     )
+    search_term = (search or "").strip().casefold()
     for price in prices:
         price_list = lists_by_id.get(price.price_list_id)
         if price_list is None:
             continue
-        rows.append(
-            {
-                "Compañía": price_list.company or "",
-                "Lista de precios": price_list.name or "",
-                "Artículo": price.item_code or "",
-                "UOM": price.uom or "",
-                "Precio": format_decimal_plain(Decimal(str(price.price))) if price.price is not None else "",
-                "Cantidad mínima": (format_decimal_plain(Decimal(str(price.min_qty))) if price.min_qty is not None else ""),
-                "Válido desde": price.valid_from.isoformat() if price.valid_from else "",
-                "Válido hasta": price.valid_upto.isoformat() if price.valid_upto else "",
-            }
-        )
+        row = {
+            "Compañía": price_list.company or "",
+            "Lista de precios": price_list.name or "",
+            "Artículo": price.item_code or "",
+            "UOM": price.uom or "",
+            "Precio": format_decimal_plain(Decimal(str(price.price))) if price.price is not None else "",
+            "Cantidad mínima": (format_decimal_plain(Decimal(str(price.min_qty))) if price.min_qty is not None else ""),
+            "Válido desde": price.valid_from.isoformat() if price.valid_from else "",
+            "Válido hasta": price.valid_upto.isoformat() if price.valid_upto else "",
+        }
+        searchable_values = (row["Artículo"], row["UOM"], row["Lista de precios"])
+        if search_term and not any(search_term in value.casefold() for value in searchable_values):
+            continue
+        rows.append(row)
     return rows
 
 
@@ -140,7 +145,7 @@ def build_price_export(rows: Sequence[Mapping[str, str]], export_format: str = "
         writer = csv.DictWriter(buffer, fieldnames=list(PRICE_IMPORT_HEADERS))
         writer.writeheader()
         for row in rows:
-            writer.writerow({header: row.get(header, "") for header in PRICE_IMPORT_HEADERS})
+            writer.writerow({header: _protect_csv_value(row.get(header, "")) for header in PRICE_IMPORT_HEADERS})
         return buffer.getvalue().encode("utf-8"), "text/csv", "precios.csv"
     if export_format != "xlsx":
         raise PriceImportError(_("Formato de archivo no soportado. Use CSV o XLSX."))
@@ -150,6 +155,12 @@ def build_price_export(rows: Sequence[Mapping[str, str]], export_format: str = "
     sheet.append(list(PRICE_IMPORT_HEADERS))
     for row in rows:
         sheet.append([row.get(header, "") for header in PRICE_IMPORT_HEADERS])
+        for cell in sheet[sheet.max_row]:
+            if not isinstance(cell.value, str):
+                continue
+            leading_text = cell.value.lstrip(_FORMULA_LEADING_SPACE)
+            if leading_text.startswith(_FORMULA_PREFIXES):
+                cell.data_type = "s"
     sheet.freeze_panes = "A2"
     instructions = workbook.create_sheet("Instrucciones")
     instructions.append([_("Conserve Compañía, Lista, Artículo, UOM, Mínimo y vigencia para actualizar un precio existente.")])
@@ -158,6 +169,25 @@ def build_price_export(rows: Sequence[Mapping[str, str]], export_format: str = "
     content = io.BytesIO()
     workbook.save(content)
     return content.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "precios.xlsx"
+
+
+def _protect_csv_value(value: Any) -> Any:
+    """Escape formula-like and apostrophe-prefixed CSV text reversibly."""
+    if not isinstance(value, str):
+        return value
+    if value.startswith("'") or value.lstrip(_FORMULA_LEADING_SPACE).startswith(_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
+
+def _restore_csv_value(value: Any) -> Any:
+    """Restore this module's CSV text escape before validating imported rows."""
+    if not isinstance(value, str) or not value.startswith("'"):
+        return value
+    unprefixed = value[1:]
+    if unprefixed.startswith("'") or unprefixed.lstrip(_FORMULA_LEADING_SPACE).startswith(_FORMULA_PREFIXES):
+        return unprefixed
+    return value
 
 
 def _parse_price_rows(filename: str, file_content: bytes) -> list[dict[str, Any]]:
@@ -172,6 +202,8 @@ def _parse_price_rows(filename: str, file_content: bytes) -> list[dict[str, Any]
         rows = ExchangeRateImportService().parse_file(filename, file_content)
     except ExchangeRateImportError as exc:
         raise PriceImportError(str(exc)) from exc
+    if extension == "csv":
+        rows = [{key: _restore_csv_value(value) for key, value in row.items()} for row in rows]
     if not rows:
         raise PriceImportError(_("El archivo está vacío o no contiene datos."))
     headers = {str(key).strip() for key in rows[0]}
@@ -194,6 +226,8 @@ def _find_existing_price(
     min_qty: Decimal | None,
     valid_from: date | None,
     valid_upto: date | None,
+    *,
+    for_update: bool = False,
 ) -> list[ItemPrice]:
     query = database.select(ItemPrice).filter_by(
         price_list_id=price_list_id,
@@ -209,6 +243,8 @@ def _find_existing_price(
         query = query.where(ItemPrice.min_qty.is_(None))
     else:
         query = query.filter_by(min_qty=min_qty)
+    if for_update:
+        query = query.with_for_update()
     return list(database.session.execute(query).scalars().all())
 
 
@@ -240,6 +276,7 @@ def _row_error(row_number: int, message: str, raw: Mapping[str, Any] | None = No
         "message": message,
         "company": _normalize_text((raw or {}).get("Compañía")),
         "price_list_name": _normalize_text((raw or {}).get("Lista de precios")),
+        "price_list_currency": None,
         "item_code": _normalize_text((raw or {}).get("Artículo")),
         "uom": _normalize_text((raw or {}).get("UOM")),
         "price": _normalize_text((raw or {}).get("Precio")),
@@ -343,6 +380,7 @@ def _preview_import_row(
             "message": "",
             "company": _normalize_text(raw.get("Compañía")),
             "price_list_name": price_list.name,
+            "price_list_currency": price_list.currency or "",
             "item_code": parsed["item_code"],
             "uom": parsed["uom"] or "",
             "price": format_decimal_plain(parsed["price"]),
@@ -384,6 +422,7 @@ def preview_price_import(filename: str, file_content: bytes, editable_list_ids: 
                 "row_number",
                 "action",
                 "price_list_id",
+                "price_list_currency",
                 "existing_id",
                 "item_code",
                 "uom",
@@ -433,6 +472,82 @@ def _apply_preview_row(row: Mapping[str, Any]) -> str:
     raise PriceImportError(_("Acción de importación no reconocida."))
 
 
+def _raise_preview_changed() -> None:
+    """Reject an application whose imported row no longer matches the preview."""
+    raise PriceImportError(
+        _("Los datos cambiaron desde la previsualización. Genere una nueva previsualización antes de aplicar.")
+    )
+
+
+def _validate_preview_price_list(row: Mapping[str, Any]) -> str:
+    """Valida la lista bloqueada y devuelve su identificador estable."""
+    price_list_id = str(row.get("price_list_id") or "")
+    price_list = database.session.execute(
+        database.select(PriceList)
+        .where(PriceList.id == price_list_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if (
+        price_list is None
+        or not price_list.is_active
+        or (price_list.company or "") != str(row.get("company") or "")
+        or price_list.name != str(row.get("price_list_name") or "")
+        or (price_list.currency or "") != str(row.get("price_list_currency") or "")
+    ):
+        _raise_preview_changed()
+
+    return price_list_id
+
+
+def _preview_item_criteria(row: Mapping[str, Any]) -> tuple[str, str | None, Decimal | None, date | None, date | None]:
+    """Normaliza los criterios inmutables del precio de la vista previa."""
+    parsed = row.get("parsed") or {}
+    item_code = str(parsed.get("item_code") or "")
+    uom = str(parsed.get("uom") or "") or None
+    min_qty = _parse_decimal_value(parsed.get("min_qty") or "", "Cantidad mínima", non_negative=True, max_digits=9)
+    valid_from = _parse_date_value(parsed.get("valid_from") or "")
+    valid_upto = _parse_date_value(parsed.get("valid_upto") or "")
+    return item_code, uom, min_qty, valid_from, valid_upto
+
+
+def _validate_existing_preview_price(row: Mapping[str, Any], matches: list[ItemPrice], action: str) -> None:
+    """Confirma que la tarifa existente no cambió desde la vista previa."""
+    if len(matches) != 1 or str(matches[0].id) != str(row.get("existing_id")):
+        _raise_preview_changed()
+    expected_price = _parse_decimal_value(row.get("current_price"), "Precio actual")
+    desired_price = _parse_decimal_value(
+        (row.get("parsed") or {}).get("price"), "Precio", non_negative=True, max_digits=MAX_CURRENCY_DECIMALS
+    )
+    if expected_price is None or desired_price is None or Decimal(str(matches[0].price)) != expected_price:
+        _raise_preview_changed()
+    if action == "unchanged" and Decimal(str(matches[0].price)) != desired_price:
+        _raise_preview_changed()
+
+
+def _validate_preview_row_current(row: Mapping[str, Any]) -> None:
+    """Revalida bajo bloqueo que la fila conserve el estado visto en preview."""
+    action = str(row.get("action") or "")
+    if action not in {"create", "update", "unchanged"}:
+        return
+    price_list_id = _validate_preview_price_list(row)
+    item_code, uom, min_qty, valid_from, valid_upto = _preview_item_criteria(row)
+    matches = _find_existing_price(
+        price_list_id,
+        item_code,
+        uom,
+        min_qty,
+        valid_from,
+        valid_upto,
+        for_update=True,
+    )
+    if action == "create":
+        if matches:
+            _raise_preview_changed()
+        return
+    _validate_existing_preview_price(row, matches, action)
+
+
 def apply_price_import(preview: Mapping[str, Any]) -> dict[str, Any]:
     """Aplica una previsualización ya validada, respetando locks y conflictos."""
     rows = list(preview.get("rows") or [])
@@ -442,6 +557,7 @@ def apply_price_import(preview: Mapping[str, Any]) -> dict[str, Any]:
     counts = {"created": 0, "updated": 0, "unchanged": 0, "error": preview.get("summary", {}).get("error", 0), "errors": []}
     try:
         for row in rows:
+            _validate_preview_row_current(row)
             if row.get("action") in {"create", "update"}:
                 with database.session.begin_nested():
                     result = _apply_preview_row(row)

@@ -4,11 +4,11 @@
 """Modulo administrativo."""
 
 from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, session, url_for
-from io import BytesIO
 
 from flask_login import current_user, login_required
 
@@ -151,6 +151,7 @@ from cacao_accounting.price_management import (
     clear_preview_upload,
     export_price_rows,
     load_preview_upload,
+    lock_price_list,
     preview_price_import,
     save_preview_upload,
 )
@@ -1290,6 +1291,12 @@ def actualizar_lista_precio(price_list_id: str):
     if price_list is None:
         abort(404)
     _require_price_list_company_access(price_list)
+    _lock_item_price_list(price_list.id)
+    database.session.expire(price_list)
+    price_list = database.session.get(PriceList, price_list_id)
+    if price_list is None:
+        abort(404)
+    _require_price_list_company_access(price_list)
     company = (request.form.get("company") or "").strip() or None
     currency = (request.form.get("currency") or "").strip() or None
     if error := _price_list_reference_error(company, currency):
@@ -1311,6 +1318,13 @@ def actualizar_lista_precio(price_list_id: str):
     if candidate.is_default and not candidate.is_active:
         flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
         return redirect(url_for(ADMIN_LISTA_PRECIOS))
+    if company != price_list.company or currency != price_list.currency:
+        has_prices = database.session.execute(
+            database.select(ItemPrice.id).filter_by(price_list_id=price_list.id).limit(1)
+        ).scalar_one_or_none()
+        if has_prices:
+            flash(_("No se puede cambiar la compañía o moneda de una lista que ya tiene precios."), "danger")
+            return redirect(url_for(ADMIN_LISTA_PRECIOS))
     if candidate.is_default and candidate.is_selling:
         from cacao_accounting.default_scope import lock_default_scope
 
@@ -1471,12 +1485,7 @@ def _item_price_criteria_match(candidate: Any, min_qty: Any, valid_from: Any, va
 
 def _lock_item_price_list(price_list_id: str) -> None:
     """Serializa la validación y escritura de tarifas de una misma lista."""
-    if database.session.get_bind().dialect.name == "sqlite":
-        connection = database.session.connection()
-        raw_connection = getattr(connection.connection, "driver_connection", None)
-        if raw_connection is not None and not raw_connection.in_transaction:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-    database.session.execute(database.select(PriceList.id).filter_by(id=price_list_id).with_for_update()).scalar_one_or_none()
+    lock_price_list(price_list_id)
 
 
 def _duplicate_item_price_error(
@@ -1656,9 +1665,6 @@ def _filtered_export_price_lists() -> list[PriceList]:
         price_lists = [price_list for price_list in price_lists if price_list.is_selling]
     elif kind == "buying":
         price_lists = [price_list for price_list in price_lists if price_list.is_buying]
-    search = (request.args.get("search") or "").strip().lower()
-    if search:
-        price_lists = [price_list for price_list in price_lists if search in (price_list.name or "").lower()]
     return price_lists
 
 
@@ -1668,7 +1674,7 @@ def _filtered_export_price_lists() -> list[PriceList]:
 def exportar_precios():
     """Descarga la plantilla de precios filtrada para edición masiva."""
     _require_price_list_editor()
-    rows = export_price_rows(_filtered_export_price_lists())
+    rows = export_price_rows(_filtered_export_price_lists(), request.args.get("search"))
     export_format = (request.args.get("format") or "xlsx").strip().lower()
     try:
         content, mimetype, filename = build_price_export(rows, export_format)
