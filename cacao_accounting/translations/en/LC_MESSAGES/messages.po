@@ -31415,3 +31415,6 @@ msgstr "31-90 days"
 
 msgid "Vencido"
 msgstr "Overdue"
+
+msgid "Devolución de compra"
+msgstr "Purchase Return"
