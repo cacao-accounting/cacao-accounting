@@ -727,12 +727,15 @@ def build_sales_invoice_sample_context(user: Any = None, company: Any = None) ->
         "status": "posted",
         "currency": "NIO",
         "customer": _sample_party(),
+        "print_customer_name": "Example Customer S.A.",
+        "print_customer_nit": "J0310000000002",
         "items": [_sample_line()],
         "subtotal": 1000.0,
         "discount": 0.0,
         "taxes": 150.0,
         "other_charges": 0.0,
         "grand_total": 1150.0,
+        "outstanding_amount": 650.0,
         "amount_in_words": "One thousand one hundred fifty cordobas",
         "notes": "Thank you for your purchase.",
     }
@@ -756,6 +759,7 @@ def build_purchase_invoice_sample_context(user: Any = None, company: Any = None)
         "taxes": 150.0,
         "other_charges": 0.0,
         "grand_total": 1150.0,
+        "outstanding_amount": 1150.0,
         "amount_in_words": "One thousand one hundred fifty cordobas",
         "notes": "Thank you for your purchase.",
     }
@@ -1022,6 +1026,10 @@ def _build_invoice_context(
             "phone": "",
             "email": "",
         }
+        if party_root == "customer":
+            context[root_name]["print_customer_name"] = _text(document, "print_customer_name", "")
+            context[root_name]["print_customer_nit"] = _text(document, "print_customer_nit", "")
+        context[root_name]["outstanding_amount"] = _number(_first_attr(document, "outstanding_amount"))
     return context
 
 
@@ -1194,7 +1202,7 @@ LINE_SCHEMA = {
     "line_total": "Final line total",
 }
 
-INVOICE_SCHEMA = {
+INVOICE_SCHEMA: dict[str, Any] = {
     **COMMON_SCHEMA,
     "invoice": {
         "number": "Invoice number",
@@ -1209,6 +1217,7 @@ INVOICE_SCHEMA = {
         "taxes": "Tax total",
         "other_charges": "Additional charges",
         "grand_total": "Final total",
+        "outstanding_amount": "Outstanding balance",
         "notes": "Public document notes",
     },
 }
@@ -1234,7 +1243,14 @@ JOURNAL_ENTRY_PRINT_SCHEMA = {
     },
 }
 
-SALES_INVOICE_PRINT_SCHEMA = INVOICE_SCHEMA
+SALES_INVOICE_PRINT_SCHEMA = {
+    **INVOICE_SCHEMA,
+    "invoice": {
+        **INVOICE_SCHEMA["invoice"],
+        "print_customer_name": "Customer name configured for printing",
+        "print_customer_nit": "Customer tax identification number configured for printing",
+    },
+}
 PURCHASE_INVOICE_PRINT_SCHEMA = INVOICE_SCHEMA
 PURCHASE_ORDER_PRINT_SCHEMA = {**COMMON_SCHEMA, "purchase_order": {_ITEMS_KEY: LINE_SCHEMA}}
 SALES_ORDER_PRINT_SCHEMA = {**COMMON_SCHEMA, "sales_order": {_ITEMS_KEY: LINE_SCHEMA}}
