@@ -14,15 +14,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 import hashlib
 from typing import Any, Callable, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
     ARAPOpenItem as ARAPOpenItemModel,
+    AccountingPeriod,
+    Book,
+    FiscalYear,
+    GLEntry,
     PaymentReference,
     database,
 )
@@ -387,6 +393,9 @@ def list_open_items(
 ) -> tuple[ARAPOpenItem, ...]:
     """Reconstruye open items desde el ledger documental hasta una fecha."""
     db_session = session or database.session
+    # Las aperturas documentales antiguas omiten la línea; sus aplicaciones
+    # y su proyección utilizan el identificador del documento como línea.
+    economic_line_id = func.coalesce(ARAPLedgerEntry.economic_line_id, ARAPLedgerEntry.document_id)
     query = select(
         ARAPLedgerEntry.document_id,
         ARAPLedgerEntry.document_type,
@@ -395,15 +404,15 @@ def list_open_items(
         ARAPLedgerEntry.party_type,
         ARAPLedgerEntry.party_id,
         ARAPLedgerEntry.ledger_type,
-        ARAPLedgerEntry.economic_line_id,
+        economic_line_id.label("economic_line_id"),
         func.sum(ARAPLedgerEntry.document_amount).label("outstanding"),
-        func.max(ARAPLedgerEntry.posting_date).label("posting_date"),
+        func.min(ARAPLedgerEntry.posting_date).label("posting_date"),
         func.max(ARAPLedgerEntry.document_no).label("document_no"),
         select(func.max(ARAPOpenItemModel.line_number))
         .where(
             ARAPOpenItemModel.document_type == ARAPLedgerEntry.document_type,
             ARAPOpenItemModel.document_id == ARAPLedgerEntry.document_id,
-            ARAPOpenItemModel.economic_line_id == ARAPLedgerEntry.economic_line_id,
+            ARAPOpenItemModel.economic_line_id == economic_line_id,
         )
         .correlate(ARAPLedgerEntry)
         .scalar_subquery()
@@ -416,7 +425,7 @@ def list_open_items(
         ARAPLedgerEntry.party_type,
         ARAPLedgerEntry.party_id,
         ARAPLedgerEntry.ledger_type,
-        ARAPLedgerEntry.economic_line_id,
+        economic_line_id,
     )
     if company is not None:
         query = query.where(ARAPLedgerEntry.company == company)
@@ -449,6 +458,727 @@ def list_open_items(
         for row in rows
         if _decimal(row.outstanding) != 0
     )
+
+
+@dataclass(frozen=True)
+class SettlementCandidate:
+    """Partida al corte y su valoración opcional en la moneda de aplicación.
+
+    ``problem`` permite mostrar partidas que no deben poder seleccionarse:
+    falta de identidad verificable, datos incoherentes o tasa no disponible.
+    """
+
+    item: ARAPOpenItem
+    direction: str
+    original_amount: Decimal | None
+    application_currency: str
+    at_date: date
+    exchange_rate: Decimal | None
+    original_in_application_currency: Decimal | None
+    outstanding_in_application_currency: Decimal | None
+    problem: str | None = None
+
+
+def _settlement_conversion_rate(origin: str, target: str, base: str | None, at_date: date) -> Decimal:
+    """Resuelve el par directamente o a través de la moneda funcional."""
+    from cacao_accounting.document_flow.currency_resolver import MissingConversionRateError, resolve_conversion_rate
+
+    try:
+        return resolve_conversion_rate(origin, target, at_date)
+    except MissingConversionRateError:
+        if not base or origin == base or target == base:
+            raise
+        return resolve_conversion_rate(origin, base, at_date) / resolve_conversion_rate(target, base, at_date)
+
+
+def _candidate_projection_problem(item: ARAPOpenItem, projection: Any, openings: list[Any]) -> str | None:
+    """Rechaza proyecciones que no identifican exactamente el saldo del ledger."""
+    if projection is None:
+        return "missing_open_item"
+    if len(openings) != 1:
+        return "inconsistent_open_item"
+    opening = openings[0]
+    opening_amount = _decimal(opening.document_amount)
+    if (
+        projection.company != item.company
+        or projection.party_type != item.party_type
+        or projection.party_id != item.party_id
+        or projection.ledger_type != item.ledger_type
+        or projection.currency != item.currency
+        or projection.direction != item.direction
+        or ("debit" if opening_amount > 0 else "credit") != item.direction
+        or abs(opening_amount) != _decimal(projection.original_amount)
+        or not projection.account_id
+        or item.outstanding > _decimal(projection.original_amount)
+    ):
+        return "inconsistent_open_item"
+    return None
+
+
+def _settlement_evidence(
+    company: str, party_type: str, party_id: str, at_date: date
+) -> tuple[dict[tuple[str, str, str], Any], dict[tuple[str, str, str], list[Any]]]:
+    """Carga en lote las proyecciones y aperturas del tercero al corte."""
+    projections = database.session.execute(
+        select(ARAPOpenItemModel).where(
+            ARAPOpenItemModel.company == company,
+            ARAPOpenItemModel.party_type == party_type,
+            ARAPOpenItemModel.party_id == party_id,
+        )
+    ).scalars()
+    by_identity = {(row.document_type, row.document_id, row.economic_line_id): row for row in projections}
+    openings: dict[tuple[str, str, str], list[Any]] = {}
+    opening_rows = database.session.execute(
+        select(ARAPLedgerEntry).where(
+            ARAPLedgerEntry.company == company,
+            ARAPLedgerEntry.party_type == party_type,
+            ARAPLedgerEntry.party_id == party_id,
+            ARAPLedgerEntry.event_type == "opening",
+            ARAPLedgerEntry.is_reversal.is_(False),
+            ARAPLedgerEntry.posting_date <= at_date,
+        )
+    ).scalars()
+    for row in opening_rows:
+        key = (str(row.document_type), str(row.document_id), str(row.economic_line_id or row.document_id))
+        openings.setdefault(key, []).append(row)
+    return by_identity, openings
+
+
+def _settlement_rates(
+    items: Iterable[ARAPOpenItem], application_currency: str, base_currency: str | None, at_date: date
+) -> dict[str, Decimal | None]:
+    """Resuelve una sola tasa por moneda original sin ocultar tasas faltantes."""
+    from cacao_accounting.document_flow.currency_resolver import MissingConversionRateError
+
+    rates: dict[str, Decimal | None] = {}
+    for item in items:
+        if item.currency not in rates:
+            try:
+                rates[item.currency] = _settlement_conversion_rate(item.currency, application_currency, base_currency, at_date)
+            except MissingConversionRateError:
+                rates[item.currency] = None
+    return rates
+
+
+def _settlement_book_coverage(
+    company: str,
+    party_type: str,
+    party_id: str,
+    at_date: date,
+    openings: dict[tuple[str, str, str], list[Any]],
+    projections: dict[tuple[str, str, str], Any],
+) -> dict[str, bool]:
+    """Comprueba evidencia AR/AP y GL de la cuenta y tercero en cada libro activo."""
+    active_books = set(
+        database.session.execute(select(Book.id).where(Book.entity == company, Book.status == "activo")).scalars()
+    )
+    opening_rows = [(key, row) for key, rows in openings.items() for row in rows]
+    opening_ids = [str(row.id) for _, row in opening_rows]
+    covered: dict[str, set[str]] = {}
+    if opening_ids:
+        book_rows = database.session.execute(
+            select(ARAPLedgerBookEntry.ledger_entry_id, ARAPLedgerBookEntry.ledger_id).where(
+                ARAPLedgerBookEntry.ledger_entry_id.in_(opening_ids)
+            )
+        )
+        for opening_id, book_id in book_rows:
+            covered.setdefault(str(opening_id), set()).add(str(book_id))
+    vouchers = {str(row.voucher_id or row.document_id) for _, row in opening_rows}
+    gl_scopes: dict[tuple[str, str], set[str]] = {}
+    if vouchers:
+        gl_rows = database.session.execute(
+            select(GLEntry.voucher_id, GLEntry.account_id, GLEntry.ledger_id).where(
+                GLEntry.company == company,
+                GLEntry.party_type == party_type,
+                GLEntry.party_id == party_id,
+                GLEntry.posting_date <= at_date,
+                GLEntry.voucher_id.in_(vouchers),
+            )
+        )
+        for voucher, account, book in gl_rows:
+            gl_scopes.setdefault((str(voucher), str(account)), set()).add(str(book))
+    coverage = {}
+    for key, row in opening_rows:
+        projection = projections.get(key)
+        account_id = str(projection.account_id) if projection is not None else ""
+        voucher_id = str(row.voucher_id or row.document_id)
+        gl_books = gl_scopes.get((voucher_id, account_id), set())
+        coverage[str(row.id)] = bool(active_books) and active_books.issubset(covered.get(str(row.id), set()) & gl_books)
+    return coverage
+
+
+def _settlement_candidate(
+    item: ARAPOpenItem,
+    projection: Any,
+    openings: list[Any],
+    *,
+    application_currency: str,
+    at_date: date,
+    rate: Decimal | None,
+    decimals: int,
+    complete_books: bool,
+) -> SettlementCandidate:
+    """Combina una partida histórica con identidad y valoración comprobadas."""
+    from dataclasses import replace
+
+    from cacao_accounting.numbers import quantize_money
+
+    problem = _candidate_projection_problem(item, projection, openings)
+    direction = item.direction
+    if item.ledger_type == "AP":
+        direction = "credit" if direction == "debit" else "debit"
+    if projection is not None and problem is None:
+        item = replace(
+            item, open_item_id=str(projection.id), account_id=str(projection.account_id), posting_date=openings[0].posting_date
+        )
+    if rate is None and problem is None:
+        problem = "missing_rate"
+    if not complete_books and problem is None:
+        problem = "incomplete_books"
+    original = _decimal(projection.original_amount) if projection is not None and problem != "inconsistent_open_item" else None
+    return SettlementCandidate(
+        item=item,
+        direction=str(direction),
+        original_amount=original,
+        application_currency=application_currency,
+        at_date=at_date,
+        exchange_rate=rate,
+        original_in_application_currency=quantize_money(original * rate, decimals) if original is not None and rate else None,
+        outstanding_in_application_currency=quantize_money(item.outstanding * rate, decimals) if rate else None,
+        problem=problem,
+    )
+
+
+OPERATIONAL_SETTLEMENT_MODULES = frozenset({"purchases", "sales", "cash", "inventory"})
+
+
+def _has_operational_journal_relation(document_id: str) -> bool:
+    """Check whether a journal has an active relation from an operational document."""
+    from cacao_accounting.database import DocumentRelation
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
+
+    source_types = {key for key, spec in DOCUMENT_TYPES.items() if spec.module in OPERATIONAL_SETTLEMENT_MODULES}
+    if not source_types:
+        return False
+    relation_id = database.session.execute(
+        select(DocumentRelation.id)
+        .where(
+            DocumentRelation.target_type == "journal_entry",
+            DocumentRelation.target_id == document_id,
+            DocumentRelation.source_type.in_(source_types),
+            DocumentRelation.relation_type == "accounting",
+            DocumentRelation.status == "active",
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return relation_id is not None
+
+
+def _is_operational_settlement_type(document_type: str, document_id: str | None = None) -> bool:
+    """Accept operational documents and journals with operational origin evidence."""
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    normalized = normalize_doctype(document_type)
+    spec = DOCUMENT_TYPES.get(normalized)
+    if spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES:
+        return True
+    return normalized == "journal_entry" and bool(document_id) and _has_operational_journal_relation(str(document_id))
+
+
+def _operational_journal_source_ids(
+    journal_ids: set[str], company: str, party_type: str, party_id: str, at_date: date
+) -> set[str]:
+    """Resolve active operational sources for journals to the same party and company."""
+    from cacao_accounting.database import DocumentRelation
+    from cacao_accounting.document_flow.payment import _document_active_at_cutoff
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+    from cacao_accounting.document_flow.repository import document_matches_type
+
+    if not journal_ids:
+        return set()
+    relations = list(
+        database.session.execute(
+            select(DocumentRelation).where(
+                DocumentRelation.target_type == "journal_entry",
+                DocumentRelation.target_id.in_(journal_ids),
+                DocumentRelation.company == company,
+                DocumentRelation.relation_type == "accounting",
+                DocumentRelation.status == "active",
+            )
+        ).scalars()
+    )
+    by_type: dict[str, list[DocumentRelation]] = {}
+    for relation in relations:
+        source_type = normalize_doctype(str(relation.source_type))
+        spec = DOCUMENT_TYPES.get(source_type)
+        if spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES:
+            by_type.setdefault(source_type, []).append(relation)
+    valid_journals: set[str] = set()
+    for source_type, source_relations in by_type.items():
+        spec = DOCUMENT_TYPES[source_type]
+        model = spec.header_model
+        company_column = getattr(model, "company", None) or getattr(model, "entity", None)
+        if model is None or not hasattr(model, "docstatus") or company_column is None:
+            continue
+        source_ids = {str(relation.source_id) for relation in source_relations}
+        query = select(model).where(
+            model.id.in_(source_ids),
+            company_column == company,
+            _document_active_at_cutoff(model, at_date),
+        )
+        if spec.party_field:
+            query = query.where(getattr(model, spec.party_field) == party_id)
+        if hasattr(model, "party_type"):
+            query = query.where(model.party_type == party_type)
+        valid_source_ids = {
+            str(document.id)
+            for document in database.session.execute(query).scalars()
+            if document_matches_type(source_type, document)
+        }
+        valid_journals.update(
+            str(relation.target_id) for relation in source_relations if str(relation.source_id) in valid_source_ids
+        )
+    return valid_journals
+
+
+def _journal_active_at_cutoff(model: Any, at_date: date) -> Any:
+    """Keep submitted journals and journals cancelled after the historical cutoff."""
+    from cacao_accounting.database import DocumentTransition
+
+    cancellation_date = (
+        select(func.min(DocumentTransition.posting_date))
+        .where(
+            DocumentTransition.source_type == "journal_entry",
+            DocumentTransition.source_id == model.id,
+            DocumentTransition.transition_type == "cancellation",
+        )
+        .correlate(model)
+        .scalar_subquery()
+    )
+    active_status = or_(model.status == "submitted", and_(model.status == "cancelled", cancellation_date > at_date))
+    return and_(model.date <= at_date, active_status)
+
+
+def _settlement_source_is_posted(document_type: str, document: Any) -> bool:
+    """Recheck current posting state for a selected source document."""
+    from cacao_accounting.document_flow.registry import normalize_doctype
+
+    if normalize_doctype(document_type) == "journal_entry":
+        return getattr(document, "status", None) == "submitted"
+    return getattr(document, "docstatus", None) == 1
+
+
+def _settlement_source_document_query(
+    document_type: str,
+    spec: Any,
+    document_ids: set[str],
+    company: str,
+    party_type: str,
+    party_id: str,
+    at_date: date,
+) -> Any | None:
+    """Build a posted source query with the document-specific date contract."""
+    from cacao_accounting.document_flow.payment import _document_active_at_cutoff
+
+    model = spec.header_model
+    company_column = getattr(model, "company", None) or getattr(model, "entity", None)
+    if model is None or company_column is None:
+        return None
+    if document_type == "journal_entry":
+        active_at_cutoff = _journal_active_at_cutoff(model, at_date)
+    elif hasattr(model, "docstatus"):
+        active_at_cutoff = _document_active_at_cutoff(model, at_date)
+    else:
+        return None
+    query = select(model).where(model.id.in_(document_ids), company_column == company, active_at_cutoff)
+    if spec.party_field:
+        query = query.where(getattr(model, spec.party_field) == party_id)
+    if hasattr(model, "party_type"):
+        query = query.where(model.party_type == party_type)
+    return query
+
+
+def _settlement_source_documents(
+    items: Iterable[ARAPOpenItem], company: str, party_type: str, party_id: str, at_date: date
+) -> set[tuple[str, str]]:
+    """Resolve posted documents and active operational origins at the cutoff."""
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+    from cacao_accounting.document_flow.repository import document_matches_type
+
+    ids_by_type: dict[str, set[str]] = {}
+    for item in items:
+        ids_by_type.setdefault(normalize_doctype(item.document_type), set()).add(item.document_id)
+    valid_journal_ids = _operational_journal_source_ids(
+        ids_by_type.get("journal_entry", set()), company, party_type, party_id, at_date
+    )
+    valid: set[tuple[str, str]] = set()
+    for document_type, ids in ids_by_type.items():
+        query = _settlement_source_document_query(
+            document_type, DOCUMENT_TYPES[document_type], ids, company, party_type, party_id, at_date
+        )
+        if query is None:
+            continue
+        for document in database.session.execute(query).scalars():
+            has_operational_origin = document_type != "journal_entry" or str(document.id) in valid_journal_ids
+            if has_operational_origin and document_matches_type(document_type, document):
+                valid.add((document_type, str(document.id)))
+    return valid
+
+
+def list_settlement_candidates(
+    *, company: str, party_type: str, party_id: str, application_currency: str, at_date: date
+) -> tuple[SettlementCandidate, ...]:
+    """Lista partidas no manuales del tercero al corte, sin filtrar por moneda.
+
+    El llamador debe autorizar el contexto antes de consultar. Los saldos se
+    reconstruyen del ledger; la proyección aporta identidad, cuenta e importe
+    original, nunca el saldo actual usado para simular fechas anteriores.
+    """
+    from cacao_accounting.currency_precision import currency_decimals
+    from cacao_accounting.document_flow.currency_resolver import company_functional_currency
+    from cacao_accounting.document_flow.registry import normalize_doctype
+
+    if not company or party_type not in {"customer", "supplier"} or not party_id or not application_currency:
+        raise AllocationError(_("Debe indicar compañía, tipo de tercero y tercero."))
+    decimals = currency_decimals(application_currency)
+    items = tuple(
+        item
+        for item in list_open_items(company=company, party_type=party_type, party_id=party_id, as_of_date=at_date)
+        if _is_operational_settlement_type(item.document_type, item.document_id)
+    )
+    valid_sources = _settlement_source_documents(items, company, party_type, party_id, at_date)
+    items = tuple(item for item in items if (normalize_doctype(item.document_type), item.document_id) in valid_sources)
+    by_identity, openings = _settlement_evidence(company, party_type, party_id, at_date)
+    coverage = _settlement_book_coverage(company, party_type, party_id, at_date, openings, by_identity)
+    rates = _settlement_rates(items, application_currency, company_functional_currency(company), at_date)
+    candidates = []
+    for item in items:
+        key = (item.document_type, item.document_id, str(item.economic_line_id))
+        item_openings = openings.get(key, [])
+        candidates.append(
+            _settlement_candidate(
+                item,
+                by_identity.get(key),
+                item_openings,
+                application_currency=application_currency,
+                at_date=at_date,
+                rate=rates[item.currency],
+                decimals=decimals,
+                complete_books=len(item_openings) == 1 and coverage.get(str(item_openings[0].id), False),
+            )
+        )
+    return tuple(
+        sorted(
+            candidates,
+            key=lambda candidate: (
+                candidate.item.posting_date,
+                candidate.item.document_id,
+                candidate.item.economic_line_id or "",
+            ),
+        )
+    )
+
+
+@dataclass(frozen=True)
+class SettlementSelection:
+    """Importe solicitado para una partida, en moneda de aplicación."""
+
+    open_item_id: str
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class SettlementPlannedItem:
+    """Consumo validado de una partida en ambas monedas."""
+
+    candidate: SettlementCandidate
+    application_amount: Decimal
+    original_amount: Decimal
+    conversion_difference: Decimal
+
+
+@dataclass(frozen=True)
+class SettlementPair:
+    """Relación reproducible entre dos partidas en moneda de aplicación."""
+
+    debit_id: str
+    credit_id: str
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class SettlementPlan:
+    """Plan N:N sin efectos persistentes; debe revalidarse al contabilizar."""
+
+    items: tuple[SettlementPlannedItem, ...]
+    pairs: tuple[SettlementPair, ...]
+    total: Decimal
+
+
+def _settlement_item_amount(
+    candidate: SettlementCandidate, value: Any, *, application_decimals: int, original_decimals: int
+) -> SettlementPlannedItem:
+    """Valida el importe elegido y calcula el nominal que deja de estar abierto."""
+    from cacao_accounting.numbers import quantize_money
+
+    amount = _decimal(value)
+    if not amount.is_finite() or amount <= 0:
+        raise AllocationError(_("El importe de aplicación debe ser positivo y finito."))
+    try:
+        if quantize_money(amount, application_decimals) != amount:
+            raise AllocationError(_("El importe de aplicación excede la precisión de la moneda."))
+        rate = candidate.exchange_rate
+        available = candidate.outstanding_in_application_currency
+        if rate is None or not rate.is_finite() or rate <= 0 or available is None or amount > available:
+            raise AllocationOverpaymentError(_("El importe de aplicación supera el saldo disponible o carece de tasa."))
+        nominal = candidate.item.outstanding if amount == available else quantize_money(amount / rate, original_decimals)
+        if nominal <= 0 or nominal > candidate.item.outstanding:
+            raise AllocationError(_("El importe no puede expresarse con la precisión de la moneda original."))
+        conversion_difference = amount - quantize_money(nominal * rate, application_decimals)
+    except InvalidOperation as exc:
+        raise AllocationError(_("El importe de aplicación no es válido.")) from exc
+    return SettlementPlannedItem(
+        candidate=candidate, application_amount=amount, original_amount=nominal, conversion_difference=conversion_difference
+    )
+
+
+def _pair_settlement_items(items: list[SettlementPlannedItem]) -> tuple[SettlementPair, ...]:
+    """Distribuye por ID estable sin establecer una prioridad comercial."""
+    debits = sorted(
+        (item for item in items if item.candidate.direction == "debit"), key=lambda row: row.candidate.item.open_item_id or ""
+    )
+    credits = sorted(
+        (item for item in items if item.candidate.direction == "credit"), key=lambda row: row.candidate.item.open_item_id or ""
+    )
+    pairs: list[SettlementPair] = []
+    debit_index = credit_index = 0
+    debit_remaining = debits[0].application_amount
+    credit_remaining = credits[0].application_amount
+    while debit_index < len(debits) and credit_index < len(credits):
+        amount = min(debit_remaining, credit_remaining)
+        pairs.append(
+            SettlementPair(
+                str(debits[debit_index].candidate.item.open_item_id),
+                str(credits[credit_index].candidate.item.open_item_id),
+                amount,
+            )
+        )
+        debit_remaining -= amount
+        credit_remaining -= amount
+        if not debit_remaining:
+            debit_index += 1
+            if debit_index < len(debits):
+                debit_remaining = debits[debit_index].application_amount
+        if not credit_remaining:
+            credit_index += 1
+            if credit_index < len(credits):
+                credit_remaining = credits[credit_index].application_amount
+    return tuple(pairs)
+
+
+def _validate_future_settlement_balances(items: list[SettlementPlannedItem]) -> None:
+    """Impide que una aplicación retroactiva desfinancie movimientos posteriores."""
+    if not items:
+        return
+    first = items[0].candidate
+    line_id = func.coalesce(ARAPLedgerEntry.economic_line_id, ARAPLedgerEntry.document_id)
+    by_key = {
+        (row.candidate.item.document_type, row.candidate.item.document_id, row.candidate.item.economic_line_id): row
+        for row in items
+    }
+    conditions = [
+        and_(ARAPLedgerEntry.document_type == key[0], ARAPLedgerEntry.document_id == key[1], line_id == key[2])
+        for key in by_key
+    ]
+    movements = database.session.execute(
+        select(
+            ARAPLedgerEntry.document_type,
+            ARAPLedgerEntry.document_id,
+            line_id.label("line_id"),
+            ARAPLedgerEntry.posting_date,
+            func.sum(ARAPLedgerEntry.document_amount),
+        )
+        .where(
+            ARAPLedgerEntry.company == first.item.company,
+            ARAPLedgerEntry.party_type == first.item.party_type,
+            ARAPLedgerEntry.party_id == first.item.party_id,
+            ARAPLedgerEntry.posting_date > first.at_date,
+            or_(*conditions),
+        )
+        .group_by(ARAPLedgerEntry.document_type, ARAPLedgerEntry.document_id, line_id, ARAPLedgerEntry.posting_date)
+        .order_by(ARAPLedgerEntry.posting_date)
+    )
+    remaining = {key: row.candidate.item.outstanding - row.original_amount for key, row in by_key.items()}
+    for document_type, document_id, economic_line_id, _posting_date, amount in movements:
+        key = (document_type, document_id, economic_line_id)
+        direction = by_key[key].candidate.item.direction
+        remaining[key] += _decimal(amount) if direction == "debit" else -_decimal(amount)
+        if remaining[key] < 0:
+            raise AllocationOverpaymentError(_("La aplicación dejaría sin saldo una operación posterior."))
+
+
+def plan_open_item_settlement(
+    candidates: Iterable[SettlementCandidate], selections: Iterable[SettlementSelection], *, application_currency: str
+) -> SettlementPlan:
+    """Valida una selección N:N usando candidatos resueltos por el servidor.
+
+    El plan no persiste nada; al contabilizar se deben bloquear y reconstruir
+    las partidas y tasas antes de volver a validarlo dentro de la transacción.
+    """
+    from cacao_accounting.currency_precision import currency_decimals
+
+    rows = list(candidates)
+    by_id = {row.item.open_item_id: row for row in rows if row.item.open_item_id}
+    if len(by_id) != sum(row.item.open_item_id is not None for row in rows):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    decimals = currency_decimals(application_currency)
+    original_precisions: dict[str, int] = {}
+    seen: set[str] = set()
+    planned: list[SettlementPlannedItem] = []
+    for selection in selections:
+        candidate = by_id.get(selection.open_item_id)
+        if (
+            selection.open_item_id in seen
+            or candidate is None
+            or candidate.problem is not None
+            or candidate.application_currency != application_currency
+            or candidate.direction not in {"debit", "credit"}
+            or not _is_operational_settlement_type(candidate.item.document_type, candidate.item.document_id)
+        ):
+            raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        seen.add(selection.open_item_id)
+        currency = candidate.item.currency
+        if currency not in original_precisions:
+            original_precisions[currency] = currency_decimals(currency)
+        planned.append(
+            _settlement_item_amount(
+                candidate, selection.amount, application_decimals=decimals, original_decimals=original_precisions[currency]
+            )
+        )
+    debit_total = sum((row.application_amount for row in planned if row.candidate.direction == "debit"), Decimal("0"))
+    credit_total = sum((row.application_amount for row in planned if row.candidate.direction == "credit"), Decimal("0"))
+    contexts = {
+        (row.candidate.item.company, row.candidate.item.party_type, row.candidate.item.party_id, row.candidate.at_date)
+        for row in planned
+    }
+    if len(contexts) > 1 or any(not all(context) for context in contexts):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    if debit_total <= 0 or debit_total != credit_total:
+        raise AllocationError(_("La conciliación requiere débitos y créditos iguales y mayores que cero."))
+    _validate_future_settlement_balances(planned)
+    return SettlementPlan(items=tuple(planned), pairs=_pair_settlement_items(planned), total=debit_total)
+
+
+def _validate_locked_settlement_balances(plan: SettlementPlan, locked_items: dict[str, Any]) -> None:
+    """Comprueba que las proyecciones actuales coincidan con el ledger completo."""
+    first = plan.items[0].candidate.item
+    current = list_open_items(company=first.company, party_type=first.party_type, party_id=first.party_id)
+    by_key = {(item.document_type, item.document_id, item.economic_line_id): item for item in current}
+    for planned in plan.items:
+        item = planned.candidate.item
+        locked = locked_items[str(item.open_item_id)]
+        latest = by_key.get((item.document_type, item.document_id, item.economic_line_id))
+        if (
+            latest is None
+            or latest.direction != locked.direction
+            or latest.outstanding != _decimal(locked.unallocated_amount)
+            or latest.outstanding < planned.original_amount
+        ):
+            raise AllocationOverpaymentError(_("La aplicación excede el saldo pendiente del documento."))
+
+
+def _lock_settlement_sources(rows: Iterable[Any]) -> None:
+    """Coordina los documentos con aplicaciones y anulaciones existentes."""
+    from cacao_accounting.contabilidad.arap_ledger_service import _lock_source_document_headers
+    from cacao_accounting.document_flow.repository import document_matches_type, get_document_fresh
+    from cacao_accounting.document_flow.service import lock_document_flow_document
+
+    selected = list(rows)
+    identities = sorted({(str(row.document_type), str(row.document_id)) for row in selected})
+    if any(not _is_operational_settlement_type(document_type, document_id) for document_type, document_id in identities):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    for document_type, document_id in identities:
+        lock_document_flow_document(document_type, document_id)
+    _lock_source_document_headers(selected, None)
+    for document_type, document_id in identities:
+        document = get_document_fresh(document_type, document_id)
+        if (
+            document is None
+            or not _settlement_source_is_posted(document_type, document)
+            or not document_matches_type(document_type, document)
+        ):
+            raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+
+
+def lock_open_item_settlement_plan(
+    *,
+    company: str,
+    party_type: str,
+    party_id: str,
+    application_currency: str,
+    at_date: date,
+    period_id: str,
+    selections: Iterable[SettlementSelection],
+) -> SettlementPlan:
+    """Bloquea y revalida un plan dentro de la transacción que lo contabilizará.
+
+    El llamador autentica y autoriza el contexto y mantiene abierta la misma
+    transacción hasta completar todas las escrituras o revertirlas. No se
+    modifica el saldo ni se hace commit aquí.
+    """
+    from cacao_accounting.contabilidad.arap_ledger_service import _lock_open_item_caches, _reserve_sqlite_open_item_writer
+    from cacao_accounting.document_identifiers import resolve_accounting_period, validate_accounting_period
+
+    requested = tuple(selections)
+    ids = [str(selection.open_item_id) for selection in requested]
+    if not ids or len(ids) != len(set(ids)):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    _reserve_sqlite_open_item_writer()
+    period = resolve_accounting_period(company, at_date)
+    if str(period.id) != str(period_id):
+        raise AllocationError(_("La fecha elegida no pertenece al período seleccionado."))
+    rows = (
+        database.session.execute(
+            select(ARAPOpenItemModel).where(
+                ARAPOpenItemModel.id.in_(ids),
+                ARAPOpenItemModel.company == company,
+                ARAPOpenItemModel.party_type == party_type,
+                ARAPOpenItemModel.party_id == party_id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(rows) != len(ids):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    _lock_settlement_sources(rows)
+    if period.fiscal_year_id:
+        database.session.execute(
+            select(FiscalYear)
+            .where(FiscalYear.id == period.fiscal_year_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one()
+    locked_period = database.session.execute(
+        select(AccountingPeriod)
+        .where(AccountingPeriod.id == period.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    validate_accounting_period(company, at_date)
+    if str(resolve_accounting_period(company, at_date).id) != str(period_id):
+        raise AllocationError(_("La fecha elegida no pertenece al período seleccionado."))
+    if locked_period.entity != company or not locked_period.enabled or locked_period.is_closed:
+        raise AllocationError(_("El período contable de la fecha elegida está cerrado o deshabilitado."))
+    locked_items = _lock_open_item_caches(*rows)
+    if len(locked_items) != len(ids):
+        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    candidates = list_settlement_candidates(
+        company=company, party_type=party_type, party_id=party_id, application_currency=application_currency, at_date=at_date
+    )
+    plan = plan_open_item_settlement(candidates, requested, application_currency=application_currency)
+    _validate_locked_settlement_balances(plan, locked_items)
+    return plan
 
 
 def list_cached_open_items(

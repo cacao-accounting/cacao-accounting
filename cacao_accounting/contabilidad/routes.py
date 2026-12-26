@@ -5,7 +5,7 @@
 
 from typing import Any, cast
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import date
 
 from cacao_accounting.exceptions import flash_error
@@ -5448,3 +5448,501 @@ def cash_flow_config(company):
         section_labels=SECTION_LABELS,
         valid_sections=list(VALID_SECTIONS),
     )
+
+
+def _open_item_settlement_source_module(raw_value: str | None) -> str:
+    """Validate a requested entry point without treating it as permission."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_SOURCE_MODULES
+    from cacao_accounting.modulos import validar_modulo_activo
+
+    source_module = str(raw_value or "accounting").strip().lower()
+    if source_module not in SETTLEMENT_SOURCE_MODULES:
+        abort(403)
+    if not validar_modulo_activo(source_module):
+        abort(404)
+    return source_module
+
+
+def _check_open_item_settlement_access(source_module: str, company: str, action: str) -> None:
+    """Apply the entry module's actual company-scoped permission."""
+    from cacao_accounting.decorators import exige_acceso_compania
+
+    exige_acceso_compania(source_module, company, action)
+
+
+def _open_item_settlement_party_type(source_module: str, requested: str | None) -> str | None:
+    """Lock Ventas to customers and Compras to suppliers on the server."""
+    fixed_type = {"sales": "customer", "purchases": "supplier"}.get(source_module)
+    if fixed_type:
+        if requested and requested != fixed_type:
+            abort(403)
+        return fixed_type
+    return requested if requested in {"customer", "supplier"} else None
+
+
+def _open_item_settlement_party(company: str, party_type: str, party_id: str):
+    """Require an active company-party membership and the requested party role."""
+    from cacao_accounting.database import CompanyParty, Party
+
+    role_column = Party.is_customer if party_type == "customer" else Party.is_supplier
+    party = database.session.execute(
+        database.select(Party)
+        .join(CompanyParty, CompanyParty.party_id == Party.id)
+        .where(
+            CompanyParty.company == company,
+            CompanyParty.party_id == party_id,
+            CompanyParty.is_active.is_(True),
+            Party.is_active.is_(True),
+            role_column.is_(True),
+        )
+    ).scalar_one_or_none()
+    if party is None:
+        abort(404)
+    return party
+
+
+def _open_item_settlement_candidates_payload(
+    *, company: str, party_type: str, party_id: str, currency: str, at_date: date
+) -> dict[str, list[dict[str, object]]]:
+    """Format converted candidates into the two accounting-nature lists."""
+    from cacao_accounting.contabilidad.arap_allocation import list_settlement_candidates
+    from cacao_accounting.database import Accounts
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    candidates = list_settlement_candidates(
+        company=company,
+        party_type=party_type,
+        party_id=party_id,
+        application_currency=currency,
+        at_date=at_date,
+    )
+    account_ids = {str(row.item.account_id) for row in candidates if row.item.account_id}
+    accounts = {
+        str(account.id): account
+        for account in database.session.execute(database.select(Accounts).where(Accounts.id.in_(account_ids))).scalars()
+    }
+    problem_labels = {
+        "missing_open_item": _("No existe una partida abierta identificable."),
+        "inconsistent_open_item": _("La partida abierta no coincide con su ledger."),
+        "missing_rate": _("Falta una tasa para convertir a la moneda de aplicación."),
+        "incomplete_books": _("La apertura no tiene evidencia en todos los libros activos."),
+    }
+    result: dict[str, list[dict[str, object]]] = {"debit": [], "credit": []}
+    for candidate in candidates:
+        item = candidate.item
+        spec = DOCUMENT_TYPES[normalize_doctype(item.document_type)]
+        account = accounts.get(str(item.account_id or ""))
+        result[candidate.direction].append(
+            {
+                "id": str(item.open_item_id or f"{item.document_type}:{item.document_id}:{item.economic_line_id or ''}"),
+                "open_item_id": item.open_item_id,
+                "document_type": item.document_type,
+                "document_type_label": str(spec.label or item.document_type),
+                "document_id": item.document_id,
+                "document_no": item.document_no or item.document_id,
+                "posting_date": item.posting_date.isoformat(),
+                "account_code": account.code if account else "",
+                "original_currency": item.currency,
+                "original_amount": str(candidate.original_amount or 0),
+                "outstanding_original": str(item.outstanding),
+                "initial_application_amount": str(candidate.original_in_application_currency or ""),
+                "outstanding_application_amount": str(candidate.outstanding_in_application_currency or ""),
+                "exchange_rate": str(candidate.exchange_rate or ""),
+                "application_currency": candidate.application_currency,
+                "direction": candidate.direction,
+                "problem": problem_labels.get(candidate.problem or "", ""),
+                "eligible": candidate.problem is None and item.open_item_id is not None,
+            }
+        )
+    return result
+
+
+@contabilidad.route("/open-item-settlement", methods=["GET"])
+@login_required
+def open_item_settlement():
+    """Render the shared open-item settlement form for an authorized module."""
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.database import AccountingPeriod, Currency, Entity, Party, CompanyParty
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre(source_module), usuario=current_user.id)
+    if not permissions.consultar:
+        abort(403)
+    company_codes = authorized_company_codes(source_module)
+    companies = list(
+        database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
+    )
+    requested_company = request.args.get("company")
+    selected_company = requested_company if requested_company in company_codes else (companies[0].code if companies else None)
+    selected_party_type = _open_item_settlement_party_type(source_module, request.args.get("party_type")) or "customer"
+    if selected_company:
+        _check_open_item_settlement_access(source_module, selected_company, "consultar")
+    parties = []
+    if selected_company and selected_party_type:
+        role_column = Party.is_customer if selected_party_type == "customer" else Party.is_supplier
+        parties = list(
+            database.session.execute(
+                database.select(Party)
+                .join(CompanyParty, CompanyParty.party_id == Party.id)
+                .where(
+                    CompanyParty.company == selected_company,
+                    CompanyParty.is_active.is_(True),
+                    Party.is_active.is_(True),
+                    role_column.is_(True),
+                )
+                .order_by(Party.name, Party.code)
+            ).scalars()
+        )
+    currencies = list(
+        database.session.execute(database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)).scalars()
+    )
+    periods = []
+    if selected_company:
+        periods = list(
+            database.session.execute(
+                database.select(AccountingPeriod)
+                .where(
+                    AccountingPeriod.entity == selected_company,
+                    AccountingPeriod.enabled.is_(True),
+                    AccountingPeriod.is_closed.is_(False),
+                )
+                .order_by(AccountingPeriod.start)
+            ).scalars()
+        )
+    return render_template(
+        "contabilidad/open_item_settlement.html",
+        titulo=_("Conciliación de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=companies,
+        selected_company=selected_company,
+        selected_party_type=selected_party_type,
+        parties=parties,
+        currencies=currencies,
+        periods=periods,
+        settlement=None,
+        settlement_items=[],
+        settlement_status=None,
+        approval_status=None,
+        candidates_url=url_for("contabilidad.open_item_settlement_candidates"),
+        submit_url=url_for("contabilidad.submit_open_item_settlement"),
+        detail_url=url_for("contabilidad.open_item_settlement_detail", identifier="__identifier__"),
+    )
+
+
+@contabilidad.route("/open-item-settlement/candidates", methods=["POST"])
+@login_required
+def open_item_settlement_candidates():
+    """Return authorized candidate rows without changing balances."""
+    from cacao_accounting.database import Currency
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError, parse_posting_date
+
+    payload = request.get_json(silent=True) or request.form
+    source_module = _open_item_settlement_source_module(payload.get("source_module"))
+    company = str(payload.get("company") or "")
+    _check_open_item_settlement_access(source_module, company, "consultar")
+    party_type = _open_item_settlement_party_type(source_module, str(payload.get("party_type") or ""))
+    if not party_type:
+        abort(400, description=_("Seleccione el tipo de tercero."))
+    party = _open_item_settlement_party(company, party_type, str(payload.get("party_id") or ""))
+    currency = str(payload.get("application_currency") or "")
+    if not database.session.execute(
+        database.select(Currency.id).where(Currency.code == currency, Currency.active.is_(True))
+    ).scalar_one_or_none():
+        abort(400, description=_("Seleccione una moneda de aplicación válida."))
+    try:
+        at_date = parse_posting_date(payload.get("posting_date"))
+    except (TypeError, ValueError, IdentifierConfigurationError) as exc:
+        abort(400, description=str(exc))
+    rows = _open_item_settlement_candidates_payload(
+        company=company,
+        party_type=party_type,
+        party_id=str(party.id),
+        currency=currency,
+        at_date=at_date,
+    )
+    return jsonify(rows=rows)
+
+
+@contabilidad.route("/open-item-settlement/submit", methods=["POST"])
+@login_required
+def submit_open_item_settlement():
+    """Create or replay one request, then post or enter the approval workflow."""
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        OpenItemSettlementError,
+        prepare_open_item_settlement,
+    )
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError
+
+    payload = request.get_json(silent=True) or request.form
+    source_module, company, party_type, currency, party, approval_enabled = _open_item_settlement_submit_context(payload)
+    try:
+        at_date, period_id, selections = _open_item_settlement_submit_selection(payload, company)
+        reconciliation, _created = prepare_open_item_settlement(
+            company=company,
+            party_type=party_type,
+            party_id=str(party.id),
+            application_currency=currency,
+            at_date=at_date,
+            period_id=period_id,
+            selections=selections,
+            application_key=str(payload.get("application_key") or ""),
+            source_module=source_module,
+            actor_id=str(current_user.id),
+        )
+        return _open_item_settlement_submit_result(reconciliation, source_module, approval_enabled)
+    except (OpenItemSettlementError, InvalidOperation, IdentifierConfigurationError, ValueError, SQLAlchemyError) as exc:
+        database.session.rollback()
+        return jsonify(error=str(exc)), 409
+
+
+def _open_item_settlement_submit_context(payload):
+    """Validate module, party, currency, and company-scoped permissions."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.database import Currency
+
+    source_module = _open_item_settlement_source_module(payload.get("source_module"))
+    company = str(payload.get("company") or "")
+    party_type = _open_item_settlement_party_type(source_module, str(payload.get("party_type") or ""))
+    if not party_type:
+        abort(400, description=_("Seleccione el tipo de tercero."))
+    approval_enabled = ApprovalEngine.is_enabled(company)
+    _check_open_item_settlement_access(source_module, company, "crear" if approval_enabled else "autorizar")
+    currency = str(payload.get("application_currency") or "")
+    currency_id = database.session.execute(
+        database.select(Currency.id).where(Currency.code == currency, Currency.active.is_(True))
+    ).scalar_one_or_none()
+    if not currency_id:
+        abort(400, description=_("Seleccione una moneda de aplicación válida."))
+    party = _open_item_settlement_party(company, party_type, str(payload.get("party_id") or ""))
+    return source_module, company, party_type, currency, party, approval_enabled
+
+
+def _open_item_settlement_submit_selection(payload, company):
+    """Parse the settlement date, period, and selected open-item amounts."""
+    import json
+
+    from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
+    from cacao_accounting.contabilidad.arap_settlement_service import OpenItemSettlementError
+    from cacao_accounting.database import AccountingPeriod
+    from cacao_accounting.document_identifiers import parse_posting_date, resolve_accounting_period
+
+    at_date = parse_posting_date(payload.get("posting_date"))
+    period_id = str(payload.get("period_id") or "")
+    period = database.session.get(AccountingPeriod, period_id)
+    resolved_period = resolve_accounting_period(company, at_date)
+    if period is None or str(period.entity) != company or resolved_period.id != period.id:
+        raise OpenItemSettlementError(_("La fecha elegida no pertenece al período seleccionado."))
+    raw_selections = payload.get("selections") or []
+    try:
+        if isinstance(raw_selections, str):
+            raw_selections = json.loads(raw_selections)
+        selections = tuple(
+            SettlementSelection(str(row["open_item_id"]), Decimal(str(row["amount"])))
+            for row in raw_selections
+            if isinstance(row, dict)
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise OpenItemSettlementError(_("La selección de partidas no es válida.")) from exc
+    if len(selections) != len(raw_selections):
+        raise OpenItemSettlementError(_("La selección de partidas no es válida."))
+    return at_date, period_id, selections
+
+
+def _open_item_settlement_submit_result(reconciliation, source_module: str, approval_enabled: bool):
+    """Apply approval or direct posting and return the shared detail location."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        OpenItemSettlementError,
+        _reconciliation_status,
+        post_open_item_settlement,
+    )
+    from cacao_accounting.database import ApprovalRequest
+
+    status = _reconciliation_status(str(reconciliation.id))
+    if status == "cancelled":
+        raise OpenItemSettlementError(_("La conciliación de esta clave ya fue revertida."))
+    if status != "reconciled" and approval_enabled:
+        handled = ApprovalEngine.handle_submission(reconciliation, current_user, label=_("Conciliación"))
+        if handled:
+            database.session.flush()
+            approval = database.session.execute(
+                database.select(ApprovalRequest)
+                .where(
+                    ApprovalRequest.document_type == "arap_settlement",
+                    ApprovalRequest.document_id == reconciliation.id,
+                )
+                .order_by(ApprovalRequest.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            status = _reconciliation_status(str(reconciliation.id))
+            result_status = "pending_approval" if approval and approval.status == "Pending Approval" else status
+            return _open_item_settlement_response(reconciliation, source_module, result_status)
+    if status != "reconciled":
+        post_open_item_settlement(str(reconciliation.id), actor_id=str(current_user.id))
+        status = _reconciliation_status(str(reconciliation.id))
+    database.session.commit()
+    return _open_item_settlement_response(reconciliation, source_module, status)
+
+
+def _open_item_settlement_response(reconciliation, source_module: str, status: str):
+    """Return the settlement identifier, state, and authorized detail URL."""
+    return jsonify(
+        reconciliation_id=reconciliation.id,
+        status=status,
+        detail_url=url_for(
+            "contabilidad.open_item_settlement_detail", identifier=reconciliation.id, source_module=source_module
+        ),
+    )
+
+
+@contabilidad.route("/open-item-settlement/<identifier>", methods=["GET"])
+@login_required
+def open_item_settlement_detail(identifier: str):
+    """Show persisted pair evidence and the authorized reversal action."""
+    from cacao_accounting.approval_engine import ApprovalRequest
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        SETTLEMENT_ITEM_REFERENCE,
+        SETTLEMENT_PAIR_REFERENCE,
+        SETTLEMENT_REQUEST_REFERENCE,
+        _reconciliation_status,
+    )
+    from cacao_accounting.database import ARAPOpenItem, Reconciliation, ReconciliationItem
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    reconciliation = database.session.get(Reconciliation, identifier)
+    if reconciliation is None or reconciliation.recon_type not in {"AR", "AP"}:
+        abort(404)
+    _check_open_item_settlement_access(source_module, str(reconciliation.company), "consultar")
+    items = list(
+        database.session.execute(
+            database.select(ReconciliationItem)
+            .where(
+                ReconciliationItem.reconciliation_id == identifier,
+                ReconciliationItem.reference_type.in_((SETTLEMENT_ITEM_REFERENCE, SETTLEMENT_PAIR_REFERENCE)),
+            )
+            .order_by(ReconciliationItem.reference_type, ReconciliationItem.id)
+        ).scalars()
+    )
+    rows = []
+    selected_item_ids = [str(item.reference_id) for item in items if item.reference_type == SETTLEMENT_ITEM_REFERENCE]
+    source_currencies = {
+        str(item.id): str(item.currency)
+        for item in database.session.execute(
+            database.select(ARAPOpenItem).where(ARAPOpenItem.id.in_(selected_item_ids))
+        ).scalars()
+    }
+    for item in items:
+        if item.reference_type == SETTLEMENT_PAIR_REFERENCE:
+            rows.append(
+                {
+                    "kind": "pair",
+                    "debit_id": item.source_id,
+                    "credit_id": item.target_id,
+                    "amount": str(item.amount),
+                    "currency": item.currency,
+                }
+            )
+            continue
+        spec = DOCUMENT_TYPES.get(normalize_doctype(str(item.source_type or "")))
+        rows.append(
+            {
+                "kind": "selection",
+                "document_type": str(spec.label) if spec and spec.label else str(item.source_type),
+                "document_id": item.source_id,
+                "amount": str(item.amount),
+                "allocated_amount": str(item.allocated_amount),
+                "original_currency": source_currencies.get(str(item.reference_id), ""),
+                "currency": item.currency,
+                "status": item.status,
+            }
+        )
+    marker = database.session.execute(
+        database.select(ReconciliationItem).where(
+            ReconciliationItem.reconciliation_id == identifier,
+            ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE,
+        )
+    ).scalar_one_or_none()
+    if marker is None or marker.source_id != source_module:
+        abort(403)
+    approval = database.session.execute(
+        database.select(ApprovalRequest)
+        .where(ApprovalRequest.document_type == "arap_settlement", ApprovalRequest.document_id == identifier)
+        .order_by(ApprovalRequest.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return render_template(
+        "contabilidad/open_item_settlement.html",
+        titulo=_("Conciliación de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=[],
+        selected_company=reconciliation.company,
+        selected_party_type="customer" if reconciliation.recon_type == "AR" else "supplier",
+        parties=[],
+        currencies=[],
+        periods=[],
+        settlement=reconciliation,
+        settlement_items=rows,
+        settlement_status=_reconciliation_status(identifier),
+        settlement_status_label={
+            "draft": _("Borrador"),
+            "reconciled": _("Conciliada"),
+            "cancelled": _("Revertida"),
+        }.get(_reconciliation_status(identifier), _("Borrador")),
+        approval_status=approval.status if approval else None,
+        candidates_url="",
+        submit_url="",
+        detail_url="",
+        marker=marker,
+    )
+
+
+@contabilidad.route("/open-item-settlement/<identifier>/cancel", methods=["POST"])
+@login_required
+def cancel_open_item_settlement_route(identifier: str):
+    """Request approval or append a reversal for one posted settlement."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.arap_settlement_service import OpenItemSettlementError, cancel_open_item_settlement
+    from cacao_accounting.database import Reconciliation, ReconciliationItem
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError, parse_posting_date
+
+    reconciliation = database.session.get(Reconciliation, identifier)
+    if reconciliation is None or reconciliation.recon_type not in {"AR", "AP"}:
+        abort(404)
+    source_module = _open_item_settlement_source_module(request.form.get("source_module"))
+    marker = database.session.execute(
+        database.select(ReconciliationItem).where(
+            ReconciliationItem.reconciliation_id == identifier,
+            ReconciliationItem.reference_type == "arap_settlement_request",
+        )
+    ).scalar_one_or_none()
+    if marker is None or marker.source_id != source_module:
+        abort(403)
+    _check_open_item_settlement_access(source_module, str(reconciliation.company), "anular")
+    reason = (request.form.get("reason") or "").strip()
+    try:
+        cancellation_date = parse_posting_date(request.form.get("cancellation_date") or reconciliation.recon_date.isoformat())
+        if ApprovalEngine.is_enabled(str(reconciliation.company)):
+            ApprovalEngine.request_cancellation_or_fail(
+                reconciliation,
+                reason=reason,
+                cancellation_date=cancellation_date,
+                actor=current_user,
+            )
+            database.session.commit()
+            flash(_("Solicitud de reversión enviada para aprobación."), "info")
+        else:
+            cancel_open_item_settlement(
+                identifier,
+                actor_id=str(current_user.id),
+                reason=reason,
+                cancellation_date=cancellation_date,
+            )
+            database.session.commit()
+            flash(_("Conciliación revertida con contrapartidas append-only."), "warning")
+    except (OpenItemSettlementError, InvalidOperation, IdentifierConfigurationError, ValueError, SQLAlchemyError) as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for("contabilidad.open_item_settlement_detail", identifier=identifier, source_module=source_module))

@@ -92,20 +92,31 @@ def _authorized_active_user(user: Any, company: str, module_name: str, action: s
     return bool(scoped and any(row.access for row in permissions) and any(getattr(row, action, False) for row in permissions))
 
 
-def document_module(doctype: str) -> str:
-    """Resolve authority from the existing document registry."""
+def document_module(doctype: str, document: Any | None = None) -> str:
+    """Resolve authority from the document registry and a settlement's entry module."""
     match doctype:
         case "import_landed_cost":
             return "purchases"
         case "bank_transaction":
             return "cash"
+        case "arap_settlement" if document is not None:
+            from cacao_accounting.database import ReconciliationItem
+
+            source_module = database.session.execute(
+                select(ReconciliationItem.source_id).where(
+                    ReconciliationItem.reconciliation_id == document.id,
+                    ReconciliationItem.reference_type == "arap_settlement_request",
+                )
+            ).scalar_one_or_none()
+            if source_module in {"sales", "purchases", "cash", "accounting"}:
+                return str(source_module)
     spec = get_document_type(doctype)
     return str(spec.permission_module or spec.module)
 
 
 def build_policy(document: Any, requester_id: str, doctype: str) -> dict[str, Any]:
     """Freeze preparer provenance and ranks before an independent review starts."""
-    module = document_module(doctype)
+    module = document_module(doctype, document)
     creator_id = getattr(document, "created_by", None) or getattr(document, "user_id", None)
     if not creator_id:
         raise ValueError("missing_preparer")

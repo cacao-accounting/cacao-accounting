@@ -1,0 +1,824 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 William José Moreno Reyes
+
+"""Reconstrucción y valoración de candidatos de conciliación AR/AP."""
+
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select, update
+
+from cacao_accounting.contabilidad.arap_allocation import (
+    AllocationError,
+    SettlementSelection,
+    list_settlement_candidates,
+    lock_open_item_settlement_plan,
+    plan_open_item_settlement,
+)
+from cacao_accounting.contabilidad.arap_settlement_service import (
+    SETTLEMENT_ITEM_REFERENCE,
+    SETTLEMENT_PAIR_REFERENCE,
+    OpenItemSettlementError,
+    _reconciliation_status,
+    cancel_open_item_settlement,
+    post_open_item_settlement,
+    prepare_open_item_settlement,
+)
+from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
+    ARAPLedgerEntry,
+    ARAPOpenItem,
+    Accounts,
+    AccountingPeriod,
+    Book,
+    ComprobanteContable,
+    Currency,
+    DocumentRelation,
+    ExchangeRate,
+    GLEntry,
+    PaymentEntry,
+    Party,
+    PurchaseInvoice,
+    ReconciliationItem,
+    SalesInvoice,
+    User,
+    database,
+)
+
+OPENED = date(2026, 5, 15)
+APPLIED = date(2026, 5, 20)
+
+
+def _seed_item(
+    party_code,
+    ledger_type,
+    document_id,
+    amount,
+    currency="NIO",
+    with_projection=True,
+    document_type=None,
+    all_books=True,
+    with_gl=True,
+    source_status=1,
+):
+    """Registra una apertura y su proyección sin depender del formulario de origen."""
+    party_type = "customer" if ledger_type == "AR" else "supplier"
+    document_type = document_type or ("sales_invoice" if ledger_type == "AR" else "purchase_invoice")
+    party_id = str(database.session.execute(select(Party.id).filter_by(code=party_code)).scalar_one())
+    account_code = "1105" if ledger_type == "AR" else "2101"
+    account_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code=account_code)).scalar_one())
+    if document_type == "payment_entry":
+        source = PaymentEntry(
+            id=document_id,
+            company="cacao",
+            party_type=party_type,
+            party_id=party_id,
+            docstatus=source_status,
+            posting_date=OPENED,
+            payment_type="receive" if ledger_type == "AR" else "pay",
+            currency=currency,
+        )
+        database.session.add(source)
+    elif document_type != "journal_entry":
+        source_model = SalesInvoice if ledger_type == "AR" else PurchaseInvoice
+        party_field = "customer_id" if ledger_type == "AR" else "supplier_id"
+        source = source_model(
+            id=document_id,
+            company="cacao",
+            document_type=document_type,
+            docstatus=source_status,
+            posting_date=OPENED,
+            transaction_currency=currency,
+            **{party_field: party_id},
+        )
+        database.session.add(source)
+    ledger = ARAPLedgerEntry(
+        company="cacao",
+        ledger_type=ledger_type,
+        party_type=party_type,
+        party_id=party_id,
+        document_type=document_type,
+        document_id=document_id,
+        document_no=document_id,
+        economic_line_id=document_id,
+        posting_date=OPENED,
+        event_type="opening",
+        currency=currency,
+        document_amount=Decimal(amount),
+        voucher_type=document_type,
+        voucher_id=document_id,
+    )
+    database.session.add(ledger)
+    database.session.flush()
+    books = list(database.session.execute(select(Book).filter_by(entity="cacao", status="activo")).scalars())
+    if not all_books:
+        books = books[:1]
+    signed = Decimal(amount)
+    accounting_sign = signed if ledger_type == "AR" else -signed
+    for book in books:
+        if with_gl:
+            database.session.add(
+                GLEntry(
+                    company="cacao",
+                    ledger_id=book.id,
+                    account_id=account_id,
+                    party_type=party_type,
+                    party_id=party_id,
+                    posting_date=OPENED,
+                    voucher_type=document_type,
+                    voucher_id=document_id,
+                    debit=max(accounting_sign, Decimal("0")),
+                    credit=max(-accounting_sign, Decimal("0")),
+                )
+            )
+        database.session.add(
+            ARAPLedgerBookEntry(
+                ledger_entry_id=ledger.id,
+                ledger_id=book.id,
+                posting_date=OPENED,
+                document_currency=currency,
+                book_currency=book.currency,
+                document_amount=signed,
+                book_amount=signed,
+                exchange_rate=Decimal("1"),
+                debit=max(accounting_sign, Decimal("0")),
+                credit=max(-accounting_sign, Decimal("0")),
+                account_id=account_id,
+            )
+        )
+    item = None
+    if with_projection:
+        item = ARAPOpenItem(
+            company="cacao",
+            ledger_type=ledger_type,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            document_type=document_type,
+            document_id=document_id,
+            economic_line_id=document_id,
+            posting_date=OPENED,
+            currency=currency,
+            original_amount=abs(Decimal(amount)),
+            unallocated_amount=abs(Decimal(amount)),
+            direction="debit" if Decimal(amount) > 0 else "credit",
+            status="open",
+        )
+        database.session.add(item)
+    database.session.flush()
+    return party_id, item
+
+
+def test_candidatos_reflejan_naturaleza_ap_y_saldo_historico(entorno_contable_aislado):
+    """Factura AP acreedora y pago deudor conservan sus saldos en cada corte."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice = _seed_item("PRV001", "AP", "INV-2838", "100")
+        _, payment = _seed_item("PRV001", "AP", "PAY-2838", "-80", document_type="payment_entry")
+        database.session.add(
+            ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="AP",
+                party_type="supplier",
+                party_id=party_id,
+                document_type="purchase_invoice",
+                document_id="INV-2838",
+                economic_line_id="INV-2838",
+                posting_date=APPLIED,
+                event_type="allocation",
+                currency="NIO",
+                document_amount=Decimal("-30"),
+            )
+        )
+        invoice.unallocated_amount = Decimal("70")
+        database.session.flush()
+
+        before = list_settlement_candidates(
+            company="cacao", party_type="supplier", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        after = list_settlement_candidates(
+            company="cacao", party_type="supplier", party_id=party_id, application_currency="NIO", at_date=APPLIED
+        )
+        by_id = {row.item.document_id: row for row in after}
+        assert {row.item.document_id: row.item.outstanding for row in before} == {
+            "INV-2838": Decimal("100"),
+            "PAY-2838": Decimal("80"),
+        }
+        assert by_id["INV-2838"].direction == "credit"
+        assert by_id["PAY-2838"].direction == "debit"
+        assert by_id["INV-2838"].item.outstanding == Decimal("70")
+        assert by_id["INV-2838"].original_amount == Decimal("100")
+        assert by_id["INV-2838"].item.open_item_id == str(invoice.id)
+        assert by_id["PAY-2838"].item.open_item_id == str(payment.id)
+        assert all(row.problem is None for row in after)
+
+
+def test_candidatos_multimoneda_y_tasa_ausente(entorno_contable_aislado):
+    """Convierte sin filtrar monedas y expone una partida sin tasa aplicable."""
+    with entorno_contable_aislado.app.app_context():
+        database.session.add_all(
+            [
+                Currency(code="EUR", name="Euro", decimals=2, active=True),
+                Currency(code="GBP", name="Libra", decimals=2, active=True),
+                ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("40"), date=OPENED),
+            ]
+        )
+        database.session.flush()
+        party_id, _ = _seed_item("CLI001", "AR", "USD-2838", "100", "USD")
+        _seed_item("CLI001", "AR", "EUR-2838", "-20", "EUR")
+        _seed_item("CLI001", "AR", "GBP-2838", "10", "GBP")
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        rows = {row.item.document_id: row for row in candidates}
+        assert rows["USD-2838"].outstanding_in_application_currency == Decimal("3650.00")
+        assert rows["EUR-2838"].outstanding_in_application_currency == Decimal("800.00")
+        assert rows["EUR-2838"].direction == "credit"
+        assert rows["GBP-2838"].problem == "missing_rate"
+        assert rows["GBP-2838"].outstanding_in_application_currency is None
+        usd_rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="USD", at_date=OPENED
+        )
+        eur = next(row for row in usd_rows if row.item.document_id == "EUR-2838")
+        assert eur.outstanding_in_application_currency == Decimal("21.92")
+
+
+def test_sin_identidad_verificable_no_es_seleccionable(entorno_contable_aislado):
+    """Un saldo sin proyección no desaparece ni recibe cuenta inventada."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, _ = _seed_item("CLI001", "AR", "SIN-CUENTA-2838", "25", with_projection=False)
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        candidate = next(row for row in rows if row.item.document_id == "SIN-CUENTA-2838")
+        assert candidate.problem == "missing_open_item"
+        assert candidate.item.account_id is None
+        assert candidate.item.open_item_id is None
+
+
+def test_comprobante_manual_no_es_candidato_ni_se_admite_en_plan(entorno_contable_aislado):
+    """El backend excluye el comprobante aunque se intente incluir manualmente."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice = _seed_item("CLI001", "AR", "INV-2838", "25")
+        _seed_item("CLI001", "AR", "MANUAL-2838", "-25", document_type="journal_entry")
+        database.session.add(
+            ComprobanteContable(
+                id="MANUAL-2838",
+                entity="cacao",
+                date=OPENED,
+                status="submitted",
+                voucher_type="journal_entry",
+            )
+        )
+        database.session.flush()
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        assert {row.item.document_id for row in rows} == {"INV-2838"}
+        forged = replace(rows[0], item=replace(rows[0].item, document_type="journal_entry"))
+        with pytest.raises(AllocationError):
+            plan_open_item_settlement(
+                [forged], [SettlementSelection(str(invoice.id), Decimal("25"))], application_currency="NIO"
+            )
+
+
+def test_asiento_automatico_con_origen_operativo_es_candidato(entorno_contable_aislado):
+    """Un asiento enlazado a un pago operativo se distingue del comprobante manual."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, _ = _seed_item("CLI001", "AR", "PAGO-ORIGEN-2838", "10", document_type="payment_entry")
+        _seed_item("CLI001", "AR", "ASIENTO-AUTO-2838", "-10", document_type="journal_entry")
+        database.session.add(
+            ComprobanteContable(
+                id="ASIENTO-AUTO-2838",
+                entity="cacao",
+                date=OPENED,
+                status="submitted",
+                voucher_type="journal_entry",
+            )
+        )
+        database.session.add(
+            DocumentRelation(
+                source_type="payment_entry",
+                source_id="PAGO-ORIGEN-2838",
+                target_type="journal_entry",
+                target_id="ASIENTO-AUTO-2838",
+                company="cacao",
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                relation_type="accounting",
+                status="active",
+            )
+        )
+        database.session.flush()
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        assert {row.item.document_id for row in rows} == {"PAGO-ORIGEN-2838", "ASIENTO-AUTO-2838"}
+
+
+def test_documento_no_contabilizado_no_es_candidato(entorno_contable_aislado):
+    """Un borrador no es elegible incluso si hay evidencia inconsistente."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, _ = _seed_item("CLI001", "AR", "BORRADOR-2838", "25", source_status=0)
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        assert all(row.item.document_id != "BORRADOR-2838" for row in rows)
+
+
+def test_proyeccion_incoherente_no_autoriza_la_partida(entorno_contable_aislado):
+    """Una proyección que contradice la apertura no aporta una cuenta confiable."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, projection = _seed_item("CLI001", "AR", "INCORRECTA-2838", "25")
+        projection.original_amount = Decimal("30")
+        database.session.flush()
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        candidate = next(row for row in rows if row.item.document_id == "INCORRECTA-2838")
+        assert candidate.problem == "inconsistent_open_item"
+        assert candidate.item.open_item_id is None
+        assert candidate.original_amount is None
+
+
+def test_partida_sin_todos_los_libros_no_es_elegible(entorno_contable_aislado):
+    """Una apertura parcial por libro no se puede aplicar como saldo universal."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, item = _seed_item("CLI001", "AR", "UN-LIBRO-2838", "25", all_books=False)
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        candidate = next(row for row in rows if row.item.document_id == "UN-LIBRO-2838")
+        assert candidate.problem == "incomplete_books"
+        with pytest.raises(AllocationError):
+            plan_open_item_settlement(rows, [SettlementSelection(str(item.id), Decimal("25"))], application_currency="NIO")
+
+
+def test_valoracion_sintetica_sin_gl_no_demuestra_cobertura(entorno_contable_aislado):
+    """Snapshots de subledger no prueban por sí solos un posting GL real."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, _ = _seed_item("CLI001", "AR", "SIN-GL-2838", "25", with_gl=False)
+        rows = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        candidate = next(row for row in rows if row.item.document_id == "SIN-GL-2838")
+        assert candidate.problem == "incomplete_books"
+
+
+def test_contexto_incompleto_se_rechaza(entorno_contable_aislado):
+    """La consulta no devuelve saldos de terceros sin un contexto explícito."""
+    with entorno_contable_aislado.app.app_context(), pytest.raises(AllocationError):
+        list_settlement_candidates(
+            company="cacao", party_type="customer", party_id="", application_currency="NIO", at_date=OPENED
+        )
+
+
+def test_plan_n_n_distribuye_importes_sin_modificar_saldos(entorno_contable_aislado):
+    """Dos débitos y tres créditos se emparejan respetando cada selección."""
+    with entorno_contable_aislado.app.app_context():
+        records = {}
+        for name, amount in (("D1", "600"), ("D2", "500"), ("C1", "-400"), ("C2", "-350"), ("C3", "-300")):
+            party_id, records[name] = _seed_item("CLI001", "AR", f"{name}-2838", amount)
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        selections = [
+            SettlementSelection(str(records[name].id), Decimal(amount))
+            for name, amount in (("D1", "500"), ("D2", "300"), ("C1", "400"), ("C2", "250"), ("C3", "150"))
+        ]
+        plan = plan_open_item_settlement(candidates, selections, application_currency="NIO")
+        replay = plan_open_item_settlement(reversed(candidates), reversed(selections), application_currency="NIO")
+        assert plan.total == Decimal("800")
+        assert plan.pairs == replay.pairs
+        for selected in selections:
+            pair_total = sum(
+                (pair.amount for pair in plan.pairs if selected.open_item_id in (pair.debit_id, pair.credit_id)), Decimal("0")
+            )
+            assert pair_total == selected.amount
+        assert {name: row.unallocated_amount for name, row in records.items()} == {
+            "D1": Decimal("600"),
+            "D2": Decimal("500"),
+            "C1": Decimal("400"),
+            "C2": Decimal("350"),
+            "C3": Decimal("300"),
+        }
+
+
+def test_plan_convierte_consumo_parcial_a_moneda_original(entorno_contable_aislado):
+    """Aplicar NIO 600 de una partida EUR 20 consume EUR 15 a tasa 40."""
+    with entorno_contable_aislado.app.app_context():
+        database.session.add(Currency(code="EUR", name="Euro", decimals=2, active=True))
+        database.session.add(ExchangeRate(origin="EUR", destination="NIO", rate=Decimal("40"), date=OPENED))
+        database.session.flush()
+        party_id, debit = _seed_item("CLI001", "AR", "NIO-2838", "600")
+        _, credit = _seed_item("CLI001", "AR", "EUR-PARTIAL-2838", "-20", "EUR")
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        plan = plan_open_item_settlement(
+            candidates,
+            [SettlementSelection(str(debit.id), Decimal("600")), SettlementSelection(str(credit.id), Decimal("600"))],
+            application_currency="NIO",
+        )
+        original = {row.candidate.item.currency: row.original_amount for row in plan.items}
+        assert original == {"NIO": Decimal("600"), "EUR": Decimal("15")}
+        assert all(row.conversion_difference == 0 for row in plan.items)
+
+
+def test_plan_retroactivo_protege_aplicaciones_posteriores(entorno_contable_aislado):
+    """Aplicar 30 sobre un saldo 100 con una aplicación posterior de 80 falla."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "INV-HISTORY-2838", "100")
+        _, credit = _seed_item("CLI001", "AR", "PAY-HISTORY-2838", "-100", document_type="payment_entry")
+        database.session.add(
+            ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=party_id,
+                document_type="sales_invoice",
+                document_id="INV-HISTORY-2838",
+                economic_line_id="INV-HISTORY-2838",
+                posting_date=APPLIED,
+                event_type="allocation",
+                currency="NIO",
+                document_amount=Decimal("-80"),
+            )
+        )
+        debit.unallocated_amount = Decimal("20")
+        database.session.flush()
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+
+        def selections(amount):
+            """Aplica la misma magnitud a las dos caras."""
+            return [SettlementSelection(str(debit.id), Decimal(amount)), SettlementSelection(str(credit.id), Decimal(amount))]
+
+        with pytest.raises(AllocationError, match="operación posterior"):
+            plan_open_item_settlement(candidates, selections("30"), application_currency="NIO")
+        plan = plan_open_item_settlement(candidates, selections("20"), application_currency="NIO")
+        assert plan.total == Decimal("20")
+        assert debit.unallocated_amount == Decimal("20")
+
+
+def test_revalidacion_bloqueada_no_consumira_saldos(entorno_contable_aislado):
+    """El plan con período válido conserva las proyecciones hasta contabilizar."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "LOCK-INV-2838", "100")
+        _, credit = _seed_item("CLI001", "AR", "LOCK-PAY-2838", "-100", document_type="payment_entry")
+        selections = [SettlementSelection(str(debit.id), Decimal("40")), SettlementSelection(str(credit.id), Decimal("40"))]
+        plan = lock_open_item_settlement_plan(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=selections,
+        )
+        assert plan.total == Decimal("40")
+        assert debit.unallocated_amount == credit.unallocated_amount == Decimal("100")
+
+
+@pytest.mark.parametrize("case", ["wrong_period", "closed_period", "stale_balance", "foreign_item"])
+def test_revalidacion_bloqueada_rechaza_contexto_obsoleto(entorno_contable_aislado, case):
+    """Período, ámbito y proyecciones se comprueban antes de cualquier escritura."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "LOCK-INV-2838", "100")
+        _, credit = _seed_item("CLI001", "AR", "LOCK-PAY-2838", "-100", document_type="payment_entry")
+        period_id = "P2026-05"
+        if case == "wrong_period":
+            period_id = "OTHER"
+        elif case == "closed_period":
+            period = database.session.get(AccountingPeriod, period_id)
+            period.is_closed = True
+            database.session.flush()
+        elif case == "stale_balance":
+            debit.unallocated_amount = Decimal("80")
+            database.session.flush()
+        elif case == "foreign_item":
+            _, other = _seed_item("PRV001", "AP", "LOCK-OTHER-2838", "-100", document_type="payment_entry")
+            credit = other
+        selections = [SettlementSelection(str(debit.id), Decimal("40")), SettlementSelection(str(credit.id), Decimal("40"))]
+        with pytest.raises(ValueError):
+            lock_open_item_settlement_plan(
+                company="cacao",
+                party_type="customer",
+                party_id=party_id,
+                application_currency="NIO",
+                at_date=OPENED,
+                period_id=period_id,
+                selections=selections,
+            )
+
+
+def test_servicio_contabiliza_reversa_y_reproduce_la_misma_clave(entorno_contable_aislado):
+    """Posting y reversión append-only conservan la partida recuperable e idempotente."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice = _seed_item("CLI001", "AR", "SET-INV-2838", "100")
+        _, payment = _seed_item("CLI001", "AR", "SET-PAY-2838", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        selections = (
+            SettlementSelection(str(invoice.id), Decimal("100")),
+            SettlementSelection(str(payment.id), Decimal("100")),
+        )
+        reconciliation, created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=selections,
+            application_key="service-cycle-2838",
+            source_module="sales",
+            actor_id=actor_id,
+        )
+        replay, replay_created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=selections,
+            application_key="service-cycle-2838",
+            source_module="sales",
+            actor_id=actor_id,
+        )
+        assert created is True and replay_created is False
+        assert replay.id == reconciliation.id
+        from cacao_accounting.approval_policy import document_module
+
+        assert document_module("arap_settlement", reconciliation) == "sales"
+
+        posted = post_open_item_settlement(str(reconciliation.id), actor_id=actor_id)
+        assert posted.id == reconciliation.id
+        assert _reconciliation_status(str(reconciliation.id)) == "reconciled"
+        assert invoice.unallocated_amount == Decimal("0")
+        assert payment.unallocated_amount == Decimal("0")
+        assert (
+            database.session.execute(
+                select(ReconciliationItem.id).where(
+                    ReconciliationItem.reconciliation_id == reconciliation.id,
+                    ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert (
+            database.session.execute(
+                select(ReconciliationItem.id).where(
+                    ReconciliationItem.reconciliation_id == reconciliation.id,
+                    ReconciliationItem.reference_type == SETTLEMENT_ITEM_REFERENCE,
+                    ReconciliationItem.status == "reconciled",
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        cancelled = cancel_open_item_settlement(
+            str(reconciliation.id),
+            actor_id=actor_id,
+            reason="Corrección operativa de prueba",
+            cancellation_date=OPENED,
+        )
+        assert cancelled.id == reconciliation.id
+        assert _reconciliation_status(str(reconciliation.id)) == "cancelled"
+        assert invoice.unallocated_amount == Decimal("100")
+        assert payment.unallocated_amount == Decimal("100")
+        reversals = (
+            database.session.execute(
+                select(ARAPLedgerEntry).where(
+                    ARAPLedgerEntry.voucher_type == "arap_settlement",
+                    ARAPLedgerEntry.voucher_id == reconciliation.id,
+                    ARAPLedgerEntry.is_reversal.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(reversals) == 2
+        assert {row.event_type for row in reversals} == {"cancellation"}
+
+
+def test_servicio_postea_y_reversa_el_asiento_cuando_cambian_las_cuentas(entorno_contable_aislado):
+    """Dos cuentas de control distintas generan GL por libro y reversión auditable."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice = _seed_item("CLI001", "AR", "GL-INV-2838", "100")
+        _, payment = _seed_item("CLI001", "AR", "GL-PAY-2838", "-100", document_type="payment_entry")
+        alt_account = Accounts(
+            entity="cacao",
+            code="1198",
+            name="Cuentas por cobrar alternas",
+            classification="asset",
+            account_type="receivable",
+            currency="NIO",
+            group=False,
+            active=True,
+            enabled=True,
+        )
+        database.session.add(alt_account)
+        database.session.flush()
+        payment_opening = database.session.execute(
+            select(ARAPLedgerEntry).where(
+                ARAPLedgerEntry.document_type == "payment_entry",
+                ARAPLedgerEntry.document_id == "GL-PAY-2838",
+                ARAPLedgerEntry.event_type == "opening",
+            )
+        ).scalar_one()
+        payment_opening.account_id = str(alt_account.id)
+        payment.account_id = str(alt_account.id)
+        database.session.execute(
+            update(ARAPLedgerBookEntry)
+            .where(ARAPLedgerBookEntry.ledger_entry_id == payment_opening.id)
+            .values(account_id=str(alt_account.id))
+        )
+        database.session.execute(
+            update(GLEntry)
+            .where(GLEntry.voucher_id == payment.document_id)
+            .values(account_id=str(alt_account.id), account_code=alt_account.code)
+        )
+        database.session.flush()
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        assert all(row.problem is None for row in candidates), candidates
+        reconciliation, _created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=(
+                SettlementSelection(str(invoice.id), Decimal("100")),
+                SettlementSelection(str(payment.id), Decimal("100")),
+            ),
+            application_key="different-controls-2838",
+            source_module="accounting",
+            actor_id=actor_id,
+        )
+
+        post_open_item_settlement(str(reconciliation.id), actor_id=actor_id)
+        marker = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == reconciliation.id,
+                ReconciliationItem.reference_type == "arap_settlement_request",
+            )
+        ).scalar_one()
+        journal_id = str(marker.target_id)
+        assert journal_id
+        journal_lines = (
+            database.session.execute(
+                select(GLEntry).where(GLEntry.voucher_type == "journal_entry", GLEntry.voucher_id == journal_id)
+            )
+            .scalars()
+            .all()
+        )
+        active_book_ids = {
+            str(row)
+            for row in database.session.execute(
+                select(Book.id).where(Book.entity == "cacao", Book.status == "activo")
+            ).scalars()
+        }
+        assert len(journal_lines) == 2 * len(active_book_ids)
+        assert {str(row.account_id) for row in journal_lines} == {str(invoice.account_id), str(alt_account.id)}
+        assert {str(row.ledger_id) for row in journal_lines} == active_book_ids
+
+        cancel_open_item_settlement(
+            str(reconciliation.id),
+            actor_id=actor_id,
+            reason="Revisión de cuentas de control",
+            cancellation_date=OPENED,
+        )
+        assert database.session.get(ComprobanteContable, journal_id).status == "cancelled"
+        assert invoice.unallocated_amount == Decimal("100")
+        assert payment.unallocated_amount == Decimal("100")
+
+
+def test_formulario_compartido_renderiza_desde_el_modulo_autorizado(entorno_contable_aislado):
+    """El punto de entrada de Ventas comparte la pantalla y sus controles visibles."""
+    from flask_login import login_user
+
+    from cacao_accounting.contabilidad.routes import open_item_settlement
+
+    with entorno_contable_aislado.app.test_request_context("/accounting/open-item-settlement?source_module=sales"):
+        actor = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
+        login_user(actor, force=True)
+        html = open_item_settlement()
+        assert "Conciliación de partidas abiertas" in html
+        assert "Cargar partidas" in html
+        assert "Liquidación" in html
+        assert "Agregar" in html
+        assert "Quitar" in html
+        assert "Monto a aplicar" in html
+        assert "Conciliar partidas seleccionadas" in html
+        assert 'x-data="openItemSettlement()"' in html
+
+
+def test_endpoint_de_candidatos_revalida_modulo_tercero_y_moneda(entorno_contable_aislado):
+    """El endpoint de lectura devuelve solo las partidas del tercero autorizado."""
+    from flask_login import login_user
+
+    from cacao_accounting.contabilidad.routes import open_item_settlement_candidates
+
+    with entorno_contable_aislado.app.app_context():
+        party_id, _invoice = _seed_item("CLI001", "AR", "API-INV-2838", "100")
+        _seed_item("CLI001", "AR", "API-PAY-2838", "-100", document_type="payment_entry")
+        actor = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
+        with entorno_contable_aislado.app.test_request_context(
+            "/accounting/open-item-settlement/candidates",
+            method="POST",
+            json={
+                "source_module": "sales",
+                "company": "cacao",
+                "party_type": "customer",
+                "party_id": party_id,
+                "application_currency": "NIO",
+                "posting_date": OPENED.isoformat(),
+            },
+        ):
+            login_user(actor, force=True)
+            response = open_item_settlement_candidates()
+        rows = response.get_json()["rows"]
+        assert {row["document_id"] for row in rows["debit"] + rows["credit"]} == {"API-INV-2838", "API-PAY-2838"}
+        assert all(row["eligible"] for row in rows["debit"] + rows["credit"])
+
+
+def test_servicio_rechaza_clave_reutilizada_con_otra_seleccion(entorno_contable_aislado):
+    """Una clave de reintento no puede cambiar tercero o importes de selección."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice = _seed_item("CLI001", "AR", "KEY-INV-2838", "100")
+        _, payment = _seed_item("CLI001", "AR", "KEY-PAY-2838", "-100", document_type="payment_entry")
+        arguments = {
+            "company": "cacao",
+            "party_type": "customer",
+            "party_id": party_id,
+            "application_currency": "NIO",
+            "at_date": OPENED,
+            "period_id": "P2026-05",
+            "source_module": "cash",
+            "actor_id": str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()),
+            "application_key": "immutable-request-2838",
+        }
+        prepare_open_item_settlement(
+            **arguments,
+            selections=(
+                SettlementSelection(str(invoice.id), Decimal("100")),
+                SettlementSelection(str(payment.id), Decimal("100")),
+            ),
+        )
+        with pytest.raises(OpenItemSettlementError, match="clave de idempotencia"):
+            prepare_open_item_settlement(
+                **arguments,
+                selections=(
+                    SettlementSelection(str(invoice.id), Decimal("90")),
+                    SettlementSelection(str(payment.id), Decimal("90")),
+                ),
+            )
+
+
+@pytest.mark.parametrize("amount", ["0", "-1", "NaN", "Infinity", "1.001", "101"])
+def test_plan_rechaza_importes_invalidos_sin_consumir_partidas(entorno_contable_aislado, amount):
+    """Un importe inválido o excesivo no cambia saldos ni produce un plan."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "DEBIT-2838", "100")
+        _, credit = _seed_item("CLI001", "AR", "CREDIT-2838", "-100")
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        with pytest.raises(AllocationError):
+            plan_open_item_settlement(
+                candidates,
+                [SettlementSelection(str(debit.id), Decimal(amount)), SettlementSelection(str(credit.id), Decimal("1"))],
+                application_currency="NIO",
+            )
+        assert debit.unallocated_amount == Decimal("100")
+        assert credit.unallocated_amount == Decimal("100")
+
+
+@pytest.mark.parametrize("case", ["duplicate", "unbalanced", "one_side", "unknown"])
+def test_plan_rechaza_seleccion_no_balanceada_o_invalida(entorno_contable_aislado, case):
+    """No admite repetidos, IDs ajenos, un solo signo ni diferencias de usuario."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "DEBIT-2838", "100")
+        _, credit = _seed_item("CLI001", "AR", "CREDIT-2838", "-100")
+        candidates = list_settlement_candidates(
+            company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
+        )
+        selected = [SettlementSelection(str(debit.id), Decimal("100"))]
+        match case:
+            case "duplicate":
+                selected.append(SettlementSelection(str(debit.id), Decimal("100")))
+            case "unbalanced":
+                selected.append(SettlementSelection(str(credit.id), Decimal("99.99")))
+            case "unknown":
+                selected.append(SettlementSelection("unknown", Decimal("100")))
+        with pytest.raises(AllocationError):
+            plan_open_item_settlement(candidates, selected, application_currency="NIO")

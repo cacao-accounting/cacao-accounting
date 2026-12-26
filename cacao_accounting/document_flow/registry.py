@@ -27,6 +27,8 @@ from cacao_accounting.database import (
     PurchaseQuotationItem,
     PurchaseRequest,
     PurchaseRequestItem,
+    Reconciliation,
+    ReconciliationItem,
     SalesInvoice,
     SalesInvoiceItem,
     SalesOrder,
@@ -790,6 +792,31 @@ for _journal_source_type in tuple(DOCUMENT_TYPES):
         ALLOWED_FLOWS.setdefault(
             (_journal_source_type, "journal_entry"),
             FlowSpec(_journal_source_type, "journal_entry", "accounting"),
+        )
+
+DOCUMENT_TYPES["arap_settlement"] = DocumentType(
+    key="arap_settlement",
+    header_model=Reconciliation,
+    item_model=ReconciliationItem,
+    parent_field="reconciliation_id",
+    party_field="party_id",
+    label=_l("Conciliación de partidas abiertas"),
+    module="accounting",
+    module_label=_l("Contabilidad"),
+    permission_module="accounting",
+    date_field="recon_date",
+    total_field=None,
+)
+
+for _settlement_source_type, _settlement_spec in tuple(DOCUMENT_TYPES.items()):
+    if _settlement_source_type != "arap_settlement" and _settlement_spec.module in {
+        "purchases",
+        "cash",
+        "sales",
+        "inventory",
+    }:
+        ALLOWED_FLOWS[(_settlement_source_type, "arap_settlement")] = FlowSpec(
+            _settlement_source_type, "arap_settlement", "open_item_settlement"
         )
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from cacao_accounting.accounting_engine.common.context import (
@@ -81,8 +81,61 @@ class ExchangeContext:
     settlement_rate: Optional[Decimal]
 
 
+@dataclass(frozen=True)
+class OpenItemBookLeg:
+    """Valor contable a descargar de una partida en un libro."""
+
+    account_id: str
+    direction: str
+    carrying_value: Decimal
+
+
+@dataclass(frozen=True)
+class OpenItemBookPosting:
+    """Variación firmada por cuenta y contrapartida cambiaria de un libro.
+
+    Las cifras positivas representan débitos y las negativas, créditos.
+    """
+
+    account_changes: tuple[tuple[str, Decimal], ...]
+    exchange_change: Decimal
+
+
 class SettlementEngine:
     """Deterministic financial settlement engine."""
+
+    def plan_open_item_book_posting(self, legs: list[OpenItemBookLeg], book_currency: str) -> OpenItemBookPosting:
+        """Netea descargas por cuenta y obtiene la contrapartida cambiaria.
+
+        Las valoraciones deben calcularse previamente desde la evidencia
+        histórica y revaluaciones del libro; este método no consulta tasas ni
+        persiste asientos.
+        """
+        from cacao_accounting.currency_precision import currency_decimals
+        from cacao_accounting.numbers import quantize_money
+
+        decimals = currency_decimals(book_currency)
+        changes: dict[str, Decimal] = {}
+        directions: set[str] = set()
+        for leg in legs:
+            value = leg.carrying_value
+            if not leg.account_id or leg.direction not in {"debit", "credit"} or not value.is_finite() or value < 0:
+                raise ValueError(_("La valoración de una partida no es válida para el libro."))
+            try:
+                if quantize_money(value, decimals) != value:
+                    raise ValueError(_("La valoración de una partida no es válida para el libro."))
+            except InvalidOperation as exc:
+                raise ValueError(_("La valoración de una partida no es válida para el libro.")) from exc
+            directions.add(leg.direction)
+            change = -value if leg.direction == "debit" else value
+            changes[leg.account_id] = changes.get(leg.account_id, Decimal("0")) + change
+        if directions != {"debit", "credit"}:
+            raise ValueError(_("La conciliación requiere partidas deudoras y acreedoras."))
+        account_changes = tuple(sorted((account, amount) for account, amount in changes.items() if amount))
+        return OpenItemBookPosting(
+            account_changes=account_changes,
+            exchange_change=-sum((amount for _, amount in account_changes), Decimal("0")),
+        )
 
     def transfer_received_amount(self, amount: Decimal, source: str, destination: str, posting_date: date) -> Decimal:
         """Valora el importe recibido en la moneda de la cuenta destino."""

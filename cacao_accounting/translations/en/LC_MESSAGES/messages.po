@@ -31439,3 +31439,207 @@ msgstr "Purchase Return"
 
 msgid "El artículo registró documentos durante la edición; el cambio de UOM se ha descartado."
 msgstr "The item recorded documents while it was being edited; the UOM change has been discarded."
+
+msgid "El importe de aplicación debe ser positivo y finito."
+msgstr "The application amount must be positive and finite."
+
+msgid "El importe de aplicación excede la precisión de la moneda."
+msgstr "The application amount exceeds the currency precision."
+
+msgid "El importe de aplicación supera el saldo disponible o carece de tasa."
+msgstr "The application amount exceeds the available balance or has no exchange rate."
+
+msgid "El importe no puede expresarse con la precisión de la moneda original."
+msgstr "The amount cannot be expressed at the original currency precision."
+
+msgid "El importe de aplicación no es válido."
+msgstr "The application amount is invalid."
+
+msgid "La selección contiene partidas duplicadas o no elegibles."
+msgstr "The selection contains duplicate or ineligible open items."
+
+msgid "La conciliación requiere débitos y créditos iguales y mayores que cero."
+msgstr "Reconciliation requires equal debits and credits greater than zero."
+
+msgid "La aplicación dejaría sin saldo una operación posterior."
+msgstr "The application would leave a later transaction without sufficient balance."
+
+msgid "La valoración de una partida no es válida para el libro."
+msgstr "An open item valuation is invalid for the book."
+
+msgid "La conciliación requiere partidas deudoras y acreedoras."
+msgstr "Reconciliation requires debit and credit open items."
+
+msgid "La fecha elegida no pertenece al período seleccionado."
+msgstr "The selected date does not belong to the selected period."
+
+msgid "Los importes de conciliación deben ser positivos y finitos."
+msgstr "Settlement amounts must be positive and finite."
+
+msgid "La solicitud de conciliación no tiene un módulo ni una clave válidos."
+msgstr "The settlement request has an invalid module or key."
+
+msgid "La clave de idempotencia ya se usó con otra solicitud."
+msgstr "The idempotency key was already used for another request."
+
+msgid "La conciliación no conserva una solicitud válida."
+msgstr "The settlement does not retain a valid request."
+
+msgid "La conciliación tiene un contexto de tercero o moneda inconsistente."
+msgstr "The settlement has an inconsistent party or currency context."
+
+msgid "Cambió el saldo o la tasa; vuelva a cargar y confirmar la conciliación."
+msgstr "The balance or exchange rate changed; reload and confirm the settlement again."
+
+msgid "La cuenta de control de la partida no pertenece a la compañía."
+msgstr "The open item's control account does not belong to the company."
+
+msgid "La cuenta de diferencia cambiaria no pertenece a la compañía."
+msgstr "The exchange difference account does not belong to the company."
+
+msgid "Conciliación de partidas abiertas"
+msgstr "Open item settlement"
+
+msgid "Aplicación de conciliación de partidas abiertas"
+msgstr "Open item settlement application"
+
+msgid "No existe la conciliación solicitada."
+msgstr "The requested settlement does not exist."
+
+msgid "La conciliación no está disponible para contabilizarse."
+msgstr "The settlement is not available for posting."
+
+msgid "La conciliación no conserva su contexto de autorización."
+msgstr "The settlement does not retain its authorization context."
+
+msgid "Reversión de conciliación de partidas abiertas"
+msgstr "Open item settlement reversal"
+
+msgid "Solo se puede revertir una conciliación contabilizada."
+msgstr "Only a posted settlement can be reversed."
+
+msgid "El período de reversión está cerrado o deshabilitado."
+msgstr "The reversal period is closed or disabled."
+
+msgid "Una anulación del mismo período debe usar la fecha original."
+msgstr "A cancellation in the same period must use the original date."
+
+msgid "No se pudieron bloquear todas las partidas de la conciliación."
+msgstr "Not all settlement open items could be locked."
+
+msgid "La evidencia AR/AP de la conciliación está incompleta."
+msgstr "The settlement's AR/AP evidence is incomplete."
+
+msgid "No existe el comprobante automático de la conciliación."
+msgstr "The settlement's generated journal does not exist."
+
+msgid "Compense saldos de documentos operativos contabilizados en todos los libros activos."
+msgstr "Offset posted balances from operational documents in every active book."
+
+msgid "Nueva conciliación"
+msgstr "New settlement"
+
+msgid "Aprobación"
+msgstr "Approval"
+
+msgid "Monto de origen"
+msgstr "Source amount"
+
+msgid "Moneda de aplicación"
+msgstr "Settlement currency"
+
+msgid "Fecha de anulación o reversión"
+msgstr "Cancellation or reversal date"
+
+msgid "Revertir conciliación"
+msgstr "Reverse settlement"
+
+msgid "Datos de conciliación"
+msgstr "Settlement details"
+
+msgid "Cargar partidas"
+msgstr "Load open items"
+
+msgid "Partidas disponibles"
+msgstr "Available open items"
+
+msgid "Débitos"
+msgstr "Debits"
+
+msgid "Créditos"
+msgstr "Credits"
+
+msgid "Saldos deudores"
+msgstr "Debit balances"
+
+msgid "Saldo convertido"
+msgstr "Converted balance"
+
+msgid "Aplicar"
+msgstr "Apply"
+
+msgid "Aplicar a débito"
+msgstr "Apply to debit"
+
+msgid "No hay saldos deudores disponibles."
+msgstr "No debit balances are available."
+
+msgid "Saldos acreedores"
+msgstr "Credit balances"
+
+msgid "Aplicar a crédito"
+msgstr "Apply to credit"
+
+msgid "No hay saldos acreedores disponibles."
+msgstr "No credit balances are available."
+
+msgid "Conciliar partidas seleccionadas"
+msgstr "Settle selected open items"
+
+msgid "No se pudieron cargar las partidas."
+msgstr "The open items could not be loaded."
+
+msgid "No se pudo contabilizar la conciliación."
+msgstr "The settlement could not be posted."
+
+msgid "No existe una partida abierta identificable."
+msgstr "No identifiable open item exists."
+
+msgid "La partida abierta no coincide con su ledger."
+msgstr "The open item does not match its ledger."
+
+msgid "Falta una tasa para convertir a la moneda de aplicación."
+msgstr "An exchange rate is missing for conversion to the settlement currency."
+
+msgid "La apertura no tiene evidencia en todos los libros activos."
+msgstr "The opening does not have evidence in every active book."
+
+msgid "Seleccione el tipo de tercero."
+msgstr "Select a party type."
+
+msgid "Seleccione una moneda de aplicación válida."
+msgstr "Select a valid settlement currency."
+
+msgid "La selección de partidas no es válida."
+msgstr "The open item selection is invalid."
+
+msgid "La conciliación de esta clave ya fue revertida."
+msgstr "The settlement for this key was already reversed."
+
+msgid "Conciliada"
+msgstr "Settled"
+
+msgid "Solicitud de reversión enviada para aprobación."
+msgstr "Reversal request sent for approval."
+
+msgid "Conciliación revertida con contrapartidas append-only."
+msgstr "Settlement reversed with append-only counter-entries."
+
+msgid "Liquidación"
+msgstr "Settlement"
+
+msgid "Agregue partidas deudoras."
+msgstr "Add debit items."
+
+msgid "Agregue partidas acreedoras."
+msgstr "Add credit items."

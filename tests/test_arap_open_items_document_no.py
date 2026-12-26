@@ -90,6 +90,37 @@ def test_list_open_items_conserva_el_numero_documental(entorno_contable_aislado)
         assert items[0].outstanding == Decimal("100")
 
 
+def test_list_open_items_conserva_fecha_de_apertura_tras_aplicacion(entorno_contable_aislado):
+    """Una aplicación posterior reduce el pendiente sin cambiar la fecha original."""
+    with entorno_contable_aislado.app.app_context():
+        party_id = _seed_open_item("INV-FECHA-2838", "FAC-FECHA-2838")
+        database.session.add(
+            ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=party_id,
+                document_type="sales_invoice",
+                document_id="INV-FECHA-2838",
+                economic_line_id="INV-FECHA-2838",
+                posting_date=date(2026, 6, 1),
+                event_type="allocation",
+                currency="NIO",
+                document_amount=Decimal("-40"),
+            )
+        )
+        database.session.flush()
+
+        before = list_open_items(company="cacao", party_type="customer", party_id=party_id, as_of_date=FECHA)
+        after = list_open_items(company="cacao", party_type="customer", party_id=party_id, as_of_date=date(2026, 6, 1))
+        before_item = next(item for item in before if item.document_id == "INV-FECHA-2838")
+        after_item = next(item for item in after if item.document_id == "INV-FECHA-2838")
+
+        assert (before_item.posting_date, before_item.outstanding) == (FECHA, Decimal("100"))
+        assert (after_item.posting_date, after_item.outstanding) == (FECHA, Decimal("60"))
+        assert len([item for item in after if item.document_id == "INV-FECHA-2838"]) == 1
+
+
 @pytest.mark.parametrize("reference_name", ["FAC-2026-001", "INV-ID-1146"])
 def test_borrador_de_diario_acepta_referencia_resuelta_desde_el_ledger(entorno_contable_aislado, reference_name):
     """El flujo público valida el número visible o ID al reconstruir desde ledger."""
