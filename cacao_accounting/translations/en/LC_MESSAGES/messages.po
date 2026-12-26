@@ -31403,3 +31403,15 @@ msgstr "Orphan reconciliation item"
 
 msgid "Partida de conciliación sin contexto cambiario"
 msgstr "Reconciliation item without currency context"
+
+msgid "0-7 días"
+msgstr "0-7 days"
+
+msgid "8-30 días"
+msgstr "8-30 days"
+
+msgid "31-90 días"
+msgstr "31-90 days"
+
+msgid "Vencido"
+msgstr "Overdue"

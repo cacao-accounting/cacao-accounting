@@ -340,3 +340,43 @@ def test_conciliaciones_muestran_referencias_legibles_sin_ids_internos(app, ento
             database.session.execute(database.delete(BankAccount).where(BankAccount.id == cleanup_ids["account"]))
             database.session.execute(database.delete(Bank).where(Bank.id == cleanup_ids["bank"]))
             database.session.commit()
+
+
+def test_aging_exporta_csv_sin_romperse_y_muestra_bucket_legible(app, entorno_contable, authenticated_client):
+    """La migración de aging al framework debe permitir exportar sin romper (#2833).
+
+    AgingReport no declara moneda de libro; el export accedía el atributo de
+    forma directa y reventaba CSV/XLSX. Además, la columna bucket mostraba
+    códigos técnicos crudos en lugar de etiquetas legibles.
+    """
+    del entorno_contable
+    with app.app_context():
+        _crear_factura_compra(app)
+
+    client = authenticated_client("admin")
+    response = client.get("/reports/aging?company=cacao&party_type=supplier&export=csv")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert "1,234.50" in body
+    assert all(token not in body for token in ("0_30", "31_60", "61_90", "over_90"))
+    assert any(label in body for label in ("0-30 días", "31-60 días", "61-90 días", "Más de 90 días", "Vencido"))
+
+    xlsx_response = client.get("/reports/aging?company=cacao&party_type=supplier&export=xlsx")
+    assert xlsx_response.status_code == 200
+    assert xlsx_response.headers["Content-Type"].startswith("application/vnd.openxmlformats")
+
+
+def test_format_cell_lee_tokens_tecnicos_y_tasas_de_reporte(app):
+    """_format_cell traduce payment_type/bucket y formatea valuation_rate (#2833)."""
+    from cacao_accounting.reportes.helpers import _format_cell
+
+    with app.app_context():
+        assert _format_cell("payment_type", "receive", "NIO") == "Cobro"
+        assert _format_cell("payment_type", "pay", "NIO") == "Pago"
+        assert _format_cell("payment_type", "statement", "NIO") == "Movimiento bancario"
+        assert _format_cell("payment_type", "desconocido", "NIO") == "desconocido"
+        assert _format_cell("bucket", "over_90", None) == "Más de 90 días"
+        assert _format_cell("bucket", "overdue", None) == "Vencido"
+        assert _format_cell("bucket", "0_7", None) == "0-7 días"
+        assert _format_cell("bucket", "custom", None) == "custom"
+        assert _format_cell("valuation_rate", Decimal("493.800000000"), "NIO") == "493.80"

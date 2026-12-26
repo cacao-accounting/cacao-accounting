@@ -393,6 +393,124 @@ def _column_label(column: str, ledger_currency: str | None) -> str:
     return label
 
 
+def _status_labels() -> dict[str, str]:
+    """Etiquetas traducibles de estados de documento y de diagnóstico."""
+    return {
+        "reconciled": _("Conciliado"),
+        "partial": _("Parcial"),
+        "cancelled": _("Cancelado"),
+        "pending": _("Pendiente"),
+        "submitted": _("Contabilizado"),
+        "draft": _("Borrador"),
+        "difference": _("Diferencia"),
+        "available": _("Disponible"),
+        "delivered": _("Entregado"),
+        "posting": _("En registro"),
+        "orphan_payment_link": _("Vínculo de pago huérfano"),
+        "payment_without_bank_gl": _("Pago sin asiento de banco"),
+        "posting_without_bank_transaction": _("Pago sin partida bancaria"),
+        "orphan_reconciliation_item": _("Partida de conciliación huérfana"),
+        "reconciliation_item_missing_context": _("Partida de conciliación sin contexto cambiario"),
+    }
+
+
+def _payment_type_labels() -> dict[str, str]:
+    """Etiquetas traducibles del tipo de pago y de partida bancaria."""
+    return {
+        "pay": _("Pago"),
+        "receive": _("Cobro"),
+        "internal_transfer": _("Transferencia interna"),
+        "credit_note": _("Nota de crédito"),
+        "debit_note": _("Nota de débito"),
+        "statement": _("Movimiento bancario"),
+    }
+
+
+def _bucket_labels() -> dict[str, str]:
+    """Etiquetas traducibles de los buckets de vencimiento."""
+    return {
+        "0_7": _("0-7 días"),
+        "8_30": _("8-30 días"),
+        "31_90": _("31-90 días"),
+        "0_30": _("0-30 días"),
+        "31_60": _("31-60 días"),
+        "61_90": _("61-90 días"),
+        "over_90": _("Más de 90 días"),
+        "overdue": _("Vencido"),
+    }
+
+
+def _localizable_token(column: str, raw: str) -> str:
+    """Resuelve la etiqueta traducible de un código técnico, o el crudo si es desconocido."""
+    label_maps = {
+        "status": _status_labels,
+        "payment_type": _payment_type_labels,
+        "bucket": _bucket_labels,
+    }
+    labels = label_maps[column]()
+    return labels.get(raw.lower(), raw)
+
+
+def _party_type_labels() -> dict[str, str]:
+    """Etiquetas traducibles del tipo de tercero."""
+    return {"customer": _("Cliente"), "supplier": _("Proveedor")}
+
+
+def _voucher_status_label(raw: str) -> str:
+    """Etiqueta traducible del estado de un comprobante."""
+    status_value = raw.lower()
+    if status_value == "cancelled":
+        return _("Cancelado")
+    if status_value == "reversal":
+        return _("Reversión")
+    return _("Contabilizado")
+
+
+def _document_type_labels() -> dict[str, str]:
+    """Etiquetas traducibles de los tipos documentales que aparecen en reportes."""
+    return {
+        "sales_invoice": _("Factura de venta"),
+        "purchase_invoice": _("Factura de compra"),
+        "sales_credit_note": _("Nota de crédito de venta"),
+        "purchase_credit_note": _("Nota de crédito de compra"),
+        "payment_entry": _("Pago"),
+        "stock_entry": _("Movimiento de inventario"),
+        "purchase_receipt": _("Recepción de compra"),
+        "delivery_note": _("Remisión de venta"),
+        "bank_transaction": _("Transacción bancaria"),
+        "bank": _("Conciliación bancaria"),
+        "bank_diagnostic": _("Diagnóstico bancario"),
+        "purchase_reconciliation": _("Conciliación de compras"),
+        "purchase_receipt_item": _("Línea de recepción de compra"),
+        "gl_entry": _("Asiento contable"),
+    }
+
+
+def _section_labels() -> dict[str, str]:
+    """Etiquetas traducibles de las secciones de estados financieros."""
+    return {
+        "assets": _("ACTIVOS"),
+        "liabilities": _("PASIVOS"),
+        "equity": _("PATRIMONIO"),
+        "income": _("INGRESOS"),
+        "cost": _("COSTOS"),
+        "expense": _("GASTOS"),
+        "gross_profit": _("UTILIDAD BRUTA"),
+        "net_profit": _("UTILIDAD NETA"),
+        "unclassified": _("SIN CLASIFICACIÓN"),
+        "operating": _("Operación"),
+        "operating_adjustments": _("AJUSTES AL RESULTADO"),
+        "total_operating": _("TOTAL ACTIVIDADES DE OPERACIÓN"),
+        "investing": _("ACTIVIDADES DE INVERSIÓN"),
+        "total_investing": _("TOTAL ACTIVIDADES DE INVERSIÓN"),
+        "financing": _("ACTIVIDADES DE FINANCIAMIENTO"),
+        "total_financing": _("TOTAL ACTIVIDADES DE FINANCIAMIENTO"),
+        "net_change_cash": _("VARIACIÓN NETA DE EFECTIVO"),
+        "cash_opening": _("EFECTIVO AL INICIO DEL PERÍODO"),
+        "cash_closing": _("EFECTIVO AL FINAL DEL PERÍODO"),
+    }
+
+
 def _format_cell(column: str, value: object, ledger_currency: str | None) -> str:
     from cacao_accounting import format_amount_for_currency, format_quantity
 
@@ -404,80 +522,22 @@ def _format_cell(column: str, value: object, ledger_currency: str | None) -> str
         return format_amount_for_currency(value, ledger_currency)
     if column in _QUANTITY_COLUMNS:
         return format_quantity(value)
+    if column == "valuation_rate" and isinstance(value, (int, float, Decimal)):
+        return format_amount_for_currency(value, ledger_currency)
     if isinstance(value, (date, datetime)):
         return value.date().isoformat() if isinstance(value, datetime) else value.isoformat()
     if column in {"is_active", "is_cancelled", "is_reversal"}:
         return _("Sí") if bool(value) else _("No")
     if column in {"document_type", "voucher_type", "source_type", "target_type", "recon_type"}:
-        type_labels = {
-            "sales_invoice": _("Factura de venta"),
-            "purchase_invoice": _("Factura de compra"),
-            "sales_credit_note": _("Nota de crédito de venta"),
-            "purchase_credit_note": _("Nota de crédito de compra"),
-            "payment_entry": _("Pago"),
-            "stock_entry": _("Movimiento de inventario"),
-            "purchase_receipt": _("Recepción de compra"),
-            "delivery_note": _("Remisión de venta"),
-            "bank_transaction": _("Transacción bancaria"),
-            "bank": _("Conciliación bancaria"),
-            "bank_diagnostic": _("Diagnóstico bancario"),
-            "purchase_reconciliation": _("Conciliación de compras"),
-            "purchase_receipt_item": _("Línea de recepción de compra"),
-            "gl_entry": _("Asiento contable"),
-        }
-        return type_labels.get(str(value).lower(), str(value))
+        return _document_type_labels().get(str(value).lower(), str(value))
     if column == "party_type":
-        party_labels = {"customer": _("Cliente"), "supplier": _("Proveedor")}
-        return party_labels.get(str(value).lower(), str(value))
+        return _party_type_labels().get(str(value).lower(), str(value))
     if column == "voucher_status":
-        status_value = str(value).lower()
-        if status_value == "cancelled":
-            return _("Cancelado")
-        if status_value == "reversal":
-            return _("Reversión")
-        return _("Contabilizado")
+        return _voucher_status_label(str(value))
     if column == "section":
-        section_labels = {
-            "assets": _("ACTIVOS"),
-            "liabilities": _("PASIVOS"),
-            "equity": _("PATRIMONIO"),
-            "income": _("INGRESOS"),
-            "cost": _("COSTOS"),
-            "expense": _("GASTOS"),
-            "gross_profit": _("UTILIDAD BRUTA"),
-            "net_profit": _("UTILIDAD NETA"),
-            "unclassified": _("SIN CLASIFICACIÓN"),
-            "operating": _("Operación"),
-            "operating_adjustments": _("AJUSTES AL RESULTADO"),
-            "total_operating": _("TOTAL ACTIVIDADES DE OPERACIÓN"),
-            "investing": _("ACTIVIDADES DE INVERSIÓN"),
-            "total_investing": _("TOTAL ACTIVIDADES DE INVERSIÓN"),
-            "financing": _("ACTIVIDADES DE FINANCIAMIENTO"),
-            "total_financing": _("TOTAL ACTIVIDADES DE FINANCIAMIENTO"),
-            "net_change_cash": _("VARIACIÓN NETA DE EFECTIVO"),
-            "cash_opening": _("EFECTIVO AL INICIO DEL PERÍODO"),
-            "cash_closing": _("EFECTIVO AL FINAL DEL PERÍODO"),
-        }
-        return section_labels.get(str(value), str(value))
-    if column == "status":
-        status_labels = {
-            "reconciled": _("Conciliado"),
-            "partial": _("Parcial"),
-            "cancelled": _("Cancelado"),
-            "pending": _("Pendiente"),
-            "submitted": _("Contabilizado"),
-            "draft": _("Borrador"),
-            "difference": _("Diferencia"),
-            "available": _("Disponible"),
-            "delivered": _("Entregado"),
-            "posting": _("En registro"),
-            "orphan_payment_link": _("Vínculo de pago huérfano"),
-            "payment_without_bank_gl": _("Pago sin asiento de banco"),
-            "posting_without_bank_transaction": _("Pago sin partida bancaria"),
-            "orphan_reconciliation_item": _("Partida de conciliación huérfana"),
-            "reconciliation_item_missing_context": _("Partida de conciliación sin contexto cambiario"),
-        }
-        return status_labels.get(str(value).lower(), str(value))
+        return _section_labels().get(str(value), str(value))
+    if column in {"status", "payment_type", "bucket"}:
+        return _localizable_token(column, str(value))
     return str(value)
 
 
@@ -1235,6 +1295,7 @@ def _pdf_total_rows(report) -> list[list[object]]:
 
 def _write_operational_report_xlsx(report, report_code: str, title: str, filter_payload: dict[str, object]) -> bytes:
     columns, rows = _report_to_matrix(report)
+    ledger_currency = getattr(report, "ledger_currency", None)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = report_code[:31]
@@ -1243,14 +1304,11 @@ def _write_operational_report_xlsx(report, report_code: str, title: str, filter_
     sheet.append([_("Usuario"), _spreadsheet_value(str(getattr(current_user, "user", "")))])
     sheet.append([])
     if columns:
-        sheet.append([_column_label(column, report.ledger_currency) for column in columns])
+        sheet.append([_column_label(column, ledger_currency) for column in columns])
         sheet.freeze_panes = "A5"
     for row in rows:
         sheet.append(
-            [
-                _spreadsheet_value(_format_cell(column, row[index], report.ledger_currency))
-                for index, column in enumerate(columns)
-            ]
+            [_spreadsheet_value(_format_cell(column, row[index], ledger_currency)) for index, column in enumerate(columns)]
         )
     if report.totals:
         sheet.append([])
@@ -1258,8 +1316,8 @@ def _write_operational_report_xlsx(report, report_code: str, title: str, filter_
         sheet.append(
             [
                 _("TOTAL"),
-                _column_label(total_name, report.ledger_currency),
-                _spreadsheet_value(_format_cell(total_name, total_value, report.ledger_currency)),
+                _column_label(total_name, ledger_currency),
+                _spreadsheet_value(_format_cell(total_name, total_value, ledger_currency)),
             ]
         )
     for column_cells in sheet.columns:
@@ -1287,16 +1345,16 @@ def _export_operational_report(report, report_code: str, title: str, filter_payl
         return None
 
     columns, rows = _report_to_matrix(report)
+    # Los reportes aging (AgingReport) no declaran moneda de libro; el render HTML
+    # ya tolera la ausencia con getattr, y la exportación debe ser consistente.
+    ledger_currency = getattr(report, "ledger_currency", None)
     if export_format == "csv":
         buffer = StringIO()
         writer = csv.writer(buffer)
-        writer.writerow([_column_label(column, report.ledger_currency) for column in columns])
+        writer.writerow([_column_label(column, ledger_currency) for column in columns])
         writer.writerows(
             [
-                [
-                    _spreadsheet_value(_format_cell(column, row[index], report.ledger_currency))
-                    for index, column in enumerate(columns)
-                ]
+                [_spreadsheet_value(_format_cell(column, row[index], ledger_currency)) for index, column in enumerate(columns)]
                 for row in rows
             ]
         )
@@ -1322,11 +1380,8 @@ def _export_operational_report(report, report_code: str, title: str, filter_payl
         pdf_content = _write_report_pdf(
             report_code,
             title,
-            [_column_label(column, report.ledger_currency) for column in columns],
-            [
-                [_format_cell(column, row[index], report.ledger_currency) for index, column in enumerate(columns)]
-                for row in rows
-            ],
+            [_column_label(column, ledger_currency) for column in columns],
+            [[_format_cell(column, row[index], ledger_currency) for index, column in enumerate(columns)] for row in rows],
             company=str(filter_payload.get("company") or ""),
             ledger=str(filter_payload.get("ledger") or "") or "—",
             period=str(filter_payload.get("period") or "—"),
