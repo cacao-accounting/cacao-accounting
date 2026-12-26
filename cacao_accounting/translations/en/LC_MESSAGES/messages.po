@@ -31289,6 +31289,24 @@ msgstr "Monetary note created successfully."
 msgid "Notas monetarias abiertas"
 msgstr "Open monetary notes"
 
+msgid "Documentos abiertos"
+msgstr "Open documents"
+
+msgid "Documentos abiertos para aplicar notas monetarias"
+msgstr "Open documents for applying monetary notes"
+
+msgid "Añadir factura"
+msgstr "Add invoice"
+
+msgid "No hay documentos abiertos para el tercero y la moneda seleccionados."
+msgstr "There are no open documents for the selected party and currency."
+
+msgid "La fecha de aplicación debe ser igual o posterior a la fecha de la nota y la factura seleccionadas."
+msgstr "The application date must be on or after the dates of the selected credit note and invoice."
+
+msgid "Pago o nota"
+msgstr "Payment or credit note"
+
 msgid "Notas monetarias abiertas para conciliación"
 msgstr "Open monetary notes for reconciliation"
 

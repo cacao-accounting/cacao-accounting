@@ -388,8 +388,12 @@ def test_nota_credito_venta_abierta_y_conciliacion_posterior(entorno_contable_ai
         },
     )
     assert response.status_code == 200
-    notes = response.get_json()["notes"]
+    candidates = response.get_json()
+    notes = candidates["notes"]
     assert any(row["note_id"] == note_id for row in notes)
+    assert any(
+        row["reference_id"] == invoice_id and row["flow_source_type"] == "sales_invoice" for row in candidates["documents"]
+    )
     payload = {
         "company": "cacao",
         "party_type": "customer",
@@ -406,6 +410,17 @@ def test_nota_credito_venta_abierta_y_conciliacion_posterior(entorno_contable_ai
             }
         ],
     }
+    invalid_date_payload = {**payload, "allocation_date": "2026-05-19"}
+    response = client.post(
+        "/cash_management/payment-reconciliation",
+        data={"payment_reconciliation_payload": json.dumps(invalid_date_payload)},
+    )
+    assert response.status_code == 409
+    assert "La fecha de aplicación no puede ser anterior a los documentos." in response.get_data(as_text=True)
+    with entorno.app.app_context():
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, note_id)) == Decimal("25")
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, invoice_id)) == Decimal("100")
+
     response = client.post(
         "/cash_management/payment-reconciliation",
         data={"payment_reconciliation_payload": json.dumps(payload)},

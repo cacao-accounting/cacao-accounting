@@ -1040,6 +1040,8 @@ def _validate_note_application_amounts(
     invoice_currency = str(invoice.transaction_currency or "")
     note_currency = str(note.transaction_currency or "")
     application_date = allocation_date or date.today()
+    if application_date < max(note.posting_date, invoice.posting_date):
+        raise ValueError(_("La fecha de aplicación no puede ser anterior a los documentos."))
     raw_amount = Decimal(str(amount))
     if not raw_amount.is_finite() or raw_amount <= 0:
         raise ValueError(_("El monto aplicado debe ser mayor que cero."))
@@ -1087,8 +1089,6 @@ def apply_monetary_note_to_invoice(
         note, invoice, amount, document_type, allocation_date
     )
     validate_accounting_period(str(note.company), application_date)
-    if application_date < max(note.posting_date, invoice.posting_date):
-        raise ValueError(_("La fecha de aplicación no puede ser anterior a los documentos."))
     relation_type = "monetary_credit_allocation"
     relation = create_document_relation(
         source_type=str(invoice.document_type or ""),
