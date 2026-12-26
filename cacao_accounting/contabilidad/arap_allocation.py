@@ -396,36 +396,53 @@ def list_open_items(
     # Las aperturas documentales antiguas omiten la línea; sus aplicaciones
     # y su proyección utilizan el identificador del documento como línea.
     economic_line_id = func.coalesce(ARAPLedgerEntry.economic_line_id, ARAPLedgerEntry.document_id)
-    query = select(
-        ARAPLedgerEntry.document_id,
-        ARAPLedgerEntry.document_type,
-        ARAPLedgerEntry.currency,
-        ARAPLedgerEntry.company,
-        ARAPLedgerEntry.party_type,
-        ARAPLedgerEntry.party_id,
-        ARAPLedgerEntry.ledger_type,
-        economic_line_id.label("economic_line_id"),
-        func.sum(ARAPLedgerEntry.document_amount).label("outstanding"),
-        func.min(ARAPLedgerEntry.posting_date).label("posting_date"),
-        func.max(ARAPLedgerEntry.document_no).label("document_no"),
-        select(func.max(ARAPOpenItemModel.line_number))
-        .where(
-            ARAPOpenItemModel.document_type == ARAPLedgerEntry.document_type,
-            ARAPOpenItemModel.document_id == ARAPLedgerEntry.document_id,
-            ARAPOpenItemModel.economic_line_id == economic_line_id,
+    open_item_lines = (
+        select(
+            ARAPOpenItemModel.document_type.label("document_type"),
+            ARAPOpenItemModel.document_id.label("document_id"),
+            ARAPOpenItemModel.economic_line_id.label("economic_line_id"),
+            func.max(ARAPOpenItemModel.line_number).label("line_number"),
         )
-        .correlate(ARAPLedgerEntry)
-        .scalar_subquery()
-        .label("line_number"),
-    ).group_by(
-        ARAPLedgerEntry.document_id,
-        ARAPLedgerEntry.document_type,
-        ARAPLedgerEntry.currency,
-        ARAPLedgerEntry.company,
-        ARAPLedgerEntry.party_type,
-        ARAPLedgerEntry.party_id,
-        ARAPLedgerEntry.ledger_type,
-        economic_line_id,
+        .group_by(
+            ARAPOpenItemModel.document_type,
+            ARAPOpenItemModel.document_id,
+            ARAPOpenItemModel.economic_line_id,
+        )
+        .subquery()
+    )
+    query = (
+        select(
+            ARAPLedgerEntry.document_id,
+            ARAPLedgerEntry.document_type,
+            ARAPLedgerEntry.currency,
+            ARAPLedgerEntry.company,
+            ARAPLedgerEntry.party_type,
+            ARAPLedgerEntry.party_id,
+            ARAPLedgerEntry.ledger_type,
+            economic_line_id.label("economic_line_id"),
+            func.sum(ARAPLedgerEntry.document_amount).label("outstanding"),
+            func.min(ARAPLedgerEntry.posting_date).label("posting_date"),
+            func.max(ARAPLedgerEntry.document_no).label("document_no"),
+            func.max(open_item_lines.c.line_number).label("line_number"),
+        )
+        .outerjoin(
+            open_item_lines,
+            and_(
+                open_item_lines.c.document_type == ARAPLedgerEntry.document_type,
+                open_item_lines.c.document_id == ARAPLedgerEntry.document_id,
+                open_item_lines.c.economic_line_id == economic_line_id,
+            ),
+        )
+        .group_by(
+            ARAPLedgerEntry.document_id,
+            ARAPLedgerEntry.document_type,
+            ARAPLedgerEntry.currency,
+            ARAPLedgerEntry.company,
+            ARAPLedgerEntry.party_type,
+            ARAPLedgerEntry.party_id,
+            ARAPLedgerEntry.ledger_type,
+            economic_line_id,
+        )
     )
     if company is not None:
         query = query.where(ARAPLedgerEntry.company == company)

@@ -15,7 +15,15 @@ from sqlalchemy import select
 
 from cacao_accounting.contabilidad.arap_allocation import list_open_items
 from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft
-from cacao_accounting.database import ARAPLedgerEntry, ComprobanteContable, Party, User, database
+from cacao_accounting.database import (
+    ARAPLedgerEntry,
+    ARAPOpenItem as ARAPOpenItemModel,
+    Accounts,
+    ComprobanteContable,
+    Party,
+    User,
+    database,
+)
 
 FECHA = date(2026, 5, 15)
 
@@ -88,6 +96,42 @@ def test_list_open_items_conserva_el_numero_documental(entorno_contable_aislado)
         assert len(items) == 1
         assert items[0].document_no == "FAC-2026-001"
         assert items[0].outstanding == Decimal("100")
+
+
+def test_list_open_items_resuelve_linea_desde_proyeccion(entorno_contable_aislado):
+    """El join de la proyección conserva el número de línea sin correlación agrupada."""
+    with entorno_contable_aislado.app.app_context():
+        document_id = "INV-LINE-NO-2838"
+        party_id = _seed_open_item(document_id, "FAC-LINE-NO-2838")
+        account_id = str(database.session.execute(select(Accounts.id).where(Accounts.code == "1105")).scalar_one())
+        database.session.add(
+            ARAPOpenItemModel(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=party_id,
+                account_id=account_id,
+                document_type="sales_invoice",
+                document_id=document_id,
+                document_no="FAC-LINE-NO-2838",
+                economic_line_id=document_id,
+                line_number=7,
+                posting_date=FECHA,
+                currency="NIO",
+                original_amount=Decimal("100"),
+                unallocated_amount=Decimal("100"),
+                direction="debit",
+            )
+        )
+        database.session.flush()
+
+        item = next(
+            row
+            for row in list_open_items(company="cacao", party_type="customer", party_id=party_id)
+            if row.document_id == document_id
+        )
+
+        assert (item.economic_line_id, item.line_number) == (document_id, 7)
 
 
 def test_list_open_items_conserva_fecha_de_apertura_tras_aplicacion(entorno_contable_aislado):
