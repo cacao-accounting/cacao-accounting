@@ -594,8 +594,14 @@ def prepare_form_context(
     """Prepara el contexto del formulario de nota monetaria."""
     source_invoice, company = _form_source_and_company(document_type, company_codes, values, from_invoice_id)
     party_field = "customer_id" if party_type == "customer" else "supplier_id"
+    # El campo visible se llama supplier_id/customer_id; "party_id" solo llega
+    # por compatibilidad con otros llamados. Sin este respaldo, la recarga
+    # ("Cargar facturas") pierde el tercero y no muestra facturas.
     party_id = str(
-        values.get("party_id") or (getattr(source_invoice, party_field, None) if source_invoice else "") or ""
+        values.get("party_id")
+        or values.get(party_field)
+        or (getattr(source_invoice, party_field, None) if source_invoice else "")
+        or ""
     ).strip()
     currency = str(
         values.get("currency")
@@ -605,6 +611,23 @@ def prepare_form_context(
     ).strip()
     account_context = _form_account_context(company, document_type, values, user_id)
     invoices = _form_invoice_choices(company, party_type, party_id or None, currency or None, source_invoice)
+    selected_party_label = ""
+    for party_id_option, party_label in _form_party_choices(company, party_type):
+        if party_id_option == party_id:
+            selected_party_label = party_label
+            break
+    selected_currency_label = ""
+    for currency_code, currency_label in _form_currency_choices():
+        if currency_code == currency:
+            selected_currency_label = currency_label
+            break
+    from cacao_accounting.document_identifiers import get_active_naming_series
+
+    series_entity_type = "sales_invoice" if is_sales_note(document_type) else "purchase_invoice"
+    naming_series_choices = [
+        (str(series.id), f"{series.name} ({series.prefix_template})")
+        for series in get_active_naming_series(entity_type=series_entity_type, company=company)
+    ]
     return {
         "document_type": document_type,
         "document_label": DOCUMENT_TYPE_LABELS.get(document_type, document_type),
@@ -617,7 +640,11 @@ def prepare_form_context(
         "currencies": _form_currency_choices(),
         "selected_company": company,
         "selected_party": party_id,
+        "selected_party_label": selected_party_label,
         "selected_currency": currency,
+        "selected_currency_label": selected_currency_label,
+        "naming_series_choices": naming_series_choices,
+        "selected_naming_series": str(values.get("naming_series") or ""),
         "posting_date": str(values.get("posting_date") or date.today().isoformat()),
         "amount": str(values.get("amount") or "").strip(),
         "remarks": str(values.get("remarks") or ""),

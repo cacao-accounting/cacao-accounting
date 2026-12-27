@@ -1711,7 +1711,10 @@ def _compras_nota_monetaria_form(document_type: str):
             company_codes = company_codes or {str(source_invoice.company)}
 
     values: Any
-    if request.method == "POST":
+    if request.method == "POST" and str(request.form.get("action") or "") == "load":
+        # Recarga de facturas: re-render con los valores enviados sin crear la nota.
+        values = request.form
+    elif request.method == "POST":
         company = str(request.form.get("company") or "").strip()
         try:
             exige_acceso_compania("purchases", company, "crear")
