@@ -16,8 +16,9 @@ from cacao_accounting.ventas.services import create_customer, update_customer
 
 
 @pytest.fixture(autouse=True)
-def authenticated_actor(app):
+def authenticated_actor(app, monkeypatch):
     """Provee un usuario autorizado también fuera de una petición web."""
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     with app.app_context():
         user = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         with audit_actor(str(user.id), user.name):

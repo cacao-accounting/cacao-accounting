@@ -135,8 +135,9 @@ def test_bank_account_web_and_service_create_match_and_audit(app, authenticated_
             assert len(json.loads(event.after_json)["numbering_configs"]) == 5
 
 
-def test_bank_account_service_requires_actor_and_validates_references(app):
+def test_bank_account_service_requires_actor_and_validates_references(app, monkeypatch):
     """Sin actor o con referencias inválidas no se persiste la cuenta."""
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     with app.app_context():
         bank, gl_account = _bank_and_gl_account(code_prefix="1103")
         values = {
