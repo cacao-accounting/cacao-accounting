@@ -42,6 +42,7 @@ from typing import Any
 
 from cacao_accounting.approval_engine import approved_execution
 from cacao_accounting.audit_trail_service import log_create, log_submit
+from cacao_accounting.bancos import services as bank_services
 from cacao_accounting.bancos.services import (
     _build_payment_from_payload,
     _payment_identifier_context,
@@ -60,7 +61,6 @@ from cacao_accounting.document_flow.payment import (
     compute_payment_unallocated_amount,
     mark_payment_as_advance_if_unallocated,
 )
-from cacao_accounting.document_identifiers import assign_document_identifier
 from cacao_accounting.fiscal_persistence_service import persist_document_fiscal_snapshot
 from cacao_accounting.i18n import _
 from cacao_accounting.internal_control_service import audit_actor
@@ -303,7 +303,7 @@ def create_payment(
                 payment.mode_of_payment = code
             entity_type = _payment_type_to_entity_type(payment.payment_type)
             naming_series_id, external_counter_id = _resolve_payment_numbering(data, payment, mode_of_payment)
-            assign_document_identifier(
+            bank_services.assign_document_identifier(
                 document=payment,
                 entity_type=entity_type,
                 posting_date_raw=data.get("posting_date"),

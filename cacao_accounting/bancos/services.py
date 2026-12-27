@@ -928,47 +928,51 @@ def _require_petty_cash_handover_count(petty_cash: PettyCashAccount) -> None:
         )
 
 
-def update_petty_cash_account(
-    petty_cash: PettyCashAccount,
-    *,
-    name: str | None = None,
-    account_id: str | None = None,
-    currency: str | None = None,
-    custodian_id: str | None = None,
-    float_amount: Decimal | None = None,
-    overdraft_limit: Decimal | None = None,
-    notes: str | None = None,
-    actor_id: str | None = None,
-    _commit: bool = True,
-) -> PettyCashAccount:
-    """Actualiza los campos editables de una caja chica."""
-    _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
-    account = (
-        _validate_petty_cash_account(petty_cash.company, account_id)
-        if account_id
-        else database.session.get(Accounts, petty_cash.account_id)
-    )
+def _resolve_petty_cash_edit_account(petty_cash: PettyCashAccount, account_id: str | None) -> Accounts | None:
+    """Resuelve y valida la cuenta contable editada de la caja chica."""
     if account_id:
-        assert account is not None
+        return _validate_petty_cash_account(petty_cash.company, account_id)
+    return database.session.get(Accounts, petty_cash.account_id)
 
-    normalized_name = _validate_petty_cash_name(petty_cash, name)
-    _validate_petty_cash_edit_amounts(float_amount, overdraft_limit)
 
-    validated_currency = None
-    if account is not None:
-        validated_currency = _validate_petty_cash_currency(
-            petty_cash.company,
-            currency or petty_cash.currency,
-            account,
-        )
-    elif currency is not None:
-        raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
+def _validate_petty_cash_edit_currency(
+    petty_cash: PettyCashAccount, account: Accounts | None, currency: str | None
+) -> str | None:
+    """Valida la moneda resultante de la edición."""
+    if account is None:
+        if currency is not None:
+            raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
+        return None
+    return _validate_petty_cash_currency(
+        petty_cash.company,
+        currency or petty_cash.currency,
+        account,
+    )
 
+
+def _validate_petty_cash_custodian_change(petty_cash: PettyCashAccount, custodian_id: str | None) -> str | None:
+    """Valida un cambio de custodio y devuelve el custodio anterior."""
     previous_custodian = petty_cash.custodian_id
     if custodian_id is not None and custodian_id != previous_custodian:
         _validate_petty_cash_custodian(custodian_id)
         _require_petty_cash_handover_count(petty_cash)
+    return previous_custodian
 
+
+def _apply_petty_cash_edit_fields(
+    petty_cash: PettyCashAccount,
+    *,
+    normalized_name: str | None,
+    account_id: str | None,
+    float_amount: Decimal | None,
+    overdraft_limit: Decimal | None,
+    currency: str | None,
+    validated_currency: str | None,
+    custodian_id: str | None,
+    notes: str | None,
+    actor_id: str | None,
+) -> None:
+    """Aplica los campos validados al fondo."""
     if normalized_name is not None:
         petty_cash.name = normalized_name
     if account_id:
@@ -986,16 +990,24 @@ def update_petty_cash_account(
         petty_cash.notes = notes
     if actor_id:
         petty_cash.modified_by = actor_id
-    if petty_cash.custodian_id != previous_custodian:
-        from cacao_accounting.audit_trail_service import log_update
 
-        log_update(
-            petty_cash,
-            before={"custodian_id": previous_custodian},
-            after={"custodian_id": petty_cash.custodian_id},
-            comment=_("Cambio de custodio con arqueo aprobado."),
-        )
 
+def _audit_petty_cash_custodian_change(petty_cash: PettyCashAccount, previous_custodian: str | None) -> None:
+    """Registra el cambio de custodio con el arqueo aprobado."""
+    if petty_cash.custodian_id == previous_custodian:
+        return
+    from cacao_accounting.audit_trail_service import log_update
+
+    log_update(
+        petty_cash,
+        before={"custodian_id": previous_custodian},
+        after={"custodian_id": petty_cash.custodian_id},
+        comment=_("Cambio de custodio con arqueo aprobado."),
+    )
+
+
+def _flush_petty_cash_edit(petty_cash: PettyCashAccount, *, _commit: bool) -> None:
+    """Persiste el fondo y traduce el conflicto de nombre."""
     try:
         database.session.flush()
         if _commit:
@@ -1006,6 +1018,42 @@ def update_petty_cash_account(
         if _is_petty_cash_name_conflict(exc):
             raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO)) from exc
         raise
+
+
+def update_petty_cash_account(
+    petty_cash: PettyCashAccount,
+    *,
+    name: str | None = None,
+    account_id: str | None = None,
+    currency: str | None = None,
+    custodian_id: str | None = None,
+    float_amount: Decimal | None = None,
+    overdraft_limit: Decimal | None = None,
+    notes: str | None = None,
+    actor_id: str | None = None,
+    _commit: bool = True,
+) -> PettyCashAccount:
+    """Actualiza los campos editables de una caja chica."""
+    _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
+    account = _resolve_petty_cash_edit_account(petty_cash, account_id)
+    normalized_name = _validate_petty_cash_name(petty_cash, name)
+    _validate_petty_cash_edit_amounts(float_amount, overdraft_limit)
+    validated_currency = _validate_petty_cash_edit_currency(petty_cash, account, currency)
+    previous_custodian = _validate_petty_cash_custodian_change(petty_cash, custodian_id)
+    _apply_petty_cash_edit_fields(
+        petty_cash,
+        normalized_name=normalized_name,
+        account_id=account_id,
+        float_amount=float_amount,
+        overdraft_limit=overdraft_limit,
+        currency=currency,
+        validated_currency=validated_currency,
+        custodian_id=custodian_id,
+        notes=notes,
+        actor_id=actor_id,
+    )
+    _audit_petty_cash_custodian_change(petty_cash, previous_custodian)
+    _flush_petty_cash_edit(petty_cash, _commit=_commit)
     return petty_cash
 
 
