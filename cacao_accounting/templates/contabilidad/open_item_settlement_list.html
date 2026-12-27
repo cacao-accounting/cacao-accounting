@@ -18,7 +18,7 @@
         <label class="form-label mb-0 w-100">{{ _("Compañía") }}
           <select class="form-select form-select-sm" name="company" data-submit-on-change>
             <option value="">{{ _("Todas") }}</option>
-            {% for row in companies %}<option value="{{ row.code }}" {% if row.code == selected_company %}selected{% endif %}>{{ row.code }} · {{ row.company_name }}</option>{% endfor %}
+            {% for row in companies %}<option value="{{ row.code }}" {% if row.code == selected_company %}selected{% endif %}>{{ row.code }} · {{ row.name }}</option>{% endfor %}
           </select>
         </label>
       </div>
@@ -61,13 +61,13 @@
         <th>{{ _("Número") }}</th><th>{{ _("Compañía") }}</th><th>{{ _("Tercero") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Estado") }}</th><th class="text-end">{{ _("Monto") }}</th><th>{{ _("Módulo") }}</th>
       </tr></thead>
       <tbody>
-      {% for row in consulta.items %}
-        {% set recon, derived_status = row[0], row[1] %}
-        {% set marker = markers.get(str(recon.id)) %}
+      {% for recon in consulta.items %}
+        {% set derived_status = settlement_status(recon.id) %}
+        {% set marker = markers.get(recon.id|string) %}
         <tr>
-          <td><a href="{{ detail_url.replace('__identifier__', recon.id) }}?source_module={{ marker.source_id if marker else source_module }}">{{ recon.document_no or recon.id }}</a></td>
+          <td><a href="{{ detail_url.replace('__identifier__', recon.id) }}?source_module={{ source_module }}">{{ recon.document_no or recon.id }}</a></td>
           <td>{{ recon.company }}</td>
-          <td>{{ parties.get(str(recon.party_id)).name if parties.get(str(recon.party_id)) else '' }}</td>
+          <td>{{ parties.get(recon.party_id|string).name if parties.get(recon.party_id|string) else '' }}</td>
           <td>{{ recon.recon_date }}</td>
           <td><span class="badge text-bg-{% if derived_status == 'reconciled' %}success{% elif derived_status == 'cancelled' %}secondary{% else %}warning{% endif %}">{{ _("Conciliada") if derived_status == 'reconciled' else _("Revertida") if derived_status == 'cancelled' else _("Borrador") }}</span></td>
           <td class="text-end">{{ marker.allocated_amount if marker else '' }} {{ marker.currency if marker else '' }}</td>

@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from types import SimpleNamespace
 from typing import Any, Iterable, cast
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm.attributes import set_committed_value
 
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
@@ -679,6 +679,7 @@ def _process_payment_reference(
     )
     if target is None:
         return []
+    _lock_document_revaluations(str(document.company), _document_type(target), str(target.id), payment_date)
     already_applied = database.session.execute(
         select(ARAPLedgerEntry)
         .where(
@@ -1316,8 +1317,29 @@ def _realized_exchange_entries(
     return [control_entry, fx_entry]
 
 
+def _lock_document_revaluations(company: str, document_type: str, document_id: str, at_date: date) -> None:
+    """Serialize application with reversal of revaluations affecting its source."""
+    from cacao_accounting.database import ExchangeRevaluation, ExchangeRevaluationItem
+
+    database.session.execute(
+        select(ExchangeRevaluation.id)
+        .join(ExchangeRevaluationItem, ExchangeRevaluationItem.revaluation_id == ExchangeRevaluation.id)
+        .where(
+            ExchangeRevaluation.company == company,
+            ExchangeRevaluation.status == "posted",
+            func.coalesce(ExchangeRevaluation.run_date, ExchangeRevaluation.posting_date) <= at_date,
+            ExchangeRevaluationItem.source_document_type == document_type,
+            ExchangeRevaluationItem.source_document_id == document_id,
+        )
+        .order_by(ExchangeRevaluation.id)
+        .with_for_update(of=ExchangeRevaluation)
+    ).all()
+
+
 def _build_application_movements(context: ApplicationMovementContext) -> list[ARAPLedgerEntry]:
     """Crea los movimientos de asignacion y actualiza las valoraciones por libro."""
+    _lock_document_revaluations(context.company, context.document_type, str(context.document.id), context.allocation_date)
+    _lock_document_revaluations(context.company, context.payment_type, context.payment_id, context.allocation_date)
     payment_sign = _payment_party_sign(context.payment)
     if context.target_cache is not None:
         target_direction = context.target_cache.direction
@@ -1925,6 +1947,8 @@ def _apply_journal_open_item(
 ) -> ARAPLedgerEntry:
     """Registra la aplicación de una línea de diario a un open item."""
     del line
+    posting_date = getattr(document, "date", None) or date.today()
+    _lock_document_revaluations(str(document.entity), target.document_type, str(target.document_id), posting_date)
     if source_cache.direction == target.direction:
         raise ValueError(_("La referencia AP/AR debe tener sentido contrario al movimiento del diario."))
     _consume_open_item_cache(target, amount)
@@ -1964,7 +1988,6 @@ def _apply_journal_open_item(
             voucher_id=str(document.id),
         ),
     )
-    posting_date = getattr(document, "date", None) or date.today()
     for book in _active_books(str(document.entity)):
         target_rate = _open_item_book_exchange_rate(target, book) or _book_exchange_rate(
             str(document.entity), target.currency, str(book.currency or target.currency), posting_date, Decimal("0")

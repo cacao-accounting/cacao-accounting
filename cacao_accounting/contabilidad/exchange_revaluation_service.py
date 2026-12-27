@@ -11,13 +11,15 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from cacao_accounting.contabilidad.default_accounts import DefaultAccountError, validate_gl_account_usage
 from cacao_accounting.currency_precision import CurrencyPrecisionError, quantize_currency_amount
 from cacao_accounting.database import (
     Accounts,
+    ARAPLedgerBookEntry,
+    ARAPLedgerEntry,
     AccountingPeriod,
     BankAccount,
     Book,
@@ -406,6 +408,7 @@ class ExchangeRevaluationService:
         if run.status != EXCHANGE_REVALUATION_STATUS_POSTED:
             raise ExchangeRevaluationError(_("Solo se puede anular una revalorizacion contabilizada."))
 
+        self._validate_revaluation_applications(run, effective_reversal_date)
         journal = self._create_journal(run, user_id, reversal=True, posting_date=effective_reversal_date)
         originals = self._active_run_entries(run.id)
         if not originals:
@@ -468,6 +471,49 @@ class ExchangeRevaluationService:
         if commit:
             database.session.commit()
         return run
+
+    def _validate_revaluation_applications(self, run: ExchangeRevaluation, reversal_date: date) -> None:
+        """Block reversal while a dependent AR/AP application remains in effect."""
+        from sqlalchemy.orm import aliased
+
+        counter = aliased(ARAPLedgerEntry)
+        reversed_before_cutoff = (
+            select(counter.id)
+            .where(
+                counter.reversal_of == ARAPLedgerEntry.id,
+                counter.is_reversal.is_(True),
+                counter.posting_date <= reversal_date,
+            )
+            .exists()
+        )
+        dependent = database.session.execute(
+            select(ARAPLedgerEntry.id)
+            .join(
+                ExchangeRevaluationItem,
+                (ExchangeRevaluationItem.source_document_type == ARAPLedgerEntry.document_type)
+                & (ExchangeRevaluationItem.source_document_id == ARAPLedgerEntry.document_id),
+            )
+            .outerjoin(
+                ARAPLedgerBookEntry,
+                (ARAPLedgerBookEntry.ledger_entry_id == ARAPLedgerEntry.id)
+                & (ARAPLedgerBookEntry.ledger_id == ExchangeRevaluationItem.ledger_id),
+            )
+            .where(
+                ExchangeRevaluationItem.revaluation_id == run.id,
+                ARAPLedgerEntry.company == run.company,
+                ARAPLedgerEntry.event_type == "allocation",
+                ARAPLedgerEntry.is_reversal.is_(False),
+                ARAPLedgerEntry.posting_date >= (run.run_date or run.posting_date),
+                or_(
+                    ARAPLedgerBookEntry.account_id == ExchangeRevaluationItem.account_id,
+                    ARAPLedgerBookEntry.account_id.is_(None),
+                ),
+                ~reversed_before_cutoff,
+            )
+            .limit(1)
+        ).first()
+        if dependent:
+            raise ExchangeRevaluationError(_("Debe revertir las aplicaciones dependientes antes de revertir la revaluación."))
 
     def _reverse_prior_period_runs(self, company: str, period: AccountingPeriod | date, user_id: str | None) -> None:
         """Revierte corridas abiertas del mismo ejercicio al reejecutar un periodo.

@@ -5660,8 +5660,8 @@ def open_item_settlement_list():
         database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
     )
     selected_company = request.args.get("company") or ""
-    if selected_company not in company_codes:
-        selected_company = companies[0].code if companies else ""
+    if selected_company and selected_company not in company_codes:
+        abort(403)
     if selected_company:
         _check_open_item_settlement_access(source_module, selected_company, "consultar")
 
@@ -5683,9 +5683,25 @@ def open_item_settlement_list():
     query = (
         database.select(Reconciliation)
         .join(derived, derived.c.rid == Reconciliation.id)
-        .add_columns(derived_status)
-        .where(Reconciliation.recon_type.in_(("AR", "AP")))
+        .join(
+            ReconciliationItem,
+            (ReconciliationItem.reconciliation_id == Reconciliation.id)
+            & (ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE),
+        )
+        .where(
+            Reconciliation.recon_type.in_(("AR", "AP")),
+            Reconciliation.company.in_(company_codes),
+            ~database.select(ReconciliationItem.id)
+            .where(
+                ReconciliationItem.reconciliation_id == Reconciliation.id,
+                ReconciliationItem.reference_type == "payment_unapplication_request",
+            )
+            .correlate(Reconciliation)
+            .exists(),
+        )
     )
+    if source_module in {"sales", "purchases"}:
+        query = query.where(Reconciliation.recon_type == ("AR" if source_module == "sales" else "AP"))
     if selected_company:
         query = query.where(Reconciliation.company == selected_company)
     party_id = request.args.get("party_id") or ""
@@ -5706,7 +5722,7 @@ def open_item_settlement_list():
         max_per_page=10,
         count=True,
     )
-    page_ids = [str(row[0].id) for row in consulta.items] if consulta.items else []
+    page_ids = [str(row.id) for row in consulta.items] if consulta.items else []
     markers = {}
     if page_ids:
         for item in database.session.execute(
@@ -5717,7 +5733,7 @@ def open_item_settlement_list():
         ).scalars():
             markers[str(item.reconciliation_id)] = item
     parties = {}
-    party_ids = {str(row[0].party_id) for row in consulta.items or [] if row[0].party_id}
+    party_ids = {str(row.party_id) for row in consulta.items or [] if row.party_id}
     if party_ids:
         party_rows = {
             str(party.id): party
@@ -5984,6 +6000,7 @@ def open_item_settlement_detail(identifier: str):
     if reconciliation is None or reconciliation.recon_type not in {"AR", "AP"}:
         abort(404)
     _check_open_item_settlement_access(source_module, str(reconciliation.company), "consultar")
+    _open_item_settlement_party_type(source_module, "customer" if reconciliation.recon_type == "AR" else "supplier")
     items = list(
         database.session.execute(
             database.select(ReconciliationItem)
@@ -6008,7 +6025,7 @@ def open_item_settlement_detail(identifier: str):
             ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE,
         )
     ).scalar_one_or_none()
-    if marker is None or marker.source_id != source_module:
+    if marker is None:
         abort(403)
     approval = database.session.execute(
         database.select(ApprovalRequest)
@@ -6062,9 +6079,10 @@ def cancel_open_item_settlement_route(identifier: str):
             ReconciliationItem.reference_type == "arap_settlement_request",
         )
     ).scalar_one_or_none()
-    if marker is None or marker.source_id != source_module:
+    if marker is None:
         abort(403)
     _check_open_item_settlement_access(source_module, str(reconciliation.company), "anular")
+    _open_item_settlement_party_type(source_module, "customer" if reconciliation.recon_type == "AR" else "supplier")
     reason = (request.form.get("reason") or "").strip()
     try:
         cancellation_date = parse_posting_date(request.form.get("cancellation_date") or reconciliation.recon_date.isoformat())

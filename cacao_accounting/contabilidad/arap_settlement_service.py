@@ -394,6 +394,7 @@ def _historical_book_value(
     item = planned.candidate.item
     line_id = item.economic_line_id or item.document_id
     at_date = planned.candidate.at_date
+    _validate_historical_revaluation_reversals(item, book, at_date)
     base_value = database.session.execute(
         select(func.coalesce(func.sum(ARAPLedgerBookEntry.book_amount), 0))
         .join(ARAPLedgerEntry, ARAPLedgerEntry.id == ARAPLedgerBookEntry.ledger_entry_id)
@@ -415,23 +416,64 @@ def _historical_book_value(
     return quantize_currency_amount(abs(remaining_carrying * fraction), str(book.currency or ""))
 
 
+def _validate_historical_revaluation_reversals(item: Any, book: Book, at_date: date) -> None:
+    """Reject historical reversals that occurred while dependent applications remained."""
+    from sqlalchemy.orm import aliased
+
+    from cacao_accounting.contabilidad.exchange_revaluation_service import ExchangeRevaluationService
+
+    reversal = aliased(GLEntry)
+    rows = database.session.execute(
+        select(ExchangeRevaluation, reversal.posting_date)
+        .join(ExchangeRevaluationItem, ExchangeRevaluationItem.revaluation_id == ExchangeRevaluation.id)
+        .join(GLEntry, GLEntry.id == ExchangeRevaluationItem.journal_line_id)
+        .join(reversal, reversal.reversal_of == GLEntry.id)
+        .where(
+            ExchangeRevaluation.company == item.company,
+            ExchangeRevaluation.status == "voided",
+            ExchangeRevaluationItem.source_document_type == item.document_type,
+            ExchangeRevaluationItem.source_document_id == item.document_id,
+            ExchangeRevaluationItem.account_id == item.account_id,
+            ExchangeRevaluationItem.ledger_id == book.id,
+            reversal.is_reversal.is_(True),
+            reversal.posting_date <= at_date,
+        )
+        .order_by(ExchangeRevaluation.id)
+        .with_for_update(of=ExchangeRevaluation)
+    ).all()
+    service = ExchangeRevaluationService()
+    for run, reversal_date in rows:
+        service._validate_revaluation_applications(run, reversal_date)
+
+
 def _historical_revaluation_value(item: Any, book: Book, account_open: Decimal, at_date: date) -> Decimal:
     """Sum posted, date-eligible revaluations and scale them to the remaining open balance."""
+    from sqlalchemy.orm import aliased
+
+    reversal = aliased(GLEntry)
+    reversed_by_cutoff = (
+        select(reversal.id)
+        .where(reversal.reversal_of == GLEntry.id, reversal.posting_date <= at_date, reversal.is_reversal.is_(True))
+        .exists()
+    )
+    has_reversal = select(reversal.id).where(reversal.reversal_of == GLEntry.id, reversal.is_reversal.is_(True)).exists()
     rows = database.session.execute(
         select(ExchangeRevaluationItem, GLEntry)
         .join(ExchangeRevaluation, ExchangeRevaluation.id == ExchangeRevaluationItem.revaluation_id)
         .join(GLEntry, GLEntry.id == ExchangeRevaluationItem.journal_line_id)
         .where(
             ExchangeRevaluation.company == item.company,
-            ExchangeRevaluation.status == "posted",
+            ExchangeRevaluation.status.in_(("posted", "voided")),
             func.coalesce(ExchangeRevaluation.run_date, ExchangeRevaluation.posting_date) <= at_date,
             ExchangeRevaluationItem.source_document_type == item.document_type,
             ExchangeRevaluationItem.source_document_id == item.document_id,
             ExchangeRevaluationItem.account_id == item.account_id,
             ExchangeRevaluationItem.ledger_id == book.id,
-            GLEntry.is_cancelled.is_(False),
+            ~reversed_by_cutoff,
+            or_(GLEntry.is_cancelled.is_(False), has_reversal),
         )
         .order_by(ExchangeRevaluationItem.id)
+        .with_for_update(of=ExchangeRevaluation)
     ).all()
     value = Decimal("0")
     for revaluation_item, entry in rows:
@@ -949,6 +991,7 @@ def cancel_open_item_settlement(
     )
     if len(movements) != len(selection_rows):
         raise OpenItemSettlementError(_("La evidencia AR/AP de la conciliación está incompleta."))
+    _reverse_arap_settlement_rows(reconciliation, movements, cancellation_date, period)
     marker = _request_marker(reconciliation_id)
     if marker and marker.target_id:
         with _settlement_child_execution(reconciliation, marker.target_id, actor_id):
@@ -959,7 +1002,6 @@ def cancel_open_item_settlement(
                 cancellation_date=cancellation_date,
                 commit=False,
             )
-    _reverse_arap_settlement_rows(reconciliation, movements, cancellation_date, period)
     for row in selection_rows:
         cache = locked[str(row.reference_id)]
         restored_amount = _decimal(cache.unallocated_amount) + _decimal(row.amount)

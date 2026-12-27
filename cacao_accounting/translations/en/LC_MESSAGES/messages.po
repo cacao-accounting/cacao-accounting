@@ -31667,3 +31667,72 @@ msgstr "MCP auto-approval preference updated."
 
 msgid "La integración MCP no está disponible en modo Desktop."
 msgstr "The MCP integration is not available in desktop mode."
+
+msgid "Debe revertir las aplicaciones dependientes antes de revertir la revaluación."
+msgstr "Reverse the dependent allocations before reversing the revaluation."
+
+msgid "No existe una aplicación activa identificable para el pago y la factura."
+msgstr "There is no identifiable active allocation for the payment and invoice."
+
+msgid "La evidencia de la aplicación no permite identificar ambos movimientos."
+msgstr "The allocation evidence does not identify both movements."
+
+msgid "La evidencia de la aplicación no coincide con el importe registrado."
+msgstr "The allocation evidence does not match the recorded amount."
+
+msgid "La aplicación no conserva su valoración por cuenta y libro."
+msgstr "The allocation does not retain its valuation by account and book."
+
+msgid "No se puede atribuir el efecto cambiario a esta aplicación."
+msgstr "The foreign exchange effect cannot be attributed to this allocation."
+
+msgid "No se puede atribuir el efecto entre cuentas a esta aplicación."
+msgstr "The effect between accounts cannot be attributed to this allocation."
+
+msgid "Indique el tercero y el motivo de la desaplicación."
+msgstr "Specify the party and the reason for unapplying the payment."
+
+msgid "La factura de la aplicación no existe."
+msgstr "The allocated invoice does not exist."
+
+msgid "La desaplicación no puede preceder a la aplicación."
+msgstr "The unapplication cannot precede the allocation."
+
+msgid "No existen las dos partidas abiertas de la aplicación."
+msgstr "Both open items for the allocation are required."
+
+msgid "La desaplicación excedería el saldo original de la partida."
+msgstr "The unapplication would exceed the original open item amount."
+
+msgid "La solicitud de desaplicación ya existe con otros datos."
+msgstr "The unapplication request already exists with different details."
+
+msgid "La solicitud de desaplicación no conserva su evidencia."
+msgstr "The unapplication request does not retain its evidence."
+
+msgid "Desaplicación"
+msgstr "Unapplication"
+
+msgid "Pago desaplicado de la factura."
+msgstr "Payment unapplied from the invoice."
+
+msgid "Desaplicar pagos de facturas"
+msgstr "Unapply payments from invoices"
+
+msgid "Seleccione la factura cuya aplicación desea revertir. El pago permanecerá registrado y el importe quedará disponible para conciliarse nuevamente."
+msgstr "Select the invoice whose allocation you want to reverse. The payment remains posted and the amount becomes available for reconciliation."
+
+msgid "Aplicaciones de pagos a facturas"
+msgstr "Payment allocations to invoices"
+
+msgid "Desaplicar"
+msgstr "Unapply"
+
+msgid "No hay aplicaciones de pago disponibles."
+msgstr "There are no payment allocations available."
+
+msgid "Aplicaciones desde conciliaciones de partidas abiertas"
+msgstr "Allocations from open-item settlements"
+
+msgid "No se puede separar esta conciliación sin evidencia contable por factura."
+msgstr "This settlement cannot be separated without accounting evidence per invoice."

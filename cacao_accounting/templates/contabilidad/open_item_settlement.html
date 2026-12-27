@@ -33,7 +33,7 @@
         <thead><tr><th>{{ _("Tipo") }}</th><th>{{ _("Documento") }}</th><th>{{ _("Monto de origen") }}</th><th>{{ _("Aplicado") }}</th><th>{{ _("Moneda de aplicación") }}</th></tr></thead>
         <tbody>
         {% for row in settlement_items if row.kind == "selection" %}
-          <tr><td>{{ row.document_type }}</td><td>{% if row.link %}<a href="{{ row.link }}">{{ row.document_no or row.document_id }}</a>{% else %}{{ row.document_no or row.document_id }}{% endif %}</td><td class="text-end">{{ "{:,.2f}".format(row.amount|float) }} {{ row.original_currency }}</td><td class="text-end">{{ "{:,.2f}".format(row.allocated_amount|float) }} {{ row.currency }}</td><td>{{ row.currency }}</td></tr>
+          <tr><td>{{ row.document_type }}</td><td>{% if row.link %}<a href="{{ row.link }}">{{ row.document_no or row.document_id }}</a>{% else %}{{ row.document_no or row.document_id }}{% endif %}</td><td class="text-end">{{ format_amount_for_currency(row.amount, row.original_currency) }} {{ row.original_currency }}</td><td class="text-end">{{ format_amount_for_currency(row.allocated_amount, row.currency) }} {{ row.currency }}</td><td>{{ row.currency }}</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -101,7 +101,7 @@
           <caption class="visually-hidden">{{ _("Saldos deudores disponibles") }}</caption>
           <thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Saldo original") }}</th><th>{{ _("Saldo inicial") }}</th><th>{{ _("Saldo pendiente") }}</th><th></th></tr></thead>
           <tbody><template x-for="item in rows.debit" :key="item.id"><tr>
-            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
+            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-muted" x-text="item.account_code"></div><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
             <td x-text="item.posting_date"></td>
             <td><span x-text="item.original_amount"></span> <span x-text="item.original_currency"></span><div class="small text-muted">{{ _("Tasa de cambio") }}: <span x-text="item.exchange_rate"></span></div></td>
             <td><span x-text="item.initial_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
@@ -116,7 +116,7 @@
           <caption class="visually-hidden">{{ _("Saldos acreedores disponibles") }}</caption>
           <thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Saldo original") }}</th><th>{{ _("Saldo inicial") }}</th><th>{{ _("Saldo pendiente") }}</th><th></th></tr></thead>
           <tbody><template x-for="item in rows.credit" :key="item.id"><tr>
-            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
+            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-muted" x-text="item.account_code"></div><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
             <td x-text="item.posting_date"></td>
             <td><span x-text="item.original_amount"></span> <span x-text="item.original_currency"></span><div class="small text-muted">{{ _("Tasa de cambio") }}: <span x-text="item.exchange_rate"></span></div></td>
             <td><span x-text="item.initial_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
