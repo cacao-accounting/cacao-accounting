@@ -373,7 +373,8 @@ def test_plan_n_n_distribuye_importes_sin_modificar_saldos(entorno_contable_aisl
     with entorno_contable_aislado.app.app_context():
         records = {}
         for name, amount in (("D1", "600"), ("D2", "500"), ("C1", "-400"), ("C2", "-350"), ("C3", "-300")):
-            party_id, records[name] = _seed_item("CLI001", "AR", f"{name}-2838", amount)
+            document_type = "sales_credit_note" if name.startswith("C") else "sales_invoice"
+            party_id, records[name] = _seed_item("CLI001", "AR", f"{name}-2838", amount, document_type=document_type)
         candidates = list_settlement_candidates(
             company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
         )
@@ -397,6 +398,46 @@ def test_plan_n_n_distribuye_importes_sin_modificar_saldos(entorno_contable_aisl
             "C2": Decimal("350"),
             "C3": Decimal("300"),
         }
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        settlement, created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=selections,
+            application_key="opa-16",
+            source_module="sales",
+            actor_id=actor_id,
+        )
+        assert created
+        post_open_item_settlement(str(settlement.id), actor_id=actor_id)
+        assert {name: row.unallocated_amount for name, row in records.items()} == {
+            "D1": Decimal("100"),
+            "D2": Decimal("200"),
+            "C1": Decimal("0"),
+            "C2": Decimal("100"),
+            "C3": Decimal("150"),
+        }
+        marker = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == "arap_settlement_request",
+            )
+        ).scalar_one()
+        assert marker.target_id is None
+        pairs = (
+            database.session.execute(
+                select(ReconciliationItem).where(
+                    ReconciliationItem.reconciliation_id == settlement.id,
+                    ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert sum((row.amount for row in pairs), Decimal("0")) == Decimal("800")
 
 
 def test_plan_convierte_consumo_parcial_a_moneda_original(entorno_contable_aislado):
@@ -418,6 +459,163 @@ def test_plan_convierte_consumo_parcial_a_moneda_original(entorno_contable_aisla
         original = {row.candidate.item.currency: row.original_amount for row in plan.items}
         assert original == {"NIO": Decimal("600"), "EUR": Decimal("15")}
         assert all(row.conversion_difference == 0 for row in plan.items)
+
+
+@pytest.mark.parametrize(
+    "case,party,ledger,items",
+    [
+        ("OPA-01", "CLI001", "AR", [("sales_invoice", "100", "100", "0"), ("payment_entry", "-100", "100", "0")]),
+        ("OPA-02", "PRV001", "AP", [("payment_entry", "-100", "100", "0"), ("purchase_invoice", "100", "100", "0")]),
+        ("OPA-03", "CLI001", "AR", [("sales_debit_note", "120", "70", "50"), ("sales_credit_note", "-70", "70", "0")]),
+        ("OPA-04", "PRV001", "AP", [("purchase_debit_note", "120", "70", "50"), ("purchase_credit_note", "-70", "70", "0")]),
+        ("OPA-18", "CLI001", "AR", [("sales_invoice", "100", "40", "60"), ("payment_entry", "-100", "40", "60")]),
+        (
+            "OPA-13",
+            "PRV001",
+            "AP",
+            [("purchase_credit_note", "-1000", "800", "200")]
+            + [("purchase_invoice", value, value, "0") for value in ("200", "150", "300", "150")],
+        ),
+        (
+            "OPA-14",
+            "PRV001",
+            "AP",
+            [("payment_entry", "-500", "500", "0")]
+            + [
+                ("purchase_invoice", original, applied, remaining)
+                for original, applied, remaining in (("100", "100", "0"), ("200", "200", "0"), ("300", "200", "100"))
+            ],
+        ),
+        (
+            "OPA-15",
+            "CLI001",
+            "AR",
+            [("sales_invoice", "500", "500", "0")]
+            + [("payment_entry", f"-{value}", value, "0") for value in ("100", "150", "250")],
+        ),
+    ],
+)
+def test_conciliacion_uno_a_muchos_conserva_pendientes(entorno_contable_aislado, case, party, ledger, items):
+    """Compensa múltiples documentos y conserva exactamente los saldos parciales por partida."""
+    with entorno_contable_aislado.app.app_context():
+        selected = []
+        expected = {}
+        for index, (document_type, opening, applied, remaining) in enumerate(items):
+            party_id, item = _seed_item(party, ledger, f"{case}-{index}", opening, document_type=document_type)
+            selected.append(SettlementSelection(str(item.id), Decimal(applied)))
+            expected[str(item.id)] = Decimal(remaining)
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        settlement, created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer" if ledger == "AR" else "supplier",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=OPENED,
+            period_id="P2026-05",
+            selections=selected,
+            application_key=case,
+            source_module="sales" if ledger == "AR" else "purchases",
+            actor_id=actor_id,
+        )
+        assert created
+        post_open_item_settlement(str(settlement.id), actor_id=actor_id)
+        actual = {
+            str(row.id): row.unallocated_amount
+            for row in database.session.execute(select(ARAPOpenItem).where(ARAPOpenItem.id.in_(expected))).scalars()
+        }
+        assert actual == expected
+        pairs = (
+            database.session.execute(
+                select(ReconciliationItem).where(
+                    ReconciliationItem.reconciliation_id == settlement.id,
+                    ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(pairs) == len(items) - 1
+        assert sum((row.amount for row in pairs), Decimal("0")) == sum((Decimal(row[2]) for row in items[1:]), Decimal("0"))
+        marker = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == "arap_settlement_request",
+            )
+        ).scalar_one()
+        assert marker.target_id is None
+        expected_subledger = sum(
+            (
+                Decimal(remaining) if Decimal(opening) > 0 else -Decimal(remaining)
+                for _document_type, opening, _applied, remaining in items
+            ),
+            Decimal("0"),
+        )
+        books = (
+            database.session.execute(select(Book.id).where(Book.entity == "cacao", Book.status == "activo")).scalars().all()
+        )
+        for book_id in books:
+            gl = database.session.execute(
+                select(GLEntry.debit, GLEntry.credit).where(
+                    GLEntry.company == "cacao", GLEntry.ledger_id == book_id, GLEntry.party_id == party_id
+                )
+            ).all()
+            subledger = (
+                database.session.execute(
+                    select(ARAPLedgerBookEntry.book_amount)
+                    .join(ARAPLedgerEntry, ARAPLedgerEntry.id == ARAPLedgerBookEntry.ledger_entry_id)
+                    .where(ARAPLedgerEntry.party_id == party_id, ARAPLedgerBookEntry.ledger_id == book_id)
+                )
+                .scalars()
+                .all()
+            )
+            assert sum((Decimal(debit or 0) - Decimal(credit or 0) for debit, credit in gl), Decimal("0")) == (
+                expected_subledger if ledger == "AR" else -expected_subledger
+            )
+            assert sum((Decimal(amount) for amount in subledger), Decimal("0")) == expected_subledger
+
+
+def test_conciliaciones_sucesivas_conservan_historial(entorno_contable_aislado):
+    """Tres aplicaciones sucesivas de las mismas partidas conservan sus movimientos individuales."""
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "SUCCESSIVE-INVOICE", "100")
+        _, credit = _seed_item("CLI001", "AR", "SUCCESSIVE-PAYMENT", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        identifiers = []
+        for amount, remaining in (("30", "70"), ("20", "50"), ("50", "0")):
+            operation, created = prepare_open_item_settlement(
+                company="cacao",
+                party_type="customer",
+                party_id=party_id,
+                application_currency="NIO",
+                at_date=APPLIED,
+                period_id="P2026-05",
+                selections=(
+                    SettlementSelection(str(debit.id), Decimal(amount)),
+                    SettlementSelection(str(credit.id), Decimal(amount)),
+                ),
+                application_key=f"successive-{amount}",
+                source_module="sales",
+                actor_id=actor_id,
+            )
+            assert created
+            post_open_item_settlement(str(operation.id), actor_id=actor_id)
+            identifiers.append(str(operation.id))
+            assert debit.unallocated_amount == credit.unallocated_amount == Decimal(remaining)
+        assert len(set(identifiers)) == 3
+        rows = (
+            database.session.execute(
+                select(ARAPLedgerEntry).where(
+                    ARAPLedgerEntry.voucher_type == "arap_settlement",
+                    ARAPLedgerEntry.voucher_id.in_(identifiers),
+                    ARAPLedgerEntry.event_type == "allocation",
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 6
+        assert {str(row.voucher_id) for row in rows} == set(identifiers)
+        assert sum((row.document_amount for row in rows if row.document_id == debit.document_id), Decimal("0")) == -100
 
 
 def test_plan_retroactivo_protege_aplicaciones_posteriores(entorno_contable_aislado):
@@ -696,13 +894,14 @@ def test_servicio_postea_y_reversa_el_asiento_cuando_cambian_las_cuentas(entorno
         assert payment.unallocated_amount == Decimal("100")
 
 
-def test_formulario_compartido_renderiza_desde_el_modulo_autorizado(entorno_contable_aislado):
-    """El punto de entrada de Ventas comparte la pantalla y sus controles visibles."""
+@pytest.mark.parametrize("module", ["sales", "purchases", "cash", "accounting"])
+def test_formulario_compartido_renderiza_desde_el_modulo_autorizado(entorno_contable_aislado, module):
+    """Los cuatro módulos comparten la pantalla y sus controles visibles."""
     from flask_login import login_user
 
     from cacao_accounting.contabilidad.routes import open_item_settlement
 
-    with entorno_contable_aislado.app.test_request_context("/accounting/open-item-settlement?source_module=sales"):
+    with entorno_contable_aislado.app.test_request_context(f"/accounting/open-item-settlement?source_module={module}"):
         actor = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
         login_user(actor, force=True)
         html = open_item_settlement()
@@ -776,6 +975,123 @@ def test_servicio_rechaza_clave_reutilizada_con_otra_seleccion(entorno_contable_
                     SettlementSelection(str(payment.id), Decimal("90")),
                 ),
             )
+
+
+def test_numeracion_de_conciliacion_y_fallback_sin_secuencia(entorno_contable_aislado):
+    """Una serie sin secuencia conserva el identificador interno; al configurarla asigna folio."""
+    from flask_login import login_user
+
+    from cacao_accounting.contabilidad.routes import open_item_settlement_detail
+    from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
+
+    with entorno_contable_aislado.app.app_context():
+        party_id, debit = _seed_item("CLI001", "AR", "NUMBER-INV", "100")
+        _, credit = _seed_item("CLI001", "AR", "NUMBER-PAY", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        series = NamingSeries(
+            name="Conciliaciones 2838",
+            entity_type="arap_settlement",
+            company="cacao",
+            prefix_template="SET-",
+            is_active=True,
+            is_default=True,
+        )
+        database.session.add(series)
+        database.session.flush()
+        args = dict(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            source_module="sales",
+            actor_id=actor_id,
+            selections=(SettlementSelection(str(debit.id), Decimal("40")), SettlementSelection(str(credit.id), Decimal("40"))),
+        )
+        fallback, created = prepare_open_item_settlement(application_key="number-fallback", **args)
+        assert created and fallback.document_no is None and fallback.id
+        sequence = Sequence(
+            name="Secuencia conciliaciones 2838", current_value=0, increment=1, padding=5, reset_policy="never"
+        )
+        database.session.add(sequence)
+        database.session.flush()
+        database.session.add(SeriesSequenceMap(naming_series_id=series.id, sequence_id=sequence.id, priority=0))
+        database.session.flush()
+        numbered, created = prepare_open_item_settlement(application_key="number-configured", **args)
+        assert created and numbered.document_no == "SET-00001"
+        repeated, created = prepare_open_item_settlement(application_key="number-configured", **args)
+        assert not created and repeated.document_no == "SET-00001"
+        app = entorno_contable_aislado.app
+        for operation, expected in ((fallback, str(fallback.id)), (numbered, "SET-00001")):
+            with app.test_request_context(f"/accounting/open-item-settlement/{operation.id}?source_module=sales"):
+                login_user(database.session.get(User, actor_id), force=True)
+                assert expected in open_item_settlement_detail(str(operation.id))
+
+
+def _assert_unapplication_cannot_be_cancelled(request, items, actor_id, *, via_route=True):
+    """Rechaza la reversión directa y por aprobación sin alterar evidencia ni saldos."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+
+    def snapshot():
+        return (
+            _reconciliation_status(str(request.id)),
+            tuple((item.id, item.unallocated_amount) for item in items),
+            tuple(
+                database.session.execute(
+                    select(ARAPLedgerEntry.id, ARAPLedgerEntry.document_amount, ARAPLedgerEntry.is_cancelled).order_by(
+                        ARAPLedgerEntry.id
+                    )
+                ).all()
+            ),
+            tuple(
+                database.session.execute(
+                    select(ARAPLedgerBookEntry.id, ARAPLedgerBookEntry.book_amount).order_by(ARAPLedgerBookEntry.id)
+                ).all()
+            ),
+            tuple(
+                database.session.execute(
+                    select(GLEntry.id, GLEntry.debit, GLEntry.credit, GLEntry.is_cancelled).order_by(GLEntry.id)
+                ).all()
+            ),
+            tuple(
+                database.session.execute(
+                    select(DocumentRelation.id, DocumentRelation.status).order_by(DocumentRelation.id)
+                ).all()
+            ),
+        )
+
+    before = snapshot()
+    with pytest.raises(OpenItemSettlementError, match="No se puede revertir una desaplicación contabilizada"):
+        cancel_open_item_settlement(str(request.id), actor_id=actor_id, reason="Corrección", cancellation_date=APPLIED)
+    assert snapshot() == before
+    with pytest.raises(OpenItemSettlementError, match="No se puede revertir una desaplicación contabilizada"):
+        ApprovalEngine._execute_cancel(
+            "arap_settlement", request, database.session.get(User, actor_id), reason="Corrección", cancellation_date=APPLIED
+        )
+    assert snapshot() == before
+    if via_route:
+        from flask import current_app, get_flashed_messages
+        from flask_login import login_user
+
+        from cacao_accounting.contabilidad.routes import cancel_open_item_settlement_route, open_item_settlement_detail
+
+        identifier = str(request.id)
+        source = "sales" if request.recon_type == "AR" else "purchases"
+        database.session.commit()
+        with current_app.test_request_context(f"/accounting/open-item-settlement/{identifier}?source_module={source}"):
+            login_user(database.session.get(User, actor_id), force=True)
+            assert "Revertir conciliación" not in open_item_settlement_detail(identifier)
+        with current_app.test_request_context(
+            f"/accounting/open-item-settlement/{identifier}/cancel",
+            method="POST",
+            data={"source_module": source, "reason": "Corrección", "cancellation_date": APPLIED.isoformat()},
+        ):
+            login_user(database.session.get(User, actor_id), force=True)
+            response = cancel_open_item_settlement_route(identifier)
+            assert response.status_code == 302
+            assert any("No se puede revertir una desaplicación contabilizada" in message for message in get_flashed_messages())
+        assert snapshot() == before
 
 
 @pytest.mark.parametrize("ledger_type", ["AR", "AP"])
@@ -890,6 +1206,7 @@ def test_desaplicar_una_factura_libera_pago_y_factura(entorno_contable_aislado, 
         assert database.session.get(ARAPOpenItem, payment_item.id).unallocated_amount == Decimal("100")
         assert payment.docstatus == 1
         assert payment.unallocated_amount == Decimal("100")
+        _assert_unapplication_cannot_be_cancelled(request, (invoice_a, invoice_b, payment_item), actor_id)
         payment_gl_after = [
             (row.id, row.debit, row.credit, row.is_cancelled)
             for row in database.session.execute(
@@ -1018,7 +1335,7 @@ def test_desaplicacion_espera_aprobacion_independiente(entorno_contable_aislado,
     from cacao_accounting.approval_engine import ApprovalEngine
     from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
     from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
-    from cacao_accounting.database import ApprovalMatrix, CacaoConfig, PaymentReference, UserCompanyAccess
+    from cacao_accounting.database import ApprovalMatrix, ApprovalRequest, CacaoConfig, PaymentReference, UserCompanyAccess
     from cacao_accounting.document_flow.service import create_document_relation
     from cacao_accounting.internal_control_service import payment_reconciliation_transition
 
@@ -1112,6 +1429,23 @@ def test_desaplicacion_espera_aprobacion_independiente(entorno_contable_aislado,
             assert payment_item.unallocated_amount == Decimal("0")
             login_user(reviewer, force=True)
             assert ApprovalEngine.approve(draft, reviewer, request=request)
+        assert invoice_item.unallocated_amount == Decimal("100")
+        assert payment_item.unallocated_amount == Decimal("100")
+        with app.test_request_context("/"):
+            login_user(creator, force=True)
+            with pytest.raises(OpenItemSettlementError, match="No se puede revertir una desaplicación contabilizada"):
+                ApprovalEngine.request_cancellation(
+                    draft, reason="Reversión inválida", cancellation_date=APPLIED, actor=creator
+                )
+            assert (
+                database.session.execute(
+                    select(ApprovalRequest.id).where(
+                        ApprovalRequest.document_type == "cancel_arap_settlement", ApprovalRequest.document_id == draft.id
+                    )
+                ).first()
+                is None
+            )
+        assert _reconciliation_status(str(draft.id)) == "reconciled"
         assert invoice_item.unallocated_amount == Decimal("100")
         assert payment_item.unallocated_amount == Decimal("100")
 
@@ -1226,6 +1560,18 @@ def test_desaplicar_factura_de_conciliacion_uno_a_muchos(entorno_contable_aislad
         assert invoice_b.unallocated_amount == Decimal("0")
         assert payment.unallocated_amount == Decimal("40")
         assert _reconciliation_status(str(settlement.id)) == "cancelled"
+        _assert_unapplication_cannot_be_cancelled(request, (invoice_a, invoice_b, payment), actor_id)
+        if with_approval:
+            with entorno_contable_aislado.app.test_request_context("/"):
+                login_user(creator, force=True)
+                with pytest.raises(OpenItemSettlementError, match="No se puede revertir una desaplicación contabilizada"):
+                    ApprovalEngine.request_cancellation(
+                        request, reason="Reversión inválida", cancellation_date=APPLIED, actor=creator
+                    )
+            assert _reconciliation_status(str(request.id)) == "reconciled"
+            assert invoice_a.unallocated_amount == Decimal("40")
+            assert invoice_b.unallocated_amount == Decimal("0")
+            assert payment.unallocated_amount == Decimal("40")
 
 
 def test_desaplicacion_de_par_falla_atomicamente_al_reaplicar(entorno_contable_aislado_o_postgresql, monkeypatch):

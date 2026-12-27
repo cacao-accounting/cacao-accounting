@@ -1108,6 +1108,68 @@ def test_reversion_no_puede_preceder_a_la_conciliacion(entorno_contable_aislado_
         assert _proyeccion(counterpart["document_id"]) == Decimal("60")
 
 
+def test_aprobacion_rechaza_reversion_anterior_sin_cambiar_evidencia(entorno_contable_aislado, monkeypatch):
+    """La aprobación efectiva respeta la fecha de la conciliación y revierte su transacción al fallar."""
+    from flask_login import login_user
+
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.database import ApprovalMatrix, CacaoConfig, Reconciliation, UserCompanyAccess
+
+    app = entorno_contable_aislado.app
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
+    with app.app_context():
+        invoice = _seed_fx_apertura("AR", "APPROVAL-TIME-INV", "sales_invoice", nominal="100", book="100")
+        payment = _seed_fx_apertura("AR", "APPROVAL-TIME-PAY", "payment_entry", nominal="-100", book="100")
+        identifier = _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(payment["document_id"]).id),
+            "40",
+            "approval-time",
+        )
+        actor = database.session.get(User, _actor_id())
+        database.session.add_all(
+            [
+                CacaoConfig(key="approval_engine_enabled_cacao", value="true"),
+                ApprovalMatrix(
+                    company_id="cacao",
+                    document_type="arap_settlement",
+                    user_id=actor.id,
+                    min_amount=Decimal("0"),
+                    approval_level=1,
+                    enabled=True,
+                ),
+            ]
+        )
+        if (
+            database.session.execute(
+                select(UserCompanyAccess.id).where(
+                    UserCompanyAccess.user_id == actor.id, UserCompanyAccess.company_code == "cacao"
+                )
+            ).scalar_one_or_none()
+            is None
+        ):
+            database.session.add(UserCompanyAccess(user_id=actor.id, company_code="cacao"))
+        database.session.flush()
+        settlement = database.session.get(Reconciliation, identifier)
+        with app.test_request_context("/"):
+            login_user(actor, force=True)
+            approval = ApprovalEngine.request_cancellation(
+                settlement, reason="Fecha inválida", cancellation_date=ANTERIOR, actor=actor
+            )
+            assert approval is not None
+            database.session.commit()
+            with pytest.raises(OpenItemSettlementError, match="anterior"):
+                ApprovalEngine.approve(settlement, actor, request=approval)
+            database.session.rollback()
+            assert approval.status == "Pending Cancellation"
+        assert _reconciliation_status(identifier) == "reconciled"
+        assert _reversiones(invoice["document_id"]) == 0
+        assert _proyeccion(invoice["document_id"]) == Decimal("60")
+        assert _proyeccion(payment["document_id"]) == Decimal("60")
+
+
 def test_anulacion_del_mismo_periodo_exige_la_fecha_original(entorno_contable_aislado_o_postgresql):
     """La anulación dentro del período de la conciliación conserva su regla histórica."""
     with entorno_contable_aislado_o_postgresql.app.app_context():

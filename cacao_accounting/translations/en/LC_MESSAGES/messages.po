@@ -31737,6 +31737,12 @@ msgstr "Allocations from open-item settlements"
 msgid "No se puede separar esta conciliación sin evidencia contable por factura."
 msgstr "This settlement cannot be separated without accounting evidence per invoice."
 
+msgid "La conciliación no conserva partidas cuya reversión pueda procesarse."
+msgstr "The settlement has no retained open items that can be reversed."
+
+msgid "No se puede revertir una desaplicación contabilizada. Para volver a aplicar los saldos, concilie las partidas abiertas."
+msgstr "A posted unapplication cannot be reversed. To apply the balances again, settle the open items."
+
 msgid "El centro de costo predeterminado debe estar activo y no ser de grupo."
 msgstr "The default cost center must be active and not a group."
 

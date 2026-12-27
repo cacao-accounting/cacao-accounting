@@ -1022,6 +1022,10 @@ class ApprovalEngine:
         )
         if not company_id or not cls.is_enabled(company_id):
             return None
+        if base_doctype == "arap_settlement":
+            from cacao_accounting.contabilidad.arap_settlement_service import _reversible_selection_rows
+
+            _reversible_selection_rows(str(document.id))
         amount = cls.get_document_amount(document)
         req = database.session.execute(
             select(ApprovalRequest)

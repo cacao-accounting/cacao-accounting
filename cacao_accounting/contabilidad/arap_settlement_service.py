@@ -939,6 +939,28 @@ def _lock_reversal_period(reconciliation: Reconciliation, cancellation_date: dat
     return locked_period
 
 
+def _reversible_selection_rows(reconciliation_id: str) -> list[ReconciliationItem]:
+    """Reject unapplications and incomplete evidence before any reversal."""
+    from cacao_accounting.contabilidad.payment_unapplication_service import UNAPPLICATION_REQUEST
+
+    if database.session.execute(
+        select(ReconciliationItem.id).where(
+            ReconciliationItem.reconciliation_id == reconciliation_id,
+            ReconciliationItem.reference_type == UNAPPLICATION_REQUEST,
+        )
+    ).first():
+        raise OpenItemSettlementError(
+            _(
+                "No se puede revertir una desaplicación contabilizada. "
+                "Para volver a aplicar los saldos, concilie las partidas abiertas."
+            )
+        )
+    rows = _selection_rows(reconciliation_id)
+    if not rows:
+        raise OpenItemSettlementError(_("La conciliación no conserva partidas cuya reversión pueda procesarse."))
+    return rows
+
+
 def cancel_open_item_settlement(
     reconciliation_id: str,
     *,
@@ -970,8 +992,8 @@ def cancel_open_item_settlement(
         return reconciliation
     if _reconciliation_status(reconciliation_id) != "reconciled":
         raise OpenItemSettlementError(_("Solo se puede revertir una conciliación contabilizada."))
+    selection_rows = _reversible_selection_rows(reconciliation_id)
     period = _lock_reversal_period(reconciliation, cancellation_date)
-    selection_rows = _selection_rows(reconciliation_id)
     open_item_ids = [str(row.reference_id) for row in selection_rows]
     selected_sources = sorted({(str(row.source_type), str(row.source_id)) for row in selection_rows})
     for document_type, document_id in selected_sources:

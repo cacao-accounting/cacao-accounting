@@ -38,7 +38,7 @@
         </tbody>
       </table>
     </div>
-    {% if settlement_status == "reconciled" %}
+    {% if settlement_status == "reconciled" and settlement_items|selectattr('kind', 'equalto', 'selection')|list %}
     <form method="post" action="{{ url_for('contabilidad.cancel_open_item_settlement_route', identifier=settlement.id) }}" class="border-top p-3 row g-2 align-items-end">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_module" value="{{ source_module }}">
