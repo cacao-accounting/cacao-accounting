@@ -312,6 +312,16 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Se eliminó la migración del árbol de Git según la decisión Pre-Alpha; la base conserva la tabla y el stamp quedó en el único baseline publicado `20260809_0001`.
 - `verificar_esquema_base_datos(permitir_migrar=False)` informó `current`; Waitress inició con `DATABASE_URL` cargada desde `env` y `/` respondió HTTP 200 en el puerto 8080.
 
+## Canal de cancelación POS (2026-12-27)
+- `cancel_document` acepta `authorization="pos"` para cancelar documentos de
+  ventas POS, siguiendo el alcance explícito usado para el posting de cobros.
+- La autorización exige usuario activo, permiso POS `anular`, acceso a la
+  compañía y vínculo del documento con una factura POS; para pagos se verifica
+  la clave de idempotencia POS de la referencia.
+- El servicio no hace commit. POS coordina pagos, entrega y factura dentro de
+  su transacción; no se alteran autorizaciones generales del core.
+- Pruebas y CI quedan pendientes de ejecución para este cambio.
+
 ## Preparaci?n PR #2830 (2026-12-24)
 - Se conserva CAPITALIZED_INVENTORY_REFERENCE al crear reversas GL para permitir la cancelaci?n de facturas con cargos capitalizados.
 - El hallazgo de fecha de rendici?n ya estaba corregido en HEAD: la fecha persistida coincide con la usada para el diario; la prueba dirigida lo verifica.

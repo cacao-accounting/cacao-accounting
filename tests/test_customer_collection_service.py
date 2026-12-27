@@ -19,12 +19,13 @@ from cacao_accounting.bancos.collection_service import (
     create_customer_collection,
 )
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
-from cacao_accounting.contabilidad.posting_service import submit_document
+from cacao_accounting.contabilidad.posting_service import PostingError, cancel_document, submit_document
 from cacao_accounting.database import (
     ARAPLedgerEntry,
     Accounts,
     AuditTrail,
     BankAccount,
+    CacaoConfig,
     DocumentRelation,
     Entity,
     ExchangeRate,
@@ -151,6 +152,7 @@ def _posted_invoice(
     total: str = "100",
     exchange_rate: str = "1",
     rate: str | None = None,
+    is_pos: bool = False,
 ) -> SalesInvoice:
     """Crea y contabiliza una factura de venta para el cobro de prueba."""
     admin = _admin()
@@ -175,6 +177,7 @@ def _posted_invoice(
         base_grand_total=amount * invoice_rate,
         outstanding_amount=amount,
         base_outstanding_amount=amount * invoice_rate,
+        is_pos=is_pos,
     )
     database.session.add(invoice)
     database.session.flush()
@@ -198,6 +201,36 @@ def _posted_invoice(
         submit_document(invoice)
     database.session.commit()
     return invoice
+
+
+def _pos_cancellation_actor(*, can_cancel: bool = True) -> User:
+    """Create a POS-only user whose cancellation grant is explicit."""
+    module = database.session.execute(select(Modules).filter_by(module="pos")).scalar_one_or_none()
+    if module is None:
+        module = Modules(module="pos", default=False, enabled=True)
+        database.session.add(module)
+        database.session.flush()
+    suffix = uuid4().hex[:8]
+    role = Roles(name=f"pos-cancel-{suffix}", note="POS cancellation")
+    user = User(
+        user=f"pos-cancel-{suffix}",
+        name="POS cancellation operator",
+        password=b"unused",
+        active=True,
+        classification="user",
+        company="cacao",
+    )
+    database.session.add_all([role, user])
+    database.session.flush()
+    database.session.add_all(
+        [
+            RolesAccess(rol_id=role.id, module_id=module.id, access=True, view=True, create=True, set_null=can_cancel),
+            RolesUser(user_id=user.id, role_id=role.id, active=True),
+            UserCompanyAccess(user_id=user.id, company_code="cacao"),
+        ]
+    )
+    database.session.flush()
+    return user
 
 
 def test_collection_posts_payment_gl_ar_and_audit_atomically(entorno_contable_aislado_o_postgresql):
@@ -398,6 +431,88 @@ def test_collection_requires_explicit_pos_authorization_without_cash_roles(entor
             select(AuditTrail).filter_by(document_type="payment_entry", document_id=payment.id, action="created")
         ).scalar_one()
         assert event.actor_user_id == user.id
+
+
+def test_pos_authorization_cancels_pos_documents_when_approval_engine_is_enabled(entorno_contable_aislado_o_postgresql):
+    """Explicit POS authority cancels its posted sale through the same execution scope as posting."""
+    env = entorno_contable_aislado_o_postgresql
+    with env.app.app_context():
+        _admin()
+        actor = _pos_cancellation_actor()
+        account = _cash_account()
+        invoice = _posted_invoice(is_pos=True)
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(actor.id),
+            bank_account_id=str(account.id),
+            currency="NIO",
+            amount="20",
+            invoice_id=str(invoice.id),
+            posting_date=FECHA,
+            authorization="pos",
+            idempotency_key=f"pos-sale:{uuid4().hex}:payment:0",
+        )
+        config = database.session.execute(
+            select(CacaoConfig).filter_by(key="approval_engine_enabled_cacao")
+        ).scalar_one_or_none()
+        if config is None:
+            database.session.add(CacaoConfig(key="approval_engine_enabled_cacao", value="true"))
+        else:
+            config.value = "true"
+        database.session.flush()
+
+        with audit_actor(str(actor.id), actor.name):
+            cancel_document(
+                payment,
+                reason="Anulación POS de prueba",
+                actor_user_id=str(actor.id),
+                authorization="pos",
+            )
+            from cacao_accounting.document_flow.service import (
+                refresh_source_caches_for_target,
+                revert_relations_for_target,
+            )
+
+            revert_relations_for_target("payment_entry", str(payment.id))
+            refresh_source_caches_for_target("payment_entry", str(payment.id))
+            cancel_document(
+                invoice,
+                reason="Anulación POS de prueba",
+                actor_user_id=str(actor.id),
+                authorization="pos",
+            )
+        database.session.commit()
+
+        assert database.session.get(PaymentEntry, payment.id).docstatus == 2
+        assert database.session.get(SalesInvoice, invoice.id).docstatus == 2
+
+
+def test_pos_cancellation_requires_pos_cancel_permission_and_pos_document(entorno_contable_aislado_o_postgresql):
+    """The POS cancellation channel rejects missing permission and non-POS invoices."""
+    env = entorno_contable_aislado_o_postgresql
+    with env.app.app_context():
+        _admin()
+        actor_without_cancel = _pos_cancellation_actor(can_cancel=False)
+        invoice = _posted_invoice(is_pos=True)
+        with pytest.raises(PermissionError):
+            cancel_document(
+                invoice,
+                reason="No autorizado",
+                actor_user_id=str(actor_without_cancel.id),
+                authorization="pos",
+            )
+        assert database.session.get(SalesInvoice, invoice.id).docstatus == 1
+
+        actor = _pos_cancellation_actor()
+        ordinary_invoice = _posted_invoice()
+        with pytest.raises(PostingError):
+            cancel_document(
+                ordinary_invoice,
+                reason="No es venta POS",
+                actor_user_id=str(actor.id),
+                authorization="pos",
+            )
+        assert database.session.get(SalesInvoice, ordinary_invoice.id).docstatus == 1
 
 
 def test_collection_rollback_removes_invoice_payment_gl_and_ar(entorno_contable_aislado_o_postgresql):
