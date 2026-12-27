@@ -31664,3 +31664,6 @@ msgstr "The consent request is not valid."
 
 msgid "Preferencia de autoaprobación MCP actualizada."
 msgstr "MCP auto-approval preference updated."
+
+msgid "La integración MCP no está disponible en modo Desktop."
+msgstr "The MCP integration is not available in desktop mode."

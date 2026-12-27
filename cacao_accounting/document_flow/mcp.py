@@ -1,4 +1,10 @@
-"""MCP boundary for official S2P/O2C draft and approval services."""
+"""MCP boundary for official S2P/O2C draft and approval services.
+
+La integración MCP es una capacidad exclusiva de Cloud (decisión del
+mantenedor en #2842): Desktop opera por diseño con un único usuario y no
+soporta operaciones MCP, por lo que el boundary deniega de forma fail-closed
+cualquier llamada en modo escritorio.
+"""
 
 from __future__ import annotations
 
@@ -47,13 +53,25 @@ _MCP_APPROVAL_TARGETS = frozenset(
 )
 
 
+def _require_cloud_mode() -> None:
+    """Deniega cualquier operación MCP en modo Desktop, que no la soporta."""
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        raise ValueError(_("La integración MCP no está disponible en modo Desktop."))
+
+
 def request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Send an eligible S2P/O2C draft to Cacao's existing approval matrix.
 
     This operation only creates or reuses the pending ApprovalRequest. It does
     not change the document's draft status, approve, post, or execute it. The
     authenticated approver must make the decision in Cacao.
+
+    Solo disponible en Cloud: en modo Desktop la integración MCP no está
+    soportada y la llamada se deniega sin tocar la base de datos.
     """
+    _require_cloud_mode()
     try:
         return _request_document_approval_via_mcp(payload)
     except Exception:
@@ -123,7 +141,11 @@ def create_flow_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: st
     This boundary deliberately excludes payments, journal entries, and direct
     inventory adjustments. Source types and line capacities remain validated
     by the central document-flow service.
+
+    Solo disponible en Cloud: en modo Desktop la integración MCP no está
+    soportada y la llamada se deniega sin tocar la base de datos.
     """
+    _require_cloud_mode()
     try:
         return _create_flow_draft_via_mcp(payload, idempotency_key=idempotency_key)
     except Exception:

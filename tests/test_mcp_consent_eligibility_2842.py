@@ -248,3 +248,65 @@ def test_mcp_boundary_rechaza_campos_de_canal_y_consentimiento(app, monkeypatch)
         }
         with pytest.raises(ValueError):
             mcp_flow.create_flow_draft_via_mcp(payload, idempotency_key="inject-consent-2842")
+
+
+def test_elegibilidad_denegada_en_modo_desktop(entorno_contable_aislado, monkeypatch):
+    """La autoaprobación MCP es de Cloud: Desktop deniega aun cumpliendo lo demás.
+
+    Desktop opera por diseño con un único usuario: el principio de cuatro ojos
+    no existe en ese modo y la integración MCP no está soportada, por lo que la
+    elegibilidad deniega con independencia de la configuración persistida y del
+    consentimiento otorgado (decisión del mantenedor en #2842, opción B).
+    """
+    from cacao_accounting import approval_policy
+    from cacao_accounting.database import User, database
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        company = "cacao"
+        _set_engine_config(company, "0")
+        admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        admin.active = True
+        admin.classification = "admin"
+        admin.mcp_autoapproval_consent = True
+        database.session.commit()
+
+        # En Cloud, con cuatro ojos expresamente desactivado y consentimiento, la
+        # elegibilidad es viable: el punto de comparación para el gate de Desktop.
+        assert approval_policy.mcp_autoapproval_eligibility(admin, company) is True
+
+        # El mismo actor y configuración, en modo Desktop, se deniega.
+        monkeypatch.setitem(app.config, "MODO_ESCRITORIO", True)
+        assert approval_policy.mcp_autoapproval_eligibility(admin, company) is False
+
+
+def test_perfil_consentimiento_no_disponible_en_desktop(app, authenticated_client, reference_users, monkeypatch):
+    """En Desktop la tarjeta no se muestra y el endpoint se deniega con 403."""
+    from cacao_accounting.database import User, database
+
+    admin_id = str(reference_users["admin"].id)
+    client = authenticated_client("admin")
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", True)
+
+    response = client.get("/auth/profile")
+    assert response.status_code == 200
+    assert "Permitir autoaprobaciones vía MCP".encode("utf-8") not in response.data
+
+    response = client.post("/auth/profile/mcp-consent", data={"mcp_autoapproval_consent": "on"})
+    assert response.status_code == 403
+    with app.app_context():
+        assert database.session.get(User, admin_id).mcp_autoapproval_consent is False
+
+
+def test_boundary_mcp_deniega_en_modo_desktop(app, monkeypatch):
+    """Ninguna operación MCP se ejecuta en Desktop; el gate es previo a la base."""
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    with app.app_context():
+        monkeypatch.setitem(app.config, "MODO_ESCRITORIO", True)
+        with pytest.raises(ValueError, match="modo Desktop"):
+            mcp_flow.request_document_approval_via_mcp(
+                {"company_id": "cacao", "document_type": "sales_order", "document_id": "DESKTOP-2842"}
+            )
+        with pytest.raises(ValueError, match="modo Desktop"):
+            mcp_flow.create_flow_draft_via_mcp({}, idempotency_key="desktop-gate-2842")

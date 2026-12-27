@@ -227,7 +227,18 @@ def mcp_autoapproval_eligibility(user: Any, company: str | None) -> bool:
     caché de sesión: la revocación del consentimiento, la baja del usuario, la
     pérdida de rol o de acceso o la reactivación de cuatro ojos invalidan la
     elegibilidad de inmediato, incluso con la sesión ya abierta.
+
+    La autoaprobación MCP es una capacidad exclusiva de Cloud (decisión del
+    mantenedor en #2842, opción B): Desktop opera por diseño con un único
+    usuario, el principio de cuatro ojos no existe en ese modo y por tanto el
+    consentimiento de autoaprobación no tiene objeto; la elegibilidad deniega
+    con independencia de la configuración persistida o del consentimiento
+    otorgado.
     """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        return False
     if not company or not getattr(user, "id", None):
         return False
     actor = database.session.get(User, str(user.id))

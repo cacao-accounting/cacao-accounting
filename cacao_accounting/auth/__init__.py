@@ -543,7 +543,10 @@ def _render_profile(profile_form: Any, password_form: Any) -> str:
 
     consent_form = McpConsentForm(obj=current_user)
     mcp_consent_available = bool(
-        getattr(current_user, "is_authenticated", False) and getattr(current_user, "active", False) and is_admin(current_user)
+        getattr(current_user, "is_authenticated", False)
+        and getattr(current_user, "active", False)
+        and is_admin(current_user)
+        and not is_desktop_mode()
     )
     return render_template(
         PROFILE_HTML,
@@ -565,11 +568,18 @@ def mcp_consent():
     su perfil; no hay edición para otros usuarios ni edición masiva. El campo se
     toma exclusivamente del formulario de autogestión (nunca de un payload MCP)
     y el cambio queda auditado con titular, actor, fecha y valor anterior/nuevo.
+
+    La autoaprobación MCP es una capacidad de Cloud: Desktop opera por diseño
+    con un único usuario y no soporta MCP, por lo que el endpoint se deniega en
+    ese modo aunque el payload esté bien formado.
     """
     from cacao_accounting.approval_policy import is_admin
     from cacao_accounting.audit_trail_service import log_consent_change
     from cacao_accounting.auth.forms import McpConsentForm
+    from cacao_accounting.runtime_mode import is_desktop_mode
 
+    if is_desktop_mode():
+        abort(403)
     if not getattr(current_user, "active", False) or not is_admin(current_user):
         abort(403)
 
