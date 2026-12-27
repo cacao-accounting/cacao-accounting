@@ -617,6 +617,7 @@ def create_document_relation(
     rate: Any = None,
     amount: Any = None,
     relation_type: str | None = None,
+    metadata_json: str | None = None,
 ) -> DocumentRelation:
     """Crea una relacion entre líneas validando parcialidad y compania.
 
@@ -682,6 +683,7 @@ def create_document_relation(
         rate=quantize_scale(decimal_or_zero(rate), 8),
         amount=quantize_scale(decimal_or_zero(amount), 8),
         relation_type=relation_type or flow.relation_type,
+        metadata_json=metadata_json,
         status="active",
     )
     save_relation(relation)

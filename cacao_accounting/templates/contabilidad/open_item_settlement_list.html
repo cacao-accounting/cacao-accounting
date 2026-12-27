@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block contenido %}
+<nav aria-label="{{ _('Ruta de navegación') }}">
+  <ol class="breadcrumb lh-sm">
+    <li class="breadcrumb-item"><a href="{{ url_for('cacao_app.pagina_inicio') }}" class="link-dark">{{ _("Inicio") }}</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ page_heading }}</li>
+  </ol>
+</nav>
+
+<div class="ca-card mb-3">
+  <div class="ca-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <h5 class="ca-card-title mb-0">{{ page_heading }}</h5>
+    <a class="btn btn-primary btn-sm" href="{{ new_url }}">{{ _("Nueva conciliación") }}</a>
+  </div>
+  <div class="p-3">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label mb-0 w-100">{{ _("Compañía") }}
+          <select class="form-select form-select-sm" name="company" data-submit-on-change>
+            <option value="">{{ _("Todas") }}</option>
+            {% for row in companies %}<option value="{{ row.code }}" {% if row.code == selected_company %}selected{% endif %}>{{ row.code }} · {{ row.name }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label mb-0 w-100">{{ _("Tercero") }}
+          <select class="form-select form-select-sm" name="party_id">
+            <option value="">{{ _("Todos") }}</option>
+            {% for party_id, label in party_choices %}<option value="{{ party_id }}" {% if party_id == selected_party_id %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label mb-0 w-100">{{ _("Estado") }}
+          <select class="form-select form-select-sm" name="estado">
+            <option value="">{{ _("Todos") }}</option>
+            <option value="draft" {% if estado_filtro == 'draft' %}selected{% endif %}>{{ _("Borrador") }}</option>
+            <option value="reconciled" {% if estado_filtro == 'reconciled' %}selected{% endif %}>{{ _("Conciliada") }}</option>
+            <option value="cancelled" {% if estado_filtro == 'cancelled' %}selected{% endif %}>{{ _("Revertida") }}</option>
+          </select>
+        </label>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label mb-0 w-100">{{ _("Buscar") }}
+          <input class="form-control form-control-sm" type="text" name="search" value="{{ request.args.get('search', '') }}" placeholder="{{ _('Número o identificador') }}">
+        </label>
+      </div>
+      <div class="col-md-1"><button class="btn btn-sm btn-outline-primary w-100" type="submit">{{ _("Filtrar") }}</button></div>
+      {% for key in ('source_module',) if request.args.get(key) %}
+      <input type="hidden" name="{{ key }}" value="{{ request.args.get(key) }}">
+      {% endfor %}
+    </form>
+  </div>
+</div>
+
+<div class="ca-card">
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <caption class="visually-hidden">{{ _("Conciliaciones de partidas abiertas") }}</caption>
+      <thead><tr>
+        <th>{{ _("Número") }}</th><th>{{ _("Compañía") }}</th><th>{{ _("Tercero") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Estado") }}</th><th class="text-end">{{ _("Monto") }}</th><th>{{ _("Módulo") }}</th>
+      </tr></thead>
+      <tbody>
+      {% for recon in consulta.items %}
+        {% set derived_status = settlement_status(recon.id) %}
+        {% set marker = markers.get(recon.id|string) %}
+        <tr>
+          <td><a href="{{ detail_url.replace('__identifier__', recon.id) }}?source_module={{ source_module }}">{{ recon.document_no or recon.id }}</a></td>
+          <td>{{ recon.company }}</td>
+          <td>{{ parties.get(recon.party_id|string).name if parties.get(recon.party_id|string) else '' }}</td>
+          <td>{{ recon.recon_date }}</td>
+          <td><span class="badge text-bg-{% if derived_status == 'reconciled' %}success{% elif derived_status == 'cancelled' %}secondary{% else %}warning{% endif %}">{{ _("Conciliada") if derived_status == 'reconciled' else _("Revertida") if derived_status == 'cancelled' else _("Borrador") }}</span></td>
+          <td class="text-end">{{ marker.allocated_amount if marker else '' }} {{ marker.currency if marker else '' }}</td>
+          <td>{{ marker.source_id if marker else '' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="text-muted">{{ _("Sin conciliaciones registradas para los filtros seleccionados.") }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if consulta.pages > 1 %}
+  <div class="p-3 d-flex justify-content-between">
+    <a class="btn btn-sm btn-outline-secondary {% if not consulta.has_prev %}disabled{% endif %}" href="{{ url_for(request.endpoint, page=consulta.prev_num, source_module=source_module, company=selected_company, party_id=request.args.get('party_id', ''), estado=estado_filtro, search=request.args.get('search', '')) }}">{{ _("Anterior") }}</a>
+    <span class="small text-muted">{{ _("Página %(page)s de %(pages)s", page=consulta.page, pages=consulta.pages) }}</span>
+    <a class="btn btn-sm btn-outline-secondary {% if not consulta.has_next %}disabled{% endif %}" href="{{ url_for(request.endpoint, page=consulta.next_num, source_module=source_module, company=selected_company, party_id=request.args.get('party_id', ''), estado=estado_filtro, search=request.args.get('search', '')) }}">{{ _("Siguiente") }}</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

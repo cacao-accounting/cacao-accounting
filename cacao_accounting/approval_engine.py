@@ -55,7 +55,7 @@ _SALES_POSTED_SUBMIT_DOCTYPES = frozenset({"sales_invoice", "sales_return", "sal
 _PURCHASE_POSTED_SUBMIT_DOCTYPES = frozenset({"purchase_invoice", "purchase_credit_note", "purchase_debit_note"})
 _STOCK_PAYMENT_SUBMIT_DOCTYPES = frozenset({"purchase_receipt", "payment_entry", "stock_entry", "import_landed_cost"})
 APPROVAL_SUBMIT_DOCTYPES = (
-    frozenset({"journal_entry", "sales_order", "delivery_note"})
+    frozenset({"journal_entry", "sales_order", "delivery_note", "arap_settlement"})
     | _DRAFT_SUBMIT_DOCTYPES
     | _SALES_POSTED_SUBMIT_DOCTYPES
     | _PURCHASE_POSTED_SUBMIT_DOCTYPES
@@ -94,6 +94,7 @@ _POSTED_CANCEL_DOCTYPES = frozenset(
         "purchase_credit_note",
         "purchase_debit_note",
         "import_landed_cost",
+        "arap_settlement",
     }
 )
 
@@ -165,6 +166,10 @@ def _cancel_posted_document(
     target_type = getattr(document, "document_type", None) or doctype
     revert_relations_for_target(target_type, document.id)
     refresh_source_caches_for_target(target_type, document.id)
+    if getattr(document, "is_monetary_adjustment", False):
+        from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+        refresh_monetary_note_invoices(document)
     _refresh_reversal_cache(document, target_type)
 
 
@@ -414,11 +419,24 @@ class ApprovalEngine:
         doctype = getattr(document, "document_type", None) or getattr(document, "__tablename__", "") or ""
         if doctype == "comprobante_contable":
             return "journal_entry"
+        if doctype == "reconciliation" and getattr(document, "recon_type", None) in {"AR", "AP"}:
+            return "arap_settlement"
         return normalize_doctype(str(doctype))
 
     @staticmethod
     def get_document_amount(document: Any) -> Decimal:
         """Resuelve el monto total de cualquier documento."""
+        if ApprovalEngine._resolve_doctype(document) == "arap_settlement":
+            from cacao_accounting.database import ReconciliationItem
+
+            amount = database.session.execute(
+                select(database.func.coalesce(database.func.sum(ReconciliationItem.allocated_amount), 0)).where(
+                    ReconciliationItem.reconciliation_id == document.id,
+                    ReconciliationItem.reference_type.in_(("arap_open_item", "payment_unapplication_request")),
+                    ReconciliationItem.direction == "debit",
+                )
+            ).scalar_one()
+            return Decimal(str(amount or 0))
         for field in ["grand_total", "total_amount", "total", "paid_amount", "received_amount"]:
             val = getattr(document, field, None)
             if val is not None:
@@ -564,7 +582,7 @@ class ApprovalEngine:
         if not cls.is_enabled(company_id) and req is None:
             return True
 
-        spec_module = approval_policy.document_module(cls._resolve_doctype(document))
+        spec_module = approval_policy.document_module(cls._resolve_doctype(document), document)
         if not approval_policy.authorized(user, company_id, spec_module, cache=authorization_cache):
             return False
         policy = cls._independent_policy(document, req)
@@ -723,6 +741,8 @@ class ApprovalEngine:
             return
         if doctype not in {"sales_invoice", "sales_return", "sales_credit_note", "sales_debit_note"}:
             return
+        if getattr(document, "is_monetary_adjustment", False):
+            return
         from cacao_accounting.ventas import (
             _validate_invoice_prices_against_source,
             _validate_reversal_of,
@@ -758,6 +778,8 @@ class ApprovalEngine:
     @staticmethod
     def _validate_purchase_submission(document: Any) -> None:
         """Validate purchase invoice receipt, supplier, and duplicate rules."""
+        if getattr(document, "is_monetary_adjustment", False):
+            return
         from cacao_accounting.compras import (
             _validate_duplicate_supplier_invoice,
             _validate_invoice_requires_supplier_link,
@@ -795,6 +817,13 @@ class ApprovalEngine:
     @staticmethod
     def _validate_final_submission(doctype: str, document: Any) -> None:
         """Repeat common document prerequisites immediately before submit."""
+        if doctype == "arap_settlement":
+            return
+        if getattr(document, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+
+            validate_monetary_note_for_submission(document)
+            return
         from cacao_accounting.document_flow.validation import validate_submit_prerequisites
         from cacao_accounting.database import (
             DeliveryNoteItem,
@@ -993,6 +1022,10 @@ class ApprovalEngine:
         )
         if not company_id or not cls.is_enabled(company_id):
             return None
+        if base_doctype == "arap_settlement":
+            from cacao_accounting.contabilidad.arap_settlement_service import _reversible_selection_rows
+
+            _reversible_selection_rows(str(document.id))
         amount = cls.get_document_amount(document)
         req = database.session.execute(
             select(ApprovalRequest)
@@ -1226,6 +1259,12 @@ class ApprovalEngine:
             submit_journal(document.id, commit=False, user_id=str(user.id))
             return
 
+        if doctype == "arap_settlement":
+            from cacao_accounting.contabilidad.arap_settlement_service import post_open_item_settlement
+
+            post_open_item_settlement(str(document.id), actor_id=str(user.id))
+            return
+
         if doctype in _DRAFT_SUBMIT_DOCTYPES:
             document.docstatus = 1
             log_submit(document)
@@ -1307,6 +1346,21 @@ class ApprovalEngine:
                 cancellation_date=cancellation_date,
                 requested_at=requested_at,
                 commit=False,
+            )
+            return
+        if doctype == "arap_settlement":
+            from cacao_accounting.contabilidad.arap_settlement_service import cancel_open_item_settlement
+
+            cancellation_date = cancellation_date or document.recon_date
+            if isinstance(cancellation_date, str):
+                from cacao_accounting.document_identifiers import parse_posting_date
+
+                cancellation_date = parse_posting_date(cancellation_date)
+            cancel_open_item_settlement(
+                str(document.id),
+                actor_id=str(user.id),
+                reason=reason or "",
+                cancellation_date=cancellation_date,
             )
             return
         if doctype in _RELATION_ONLY_CANCEL_DOCTYPES:
@@ -1524,7 +1578,7 @@ def assert_execution_authorized(document: Any, actor_id: str | None = None, *, a
         return
     user = database.session.get(User, actor) if actor else None
     try:
-        module = approval_policy.document_module(ApprovalEngine._resolve_doctype(document))
+        module = approval_policy.document_module(ApprovalEngine._resolve_doctype(document), document)
     except KeyError as exc:
         raise ValueError(_("La operación requiere un módulo y un usuario autorizados.")) from exc
     if not user or not approval_policy.authorized(user, str(company or ""), module, action):

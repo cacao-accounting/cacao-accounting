@@ -1759,6 +1759,7 @@ def api_document_flow_payment_reconciliation_candidates():
             party_type=party_type,
             party_id=party_id,
             currency=currency,
+            include_monetary_notes=(request.args.get("include_notes") or "").lower() in {"1", "true", "yes", "on"},
         )
     except DocumentFlowError as exc:
         abort(exc.status_code)

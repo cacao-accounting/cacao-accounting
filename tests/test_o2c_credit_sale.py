@@ -527,6 +527,27 @@ def test_reversion_interperiodo_conserva_corte_aging_y_subledger(request, enviro
         )
 
 
+@pytest.mark.parametrize("party_type", ["customer", "supplier"])
+def test_anulacion_factura_sin_aplicaciones_conserva_ledger(entorno_contable_aislado, monkeypatch, party_type):
+    """Una factura sin operaciones posteriores puede anularse con controles activos."""
+    app = entorno_contable_aislado.app
+    create_invoice = _post_credit_invoice if party_type == "customer" else _post_credit_purchase_invoice
+    model = SalesInvoice if party_type == "customer" else PurchaseInvoice
+    document_type = "sales_invoice" if party_type == "customer" else "purchase_invoice"
+    invoice_id, _, actor_id, actor_name = create_invoice(app)
+    with app.app_context():
+        invoice = database.session.get(model, invoice_id)
+        original = database.session.scalars(select(GLEntry).filter_by(voucher_id=invoice_id, is_reversal=False)).all()
+        assert original
+        monkeypatch.setitem(app.config, "INTERNAL_CONTROLS_ENFORCE", True)
+        with audit_actor(actor_id, actor_name), approved_execution(invoice, actor_id):
+            cancel_document(invoice, reason="Factura registrada por error", actor_user_id=actor_id)
+        database.session.commit()
+        assert invoice.docstatus == 2
+        assert ARAPLedgerEntry.document_balance(document_type, invoice_id) == 0
+        assert database.session.scalars(select(GLEntry).filter_by(voucher_id=invoice_id, is_reversal=True)).all()
+
+
 def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_contable, monkeypatch):
     """La nota de entrega vinculada conserva su propia fecha de anulación."""
     with entorno_contable.app.app_context():
@@ -569,6 +590,7 @@ def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_c
         )
         monkeypatch.setattr(sales_services, "_restore_reservation_for_delivery_note", lambda document: None)
         monkeypatch.setattr(sales_services, "log_cancel", lambda document: None)
+        monkeypatch.setitem(entorno_contable.app.config, "INTERNAL_CONTROLS_ENFORCE", True)
 
         with entorno_contable.app.test_request_context():
             _cancel_linked_delivery_note(
@@ -582,6 +604,10 @@ def test_anular_factura_usa_fecha_de_contabilizacion_de_nota_vinculada(entorno_c
         cancelled_document, cancellation_kwargs = cancellation_calls[0]
         assert cancelled_document.id == delivery_note.id
         assert cancellation_kwargs["cancellation_date"] == delivery_date
+        relation = database.session.execute(
+            select(DocumentRelation).filter_by(target_id=invoice.id, relation_type="invoice_delivery_note")
+        ).scalar_one()
+        assert relation.status == "reverted"
 
 
 def test_reembolso_de_nota_credito_anulado_restaura_saldo_abierto(entorno_contable):

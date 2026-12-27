@@ -37,7 +37,29 @@ describe("dashboard", function () {
     delete globalThis.document;
     delete globalThis.fetch;
     delete globalThis.dashboard;
+    delete globalThis.dashboardConfig;
     delete globalThis.Chart;
+  });
+
+  it("selects the current open period or the latest open period", function () {
+    globalThis.dashboardConfig = {
+      initialCompany: "COMP",
+      today: "2026-06-15",
+      companies: [{ code: "COMP" }],
+      periods: [
+        { id: "future", entity: "COMP", start: "2027-01-01", end: "2027-12-31", open: true },
+        { id: "current", entity: "COMP", start: "2026-01-01", end: "2026-12-31", open: true },
+        { id: "other", entity: "OTHER", start: "2026-01-01", end: "2026-12-31", open: true },
+      ],
+    };
+    const dashboard = loadDashboard(() => new Promise(() => {}));
+    dashboard.init();
+    assert.strictEqual(dashboard.filters.period, "current");
+
+    globalThis.dashboardConfig.today = "2028-01-01";
+    const fallback = loadDashboard(() => new Promise(() => {}));
+    fallback.init();
+    assert.strictEqual(fallback.filters.period, "future");
   });
 
   it("keeps loading while a newer filter request is pending", async function () {

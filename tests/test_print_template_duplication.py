@@ -5,14 +5,18 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
 from sqlalchemy import select
 
-from cacao_accounting.database import Roles, RolesUser, User, UserCompanyAccess, database
+from cacao_accounting.database import Roles, RolesUser, SalesInvoice, User, UserCompanyAccess, database
+from cacao_accounting.printing.context import build_sales_invoice_print_context
 from cacao_accounting.printing.models import PrintTemplate
+from cacao_accounting.printing.registry import PRINTABLE_DOCUMENTS
 
 
 @pytest.fixture
@@ -47,7 +51,12 @@ def plantillas(app):
             document_type="sales_invoice",
             code=f"BASE-{sufijo}",
             name="Plantilla base",
-            template_body="<p>Documento</p>",
+            template_body=(
+                "<p>{{ invoice.print_customer_name }} "
+                "{{ invoice.print_customer_nit }}</p>"
+                "<p>{{ (invoice.get('grand_total', 0) - "
+                "invoice.get('outstanding_amount', 0)) | money(invoice.currency) }}</p>"
+            ),
             paper_size="letter",
             orientation="portrait",
             status="draft",
@@ -146,3 +155,44 @@ def test_crear_con_codigo_repetido_es_error_controlado(app, plantillas):
             .all()
         )
     assert count_after == count_before == 1
+
+
+def test_contexto_real_de_factura_venta_expone_campos_de_impresion(app):
+    """Los formatos de venta reciben los campos opcionales de nombre y NIT impresos."""
+    suffix = uuid4().hex[:8].upper()
+    with app.app_context():
+        invoice = SalesInvoice(
+            company="cacao",
+            document_no=f"PRINT-{suffix}",
+            document_type="sales_invoice",
+            posting_date=date(2026, 5, 26),
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            docstatus=0,
+            grand_total=Decimal("1150"),
+            outstanding_amount=Decimal("650"),
+            print_customer_name="Cliente para impresión",
+            print_customer_nit="J0310099999999",
+        )
+        database.session.add(invoice)
+        database.session.commit()
+        invoice_id = str(invoice.id)
+
+        try:
+            context = build_sales_invoice_print_context(invoice_id, user=None, company_code="cacao")
+            invoice_context = context["invoice"]
+            schema_fields = PRINTABLE_DOCUMENTS["sales_invoice"]["schema"]["invoice"]
+
+            assert invoice_context["print_customer_name"] == "Cliente para impresión"
+            assert invoice_context["print_customer_nit"] == "J0310099999999"
+            assert invoice_context["grand_total"] == Decimal("1150")
+            assert invoice_context["outstanding_amount"] == Decimal("650")
+            assert "print_customer_name" in schema_fields
+            assert "print_customer_nit" in schema_fields
+            assert "outstanding_amount" in schema_fields
+        finally:
+            stored_invoice = database.session.get(SalesInvoice, invoice_id)
+            if stored_invoice is not None:
+                database.session.delete(stored_invoice)
+                database.session.commit()

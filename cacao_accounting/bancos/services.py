@@ -111,7 +111,6 @@ from cacao_accounting.list_filters import apply_list_filters, apply_period_filte
 from cacao_accounting.ledger_queries import primary_ledger_id
 
 
-from cacao_accounting.audit_trail_service import log_create
 from cacao_accounting.database.utc import utcnow
 
 LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
@@ -798,6 +797,7 @@ def create_petty_cash_account(
     is_default: bool = False,
     is_active: bool = True,
     notes: str | None = None,
+    _commit: bool = True,
 ) -> PettyCashAccount:
     """Crea una caja chica validando cuenta contable y responsable."""
     if not name.strip():
@@ -833,7 +833,10 @@ def create_petty_cash_account(
         notes=notes,
     )
     database.session.add(registro)
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
     return registro
 
 
@@ -925,46 +928,51 @@ def _require_petty_cash_handover_count(petty_cash: PettyCashAccount) -> None:
         )
 
 
-def update_petty_cash_account(
-    petty_cash: PettyCashAccount,
-    *,
-    name: str | None = None,
-    account_id: str | None = None,
-    currency: str | None = None,
-    custodian_id: str | None = None,
-    float_amount: Decimal | None = None,
-    overdraft_limit: Decimal | None = None,
-    notes: str | None = None,
-    actor_id: str | None = None,
-) -> PettyCashAccount:
-    """Actualiza los campos editables de una caja chica."""
-    _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
-    account = (
-        _validate_petty_cash_account(petty_cash.company, account_id)
-        if account_id
-        else database.session.get(Accounts, petty_cash.account_id)
-    )
+def _resolve_petty_cash_edit_account(petty_cash: PettyCashAccount, account_id: str | None) -> Accounts | None:
+    """Resuelve y valida la cuenta contable editada de la caja chica."""
     if account_id:
-        assert account is not None
+        return _validate_petty_cash_account(petty_cash.company, account_id)
+    return database.session.get(Accounts, petty_cash.account_id)
 
-    normalized_name = _validate_petty_cash_name(petty_cash, name)
-    _validate_petty_cash_edit_amounts(float_amount, overdraft_limit)
 
-    validated_currency = None
-    if account is not None:
-        validated_currency = _validate_petty_cash_currency(
-            petty_cash.company,
-            currency or petty_cash.currency,
-            account,
-        )
-    elif currency is not None:
-        raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
+def _validate_petty_cash_edit_currency(
+    petty_cash: PettyCashAccount, account: Accounts | None, currency: str | None
+) -> str | None:
+    """Valida la moneda resultante de la edición."""
+    if account is None:
+        if currency is not None:
+            raise ValueError(_("La caja chica no tiene una cuenta contable valida."))
+        return None
+    return _validate_petty_cash_currency(
+        petty_cash.company,
+        currency or petty_cash.currency,
+        account,
+    )
 
+
+def _validate_petty_cash_custodian_change(petty_cash: PettyCashAccount, custodian_id: str | None) -> str | None:
+    """Valida un cambio de custodio y devuelve el custodio anterior."""
     previous_custodian = petty_cash.custodian_id
     if custodian_id is not None and custodian_id != previous_custodian:
         _validate_petty_cash_custodian(custodian_id)
         _require_petty_cash_handover_count(petty_cash)
+    return previous_custodian
 
+
+def _apply_petty_cash_edit_fields(
+    petty_cash: PettyCashAccount,
+    *,
+    normalized_name: str | None,
+    account_id: str | None,
+    float_amount: Decimal | None,
+    overdraft_limit: Decimal | None,
+    currency: str | None,
+    validated_currency: str | None,
+    custodian_id: str | None,
+    notes: str | None,
+    actor_id: str | None,
+) -> None:
+    """Aplica los campos validados al fondo."""
     if normalized_name is not None:
         petty_cash.name = normalized_name
     if account_id:
@@ -982,33 +990,82 @@ def update_petty_cash_account(
         petty_cash.notes = notes
     if actor_id:
         petty_cash.modified_by = actor_id
-    if petty_cash.custodian_id != previous_custodian:
-        from cacao_accounting.audit_trail_service import log_update
 
-        log_update(
-            petty_cash,
-            before={"custodian_id": previous_custodian},
-            after={"custodian_id": petty_cash.custodian_id},
-            comment=_("Cambio de custodio con arqueo aprobado."),
-        )
 
+def _audit_petty_cash_custodian_change(petty_cash: PettyCashAccount, previous_custodian: str | None) -> None:
+    """Registra el cambio de custodio con el arqueo aprobado."""
+    if petty_cash.custodian_id == previous_custodian:
+        return
+    from cacao_accounting.audit_trail_service import log_update
+
+    log_update(
+        petty_cash,
+        before={"custodian_id": previous_custodian},
+        after={"custodian_id": petty_cash.custodian_id},
+        comment=_("Cambio de custodio con arqueo aprobado."),
+    )
+
+
+def _flush_petty_cash_edit(petty_cash: PettyCashAccount, *, _commit: bool) -> None:
+    """Persistir el fondo y traducir el conflicto de nombre."""
     try:
         database.session.flush()
-        database.session.commit()
+        if _commit:
+            database.session.commit()
     except IntegrityError as exc:
-        database.session.rollback()
+        if _commit:
+            database.session.rollback()
         if _is_petty_cash_name_conflict(exc):
             raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO)) from exc
         raise
+
+
+def update_petty_cash_account(
+    petty_cash: PettyCashAccount,
+    *,
+    name: str | None = None,
+    account_id: str | None = None,
+    currency: str | None = None,
+    custodian_id: str | None = None,
+    float_amount: Decimal | None = None,
+    overdraft_limit: Decimal | None = None,
+    notes: str | None = None,
+    actor_id: str | None = None,
+    _commit: bool = True,
+) -> PettyCashAccount:
+    """Actualiza los campos editables de una caja chica."""
+    _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
+    account = _resolve_petty_cash_edit_account(petty_cash, account_id)
+    normalized_name = _validate_petty_cash_name(petty_cash, name)
+    _validate_petty_cash_edit_amounts(float_amount, overdraft_limit)
+    validated_currency = _validate_petty_cash_edit_currency(petty_cash, account, currency)
+    previous_custodian = _validate_petty_cash_custodian_change(petty_cash, custodian_id)
+    _apply_petty_cash_edit_fields(
+        petty_cash,
+        normalized_name=normalized_name,
+        account_id=account_id,
+        float_amount=float_amount,
+        overdraft_limit=overdraft_limit,
+        currency=currency,
+        validated_currency=validated_currency,
+        custodian_id=custodian_id,
+        notes=notes,
+        actor_id=actor_id,
+    )
+    _audit_petty_cash_custodian_change(petty_cash, previous_custodian)
+    _flush_petty_cash_edit(petty_cash, _commit=_commit)
     return petty_cash
 
 
-def set_petty_cash_default(petty_cash: PettyCashAccount) -> None:
+def set_petty_cash_default(petty_cash: PettyCashAccount, *, _commit: bool = True) -> None:
     """Marca una caja chica como predeterminada (unica por compania)."""
     lock_default_scope("petty_cash_account", petty_cash.company)
     _clear_default_petty_cash(petty_cash.company)
     petty_cash.is_default = True
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
 
 
 def _clear_default_petty_cash(company: str) -> None:
@@ -1025,10 +1082,13 @@ def _clear_default_petty_cash(company: str) -> None:
     database.session.flush()
 
 
-def toggle_petty_cash_active(petty_cash: PettyCashAccount) -> None:
+def toggle_petty_cash_active(petty_cash: PettyCashAccount, *, _commit: bool = True) -> None:
     """Alterna el estado activo/inactivo sin borrar vales ni su historial."""
     petty_cash.is_active = not petty_cash.is_active
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
 
 
 def create_default_petty_cash(company: str, custodian_id: str | None = None) -> PettyCashAccount | None:
@@ -4122,6 +4182,8 @@ def _warn_duplicate_payment(payment):
     amount = payment.paid_amount if is_outflow else payment.received_amount
     if not amount or amount <= 0:
         return
+    from flask import has_request_context
+
     window_start = (payment.posting_date or date.today()) - timedelta(days=3)
     window_end = (payment.posting_date or date.today()) + timedelta(days=3)
     matches = (
@@ -4141,7 +4203,7 @@ def _warn_duplicate_payment(payment):
         .scalars()
         .all()
     )
-    if matches:
+    if matches and has_request_context():
         flash(
             "Ya existe un pago similar ({0}) al mismo proveedor/cliente en las ultimas dias. "
             "Verifique que no sea un pago duplicado.".format(matches[0].document_no or matches[0].id),
@@ -5317,65 +5379,53 @@ def _finalize_and_commit_payment(
     payload: PaymentPayload,
     amount: Decimal,
 ) -> Any:
-    """Validate references, persist fiscal snapshot, log, and commit."""
-    from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
+    """Compatibilidad web: finaliza, confirma y redirige el pago.
 
-    record_initial_payment_external_reference(
-        payment=payment,
-        external_reference=payload.get("external_reference") or "",
-        actor_id=str(current_user.id) if current_user.is_authenticated else None,
-    )
-    ref_totals = _save_payment_references(
-        payment,
-        payload.get("lines") or [],
-        allow_order_references=bool(payload.get("advance_mode")),
-    )
-    from cacao_accounting.document_flow.payment import mark_payment_as_advance_if_unallocated
-    from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
+    Conserva el contrato usado por consumidores y pruebas previas del flujo
+    web; la lógica transaccional vive en ``collection_service``.
+    """
+    from cacao_accounting.bancos.collection_service import _finalize_payment
 
-    payment.unallocated_amount = compute_payment_unallocated_amount(payment)
-    mark_payment_as_advance_if_unallocated(payment, payment.unallocated_amount)
-    persist_document_fiscal_snapshot(
-        company=str(payment.company or ""),
-        document_type="payment_entry",
-        document_id=payment.id,
-        currency=payment.currency,
-        tax_lines=payload.get("tax_lines"),
-        tax_summary=payload.get("tax_summary"),
-        server_subtotal=ref_totals["payment_amount"],
-        document=payment,
-    )
-    _validate_payment_reference_totals(amount, ref_totals, _payment_withholding_total(payment.id))
-    _warn_duplicate_payment(payment)
-    log_create(payment)
+    actor_id = str(current_user.id) if current_user.is_authenticated else None
+    _finalize_payment(payment, payload, amount, actor_id=actor_id)
     database.session.commit()
     flash(_("Pago registrado correctamente."), "success")
     return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
 
 
 def _create_payment_from_request():
-    """Create a payment from the submitted request payload."""
+    """Create a payment from the submitted request payload via the public service."""
     from werkzeug.exceptions import HTTPException
+
+    from cacao_accounting.bancos.collection_service import CollectionConflictError, create_payment
 
     try:
         payload = _payment_payload_from_request()
-        payment, amount, mode_of_payment = _build_payment_from_payload(payload)
-        payment.payment_type = payment.payment_type or payload.get("payment_type") or "pay"
-        entity_type = _payment_type_to_entity_type(payment.payment_type)
-        naming_series_id, external_counter_id = _resolve_payment_numbering(payload, payment, mode_of_payment)
-        assign_document_identifier(
-            document=payment,
-            entity_type=entity_type,
-            posting_date_raw=payload.get("posting_date"),
-            naming_series_id=naming_series_id,
-            external_counter_id=external_counter_id,
-            external_number=None,
-            external_context=_payment_identifier_context(payment, mode_of_payment),
+        actor_id = str(current_user.id) if current_user.is_authenticated else ""
+        actor_name = str(getattr(current_user, "name", "") or getattr(current_user, "user", "") or actor_id)
+        payment = create_payment(
+            payload,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            authorization="cash",
+            post=False,
         )
-        return _finalize_and_commit_payment(payment, payload, amount)
+        database.session.commit()
+        flash(_("Pago registrado correctamente."), "success")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
     except HTTPException:
         database.session.rollback()
         raise
+    except CollectionConflictError as exc:
+        database.session.rollback()
+        from werkzeug.exceptions import Conflict
+
+        raise Conflict(str(exc)) from exc
+    except PermissionError:
+        database.session.rollback()
+        from flask import abort
+
+        abort(403)
     except (ValueError, ArithmeticError) as exc:
         database.session.rollback()
         flash_error(exc)
@@ -5820,7 +5870,6 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     # antes de validar/persistir para no filtrar validaciones a usuarios sin acceso.
     if not company:
         raise ValueError(_("La compañía es obligatoria."))
-    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
     from cacao_accounting.document_flow.payment import validate_payment_header
 
@@ -6266,3 +6315,93 @@ def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> No
 # El dominio de pagos ejecuta los hooks registrados al cancelar un pago; Bancos
 # aporta la limpieza de conciliaciones y relaciones sin que el core lo importe.
 register_payment_cancellation_hook(_apply_payment_cancellation_hooks)
+
+
+def create_payment(
+    payload,
+    *,
+    actor_id: str,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+    post: bool = False,
+    idempotency_key: str | None = None,
+    destination_account_id: str | None = None,
+    mode_of_payment_code: str | None = None,
+):
+    """Publica el servicio de creación de pagos sin dependencia HTTP."""
+    from cacao_accounting.bancos.collection_service import create_payment as _create_payment
+
+    return _create_payment(
+        payload,
+        actor_id=actor_id,
+        actor_name=actor_name,
+        authorization=authorization,
+        post=post,
+        idempotency_key=idempotency_key,
+        destination_account_id=destination_account_id,
+        mode_of_payment_code=mode_of_payment_code,
+    )
+
+
+def submit_payment(
+    payment: PaymentEntry,
+    *,
+    actor_id: str,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+):
+    """Publica el servicio de posteo de pagos sin dependencia HTTP."""
+    from cacao_accounting.bancos.collection_service import submit_payment as _submit_payment
+
+    return _submit_payment(
+        payment,
+        actor_id=actor_id,
+        actor_name=actor_name,
+        authorization=authorization,
+    )
+
+
+def create_customer_collection(
+    *,
+    company: str,
+    actor_id: str,
+    bank_account_id: str,
+    currency: str,
+    amount,
+    invoice_id: str,
+    reference_no: str | None = None,
+    reference: str | None = None,
+    external_reference: str | None = None,
+    posting_date=None,
+    mode_of_payment: str | None = None,
+    mode_of_payment_code: str | None = None,
+    destination_account_id: str | None = None,
+    remarks: str | None = None,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+    idempotency_key: str | None = None,
+    allocated_amount=None,
+):
+    """Publica el servicio de cobro de facturas sobre cuenta bancaria/caja."""
+    from cacao_accounting.bancos.collection_service import create_customer_collection as _create_collection
+
+    return _create_collection(
+        company=company,
+        actor_id=actor_id,
+        bank_account_id=bank_account_id,
+        currency=currency,
+        amount=amount,
+        invoice_id=invoice_id,
+        reference_no=reference_no,
+        reference=reference,
+        external_reference=external_reference,
+        posting_date=posting_date,
+        mode_of_payment=mode_of_payment,
+        mode_of_payment_code=mode_of_payment_code,
+        destination_account_id=destination_account_id,
+        remarks=remarks,
+        actor_name=actor_name,
+        authorization=authorization,
+        idempotency_key=idempotency_key,
+        allocated_amount=allocated_amount,
+    )

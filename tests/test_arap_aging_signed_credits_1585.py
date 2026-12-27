@@ -261,11 +261,11 @@ def _approve_linked_credit_note(party_type: str, party_id: str, source: SalesInv
     return str(note.id)
 
 
-def _assert_credit_report_row(response, credit_id: str) -> None:
-    """Require the credit amount to appear on the same rendered report row."""
+def _assert_credit_report_row(response, credit_reference: str) -> None:
+    """Require the readable credit reference and amount on the same rendered row."""
     rows = _ReportRows()
     rows.feed(response.get_data(as_text=True))
-    credit_rows = [row for row in rows.rows if credit_id in row]
+    credit_rows = [row for row in rows.rows if credit_reference in row]
     assert len(credit_rows) == 1
     assert "(20.00)" in credit_rows[0]
 
@@ -633,7 +633,8 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
         party_label = f"{party.code} - {party.name}"
         _document(party_type, "100", date(2026, 4, 16))
         credit = _document(party_type, "20", date(2026, 6, 20), options=_DocumentOptions(credit=True))
-        credit_id = str(credit.id)
+        credit.document_no = f"QA01-CN-{uuid4().hex[:8]}"
+        credit_reference = credit.document_no
         database.session.commit()
         admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
         admin_id = str(admin.id)
@@ -648,7 +649,7 @@ def test_aging_http_reports_include_credit_rows(entorno_contable_aislado, monkey
     response = client.get(f"{path}?company=cacao&party_id={party_id}")
 
     assert response.status_code == 200
-    _assert_credit_report_row(response, credit_id)
+    _assert_credit_report_row(response, credit_reference)
     body = response.get_data(as_text=True)
     assert party_label in body
     assert "NIO 100.00" in body
@@ -691,6 +692,50 @@ def test_accounts_payable_http_shows_distinct_readable_party_reference(entorno_c
     assert "PRV001" in rows.rows[1]
     assert party_label in rows.rows[1]
     assert rows.rows[1].count(party_label) == 1
+
+
+def test_accounts_receivable_http_excludes_settled_documents_at_cutoff(entorno_contable_aislado, monkeypatch):
+    """El reporte HTTP excluye solo las partidas cerradas a la fecha consultada."""
+    scenario = entorno_contable_aislado
+    from cacao_accounting.reportes import routes
+
+    with scenario.app.app_context():
+        party_id = _party_id("customer")
+        settled = _document("customer", "100", date(2026, 4, 16))
+        settled.document_no = "CERRADA-2840"
+        opened = _document("customer", "40", date(2026, 4, 16))
+        opened.document_no = "ABIERTA-2840"
+        database.session.add(
+            ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="ar",
+                party_type="customer",
+                party_id=party_id,
+                document_type="sales_invoice",
+                document_id=str(settled.id),
+                document_no=settled.document_no,
+                posting_date=date(2026, 5, 20),
+                event_type="allocation",
+                currency="NIO",
+                document_amount=Decimal("-100"),
+            )
+        )
+        database.session.commit()
+        admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        admin_id, auth_version = str(admin.id), admin.auth_version
+    client = scenario.app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = admin_id
+        session["_auth_version"] = auth_version
+
+    monkeypatch.setattr(routes, "_resolve_as_of_date", lambda _company: date(2026, 5, 19))
+    previous = client.get(f"/reports/accounts-receivable?company=cacao&party_id={party_id}")
+    monkeypatch.setattr(routes, "_resolve_as_of_date", lambda _company: date(2026, 5, 20))
+    current = client.get(f"/reports/accounts-receivable?company=cacao&party_id={party_id}")
+    assert previous.status_code == current.status_code == 200
+    assert "CERRADA-2840" in previous.get_data(as_text=True)
+    assert "CERRADA-2840" not in current.get_data(as_text=True)
+    assert "ABIERTA-2840" in current.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("party_type", ["supplier", "customer"])

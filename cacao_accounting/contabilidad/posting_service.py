@@ -73,6 +73,7 @@ from cacao_accounting.warehouse_accounting import (
 from cacao_accounting.contabilidad.default_accounts import (
     CAPITALIZED_INVENTORY_REFERENCE,
     DefaultAccountError,
+    MONETARY_NOTE_ADJUSTMENT_REFERENCE,
     validate_gl_account_usage,
 )
 from cacao_accounting.contabilidad.journal_constants import JOURNAL_REVERSAL_RETRY_PREFIX
@@ -1339,6 +1340,166 @@ def _create_payable_entry(
     )
 
 
+def _monetary_note_tax_lines(
+    document: Any,
+) -> tuple[list[tuple[Any, Decimal, str]], Decimal]:
+    """Resuelve las líneas fiscales de una nota monetaria y su total."""
+    from cacao_accounting.fiscal_persistence_service import load_document_fiscal_lines
+
+    document_type = str(getattr(document, "document_type", None) or "")
+    persisted = load_document_fiscal_lines(document_type, str(getattr(document, "id", "")))
+    normalized: list[tuple[Any, Decimal, str]] = []
+    tax_total = Decimal("0")
+    for tax_line in persisted:
+        amount = abs(_decimal_value(getattr(tax_line, "amount", None)))
+        if amount <= 0:
+            continue
+        account_id = getattr(tax_line, "account_id", None)
+        if not account_id:
+            raise PostingError(_("Falta la cuenta contable del impuesto de la nota monetaria."))
+        normalized.append((tax_line, amount, str(account_id)))
+        tax_total += -amount if tax_line.tax_type in {"withholding", "deduction"} else amount
+    if normalized:
+        return normalized, tax_total
+    fallback_total = abs(_decimal_value(getattr(document, "tax_total", None)))
+    if fallback_total <= 0:
+        return [], Decimal("0")
+    raise PostingError(_("La nota monetaria no conserva su detalle fiscal."))
+
+
+def _monetary_note_party_account(document: Any, company: str, sales_note: bool) -> str:
+    """Resuelve la cuenta de cartera o proveedor para la nota monetaria."""
+    if sales_note:
+        return _require_account(
+            _resolve_party_account_id(document.customer_id, company, receivable=True),
+            "No existe cuenta por cobrar configurada para el cliente.",
+        )
+    return _require_account(
+        _resolve_party_account_id(document.supplier_id, company, receivable=False),
+        "No existe cuenta por pagar configurada para el proveedor.",
+    )
+
+
+def _append_monetary_note_context_entries(
+    entries: list[GLEntry],
+    context: LedgerContext,
+    *,
+    document: Any,
+    sales_note: bool,
+    credit_note: bool,
+    total: Decimal,
+    base_amount: Decimal,
+    tax_lines: list[tuple[Any, Decimal, str]],
+    discount_account_id: str,
+    party_account_id: str,
+) -> None:
+    """Agrega las líneas GL de una nota monetaria para un libro."""
+    if sales_note:
+        entries.append(
+            _create_receivable_entry(
+                context=context,
+                receivable_account_id=party_account_id,
+                amount=-total if credit_note else total,
+                party_id=document.customer_id,
+            )
+        )
+        discount_debit = base_amount if credit_note else Decimal("0")
+        discount_credit = Decimal("0") if credit_note else base_amount
+        tax_debit = credit_note
+    else:
+        entries.append(
+            _create_payable_entry(
+                context=context,
+                payable_account_id=party_account_id,
+                amount=-total if credit_note else total,
+                party_id=document.supplier_id,
+            )
+        )
+        discount_debit = Decimal("0") if credit_note else base_amount
+        discount_credit = base_amount if credit_note else Decimal("0")
+        tax_debit = not credit_note
+    if base_amount:
+        entries.append(
+            _create_gl_entry(
+                context=context,
+                params=GLEntryParams(
+                    account_id=discount_account_id,
+                    debit=discount_debit,
+                    credit=discount_credit,
+                    reference_type=MONETARY_NOTE_ADJUSTMENT_REFERENCE,
+                    entry_remarks=_("Descuento sobre ventas") if sales_note else _("Descuento sobre compras"),
+                ),
+            )
+        )
+    _append_monetary_note_tax_entries(entries, context, tax_lines=tax_lines, tax_debit=tax_debit)
+
+
+def _append_monetary_note_tax_entries(
+    entries: list[GLEntry],
+    context: LedgerContext,
+    *,
+    tax_lines: list[tuple[Any, Decimal, str]],
+    tax_debit: bool,
+) -> None:
+    """Agrega las entradas GL de impuestos de la nota monetaria."""
+    for tax_line, amount, account_id in tax_lines:
+        debit_tax = not tax_debit if getattr(tax_line, "tax_type", None) in {"withholding", "deduction"} else tax_debit
+        entries.append(
+            _create_gl_entry(
+                context=context,
+                params=GLEntryParams(
+                    account_id=account_id,
+                    debit=amount if debit_tax else Decimal("0"),
+                    credit=Decimal("0") if debit_tax else amount,
+                    entry_remarks=_("Impuesto de nota monetaria"),
+                ),
+            )
+        )
+
+
+def _post_monetary_note(document: Any, ledger_code: str | None = None) -> list[GLEntry]:
+    """Contabiliza una nota monetaria contra la cuenta de descuento y el mayor."""
+    from cacao_accounting.monetary_notes import default_discount_account_id, is_credit_note, is_sales_note
+
+    company = _company_for(document)
+    document_type = str(getattr(document, "document_type", None) or "")
+    sales_note = is_sales_note(document_type)
+    credit_note = is_credit_note(document_type)
+    total = abs(_decimal_value(getattr(document, "grand_total", None)))
+    if total <= 0:
+        raise PostingError(_("La nota monetaria debe tener un monto mayor que cero."))
+    discount_account_id = _require_account(
+        getattr(document, "adjustment_account_id", None) or default_discount_account_id(company, document_type),
+        _("Falta la cuenta de descuento configurada para la compañía."),
+    )
+    tax_lines, tax_total = _monetary_note_tax_lines(document)
+    base_amount = total - tax_total
+    if base_amount < 0:
+        raise PostingError(_("Los impuestos de la nota superan el monto total del documento."))
+    party_account_id = _monetary_note_party_account(document, company, sales_note)
+    entries: list[GLEntry] = []
+    contexts = _document_contexts(document, ledger_code=ledger_code)
+    for context in contexts:
+        _append_monetary_note_context_entries(
+            entries,
+            context,
+            document=document,
+            sales_note=sales_note,
+            credit_note=credit_note,
+            total=total,
+            base_amount=base_amount,
+            tax_lines=tax_lines,
+            discount_account_id=discount_account_id,
+            party_account_id=party_account_id,
+        )
+    entries = append_book_rounding_entries(entries, contexts, document)
+    result = _add_entries(entries)
+    from cacao_accounting.document_flow.payment import refresh_outstanding_amount_cache
+
+    refresh_outstanding_amount_cache(document)
+    return result
+
+
 def _tax_result_for_document(document: Any, items: Sequence[Any]) -> TaxCalculationResult | None:
     """Lee el resultado fiscal canónico, priorizando el snapshot confirmado."""
     from cacao_accounting.fiscal_resolution_service import calculate_document_fiscal_result
@@ -1452,6 +1613,8 @@ def post_sales_invoice(document: SalesInvoice, ledger_code: str | None = None) -
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar una factura de venta aprobada."))
+    if getattr(document, "is_monetary_adjustment", False):
+        return _post_monetary_note(document, ledger_code=ledger_code)
 
     company = _company_for(document)
     receivable_account_id = _require_account(
@@ -1548,6 +1711,8 @@ def post_purchase_invoice(document: PurchaseInvoice, ledger_code: str | None = N
         raise PostingError(_ERROR_YA_TIENE_ENTRADAS_GL)
     if getattr(document, "docstatus", 0) != 1:
         raise PostingError(_("Solo se puede contabilizar una factura de compra aprobada."))
+    if getattr(document, "is_monetary_adjustment", False):
+        return _post_monetary_note(document, ledger_code=ledger_code)
     if getattr(document, "import_landed_cost_id", None) and getattr(document, "document_type", None) != "purchase_credit_note":
         from cacao_accounting.compras.landed_cost_closure import shipment_is_administratively_closed
 
@@ -1827,43 +1992,42 @@ def _validate_payment_bank_account_ownership(company: str, document: PaymentEntr
             raise PostingError(_("La cuenta bancaria debe pertenecer a la compañía del pago."))
 
 
-def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
-    """Revalidate the selected cash/bank account and its GL before payment posting."""
-    payment_type = str(document.payment_type or "").lower()
-    if payment_type not in {"pay", "receive"}:
-        return
-    currency = str(document.currency or "")
-    mode_of_payment = str(document.mode_of_payment or "").strip().lower()
-    expected_kind = "cash" if mode_of_payment == "cash" else "bank"
-    expected_gl_type = "cash" if expected_kind == "cash" else "bank"
+def _expected_payment_account_kind(mode_of_payment: str) -> str | None:
+    """Resuelve el tipo esperado de cuenta según el modo de pago."""
+    match mode_of_payment:
+        case "cash":
+            return "cash"
+        case "check" | "transfer":
+            return "bank"
+        case _:
+            return None
 
-    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
-    if bank_account is not None:
-        bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
-        account_kind = str(getattr(bank_account, "account_kind", "bank") or "bank").strip().lower()
-        if (
-            not bank_account.is_active
-            or bank_account.company != company
-            or account_kind != expected_kind
-            or not bank_account.currency
-            or bank_account.currency != currency
-            or bank_gl is None
-            or bank_gl.entity != company
-            or bank_gl.account_type != expected_gl_type
-            or not bank_gl.active
-            or not bank_gl.enabled
-            or bank_gl.group
-            or not bank_gl.currency
-            or bank_gl.currency != currency
-        ):
-            raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
-        return
 
-    # Los documentos generados por el motor documental pueden llegar con la
-    # pata GL ya resuelta (cuenta bancaria predeterminada) sin dimensión de
-    # cuenta. Se revalida la cuenta y se exige moneda explícita, sin inferirla.
-    account_id = _resolve_bank_gl_account_id(document, payment_type == "receive")
-    account = database.session.get(Accounts, account_id) if account_id else None
+def _validate_bank_account_treasury(company: str, currency: str, bank_account: BankAccount, expected_kind: str | None) -> None:
+    """Revalidate a bank/cash account dimension and its linked GL account."""
+    bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
+    account_kind = str(getattr(bank_account, "account_kind", "bank") or "bank").strip().lower()
+    expected_gl_type = "cash" if (expected_kind or account_kind) == "cash" else "bank"
+    if (
+        not bank_account.is_active
+        or bank_account.company != company
+        or (expected_kind is not None and account_kind != expected_kind)
+        or not bank_account.currency
+        or bank_account.currency != currency
+        or bank_gl is None
+        or bank_gl.entity != company
+        or bank_gl.account_type != expected_gl_type
+        or not bank_gl.active
+        or not bank_gl.enabled
+        or bank_gl.group
+        or not bank_gl.currency
+        or bank_gl.currency != currency
+    ):
+        raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
+
+
+def _validate_gl_account_treasury(company: str, currency: str, account: Accounts | None, expected_gl_type: str) -> None:
+    """Revalidate an explicit bank/cash GL leg resolved for a document."""
     if (
         account is None
         or account.entity != company
@@ -1875,6 +2039,29 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         or account.currency != currency
     ):
         raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
+
+
+def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
+    """Revalidate the selected cash/bank account and its GL before payment posting."""
+    payment_type = str(document.payment_type or "").lower()
+    if payment_type not in {"pay", "receive"}:
+        return
+    currency = str(document.currency or "")
+    mode_of_payment = str(document.mode_of_payment or "").strip().lower()
+    expected_kind = _expected_payment_account_kind(mode_of_payment)
+    expected_gl_type = "cash" if expected_kind == "cash" else "bank"
+
+    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
+    if bank_account is not None:
+        _validate_bank_account_treasury(company, currency, bank_account, expected_kind)
+        return
+
+    # Los documentos generados por el motor documental pueden llegar con la
+    # pata GL ya resuelta (cuenta bancaria predeterminada) sin dimensión de
+    # cuenta. Se revalida la cuenta y se exige moneda explícita, sin inferirla.
+    account_id = _resolve_bank_gl_account_id(document, payment_type == "receive")
+    account = database.session.get(Accounts, account_id) if account_id else None
+    _validate_gl_account_treasury(company, currency, account, expected_gl_type)
 
 
 def _stock_item_for(line: Any) -> Item:
@@ -6001,6 +6188,9 @@ def _post_document_ar_ap(document: Any, entries: Iterable[GLEntry]) -> None:
         post_journal_ar_ap(document, entries)
     else:
         post_document_ar_ap(document, entries)
+        from cacao_accounting.monetary_notes import post_initial_monetary_allocations
+
+        post_initial_monetary_allocations(document)
 
 
 def submit_document(document: Any, ledger_code: str | None = None) -> list[GLEntry]:
@@ -6420,7 +6610,12 @@ def _create_gl_reversals(
                 is_fiscal_year_closing=entry.is_fiscal_year_closing,
                 reference_type=(
                     entry.reference_type
-                    if entry.reference_type in {ROUNDING_REFERENCE, CAPITALIZED_INVENTORY_REFERENCE}
+                    if entry.reference_type
+                    in {
+                        ROUNDING_REFERENCE,
+                        CAPITALIZED_INVENTORY_REFERENCE,
+                        MONETARY_NOTE_ADJUSTMENT_REFERENCE,
+                    }
                     else None
                 ),
             ),

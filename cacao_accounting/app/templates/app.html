@@ -125,6 +125,7 @@
   globalThis.dashboardConfig = {
     initialCompany: {{ (active_company or (entidades[0].code if entidades else "")) | tojson }},
     periods: {{ dashboard_periods | tojson }},
+    today: {{ dashboard_today | tojson }},
     companies: {{ dashboard_entities | tojson }},
     messages: {
       dashboardLoadError: {{ _("No se pudo cargar el dashboard.") | tojson }},

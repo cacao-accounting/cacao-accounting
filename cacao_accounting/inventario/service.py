@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from decimal import Decimal, InvalidOperation
 from datetime import date
 from typing import Any, Mapping, Sequence
@@ -18,11 +18,13 @@ from cacao_accounting.database import (
     Accounts,
     Batch,
     CostCenter,
+    Currency,
     Entity,
     ImportLandedCost,
     ImportLandedCostItem,
     Item,
     ItemAccount,
+    ItemCategory,
     ItemUOMConversion,
     PurchaseInvoiceItem,
     PurchaseInvoice,
@@ -60,7 +62,7 @@ from cacao_accounting.database import (
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.runtime_mode import is_desktop_mode
 
-from cacao_accounting.decorators import exige_acceso_compania
+from cacao_accounting.master_data_authorization import require_master_action, require_master_company_action
 
 
 from cacao_accounting.i18n import _
@@ -128,7 +130,7 @@ def validate_default_warehouse(warehouse_code: str | None, action: str = "crear"
         raise InventoryServiceError(_("La bodega predeterminada no existe."))
     if not warehouse.is_active:
         raise InventoryServiceError(_("La bodega predeterminada está inactiva."))
-    exige_acceso_compania("inventory", warehouse.company, action)
+    require_master_company_action("inventory", action, [warehouse.company])
 
 
 @dataclass(frozen=True)
@@ -253,6 +255,10 @@ def validate_batch_params(params: BatchParams) -> Item:
 
 def create_batch(params: BatchParams) -> Batch:
     """Crea un lote de inventario validado contra el maestro de items."""
+    from cacao_accounting.audit_trail_service import log_create
+    from cacao_accounting.master_data_authorization import require_master_action
+
+    require_master_action("inventory", "crear")
     validate_batch_params(params)
     batch = Batch(
         item_code=params.item_code,
@@ -274,6 +280,7 @@ def create_batch(params: BatchParams) -> Batch:
             _("El lote '%(batch_no)s' ya existe para el item %(item_code)s.")
             % {"batch_no": batch.batch_no, "item_code": batch.item_code}
         ) from exc
+    log_create(batch)
     return batch
 
 
@@ -378,7 +385,15 @@ def item_qty_in_base_uom(item_code: str | None, quantity: Any, uom: str | None) 
         raise InventoryServiceError(_("La cantidad debe ser finita para calcular la UOM base."))
     if not item_code:
         raise InventoryServiceError(_("La línea requiere un artículo para determinar su UOM base."))
-    item = database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    # Lectura fresca bajo lock compatible con el FK de las líneas: en
+    # PostgreSQL FOR KEY SHARE choca con el SELECT FOR UPDATE de la edicion
+    # del articulo, de modo que el cambio de base y el calculo de cantidades
+    # base quedan serializados (evita lines documentales con semantica de la
+    # base anterior #2832). En SQLite es no-op: el escritor unico cubre el
+    # caso y la revalidacion post-flush de la edicion es la red.
+    item = database.session.execute(
+        select(Item).filter_by(code=item_code).with_for_update(key_share=True).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if item is None or not item.default_uom:
         raise InventoryServiceError(
             _("El artículo %(item_code)s no existe o no tiene UOM base configurada.") % {"item_code": item_code}
@@ -708,16 +723,14 @@ def update_stock_valuation_layer_balances(
 def _inventory_editable_companies() -> set[str] | None:
     """Compañías cuyas filas contables de item puede editar el usuario.
 
-    ``None`` significa sin restricción (administrador o tarea interna sin
-    sesión de usuario): el reemplazo completo conserva su semántica.
+    ``None`` significa sin restricción para el administrador Desktop.
     """
-    try:
-        autenticado = bool(current_user and current_user.is_authenticated)
-    except Exception:  # pragma: no cover - fuera de request context
-        return None
-    if not autenticado:
-        return None
-    permissions = Permisos(modulo=obtener_id_modulo_por_nombre("inventory"), usuario=current_user.id)
+    from cacao_accounting.internal_control_service import current_audit_actor
+
+    actor_id, _ = current_audit_actor()
+    if not actor_id:
+        return set()
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre("inventory"), usuario=actor_id)
     if permissions.administrador and is_desktop_mode():
         return None
     if not permissions.editar:
@@ -741,15 +754,26 @@ def _uom_conversions_changed(item_code: str, rows: list[ItemUOMRow], default_uom
 
 def update_item_with_uoms(
     item_code: str,
-    params: ItemParams,
+    params: ItemParams | Mapping[str, Any],
 ) -> Item:
     """Actualiza un item existente junto con sus conversiones de UOM.
 
-    Reemplaza por completo las conversiones UOM y la configuracion contable.
+    ``ItemParams`` reemplaza las filas editables. Un mapping actualiza solo
+    campos presentes y conserva las conversiones y cuentas omitidas.
     """
-    item = database.session.execute(select(Item).filter_by(code=item_code)).scalar_one_or_none()
+    from cacao_accounting.audit_trail_service import log_update
+
+    require_master_action("inventory", "editar")
+    item = database.session.execute(
+        select(Item).filter_by(code=item_code).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if item is None:
         raise InventoryServiceError(_("El item '%(item_code)s' no existe.") % {"item_code": item_code})
+    partial_fields = set(params) if isinstance(params, Mapping) else None
+    if isinstance(params, Mapping):
+        params = _partial_item_params(item, params)
+    before = _item_audit_snapshot(item)
+    _validate_item_form_fields(params)
     standard_rate = _validated_standard_rate(params.standard_rate)
     if not default_uom_change_allowed(item_code, params.default_uom):
         raise InventoryServiceError(_("No se puede cambiar la UOM base si el item tiene transacciones."))
@@ -759,21 +783,23 @@ def update_item_with_uoms(
     resolved_stock_flag = params.is_stock_item if resolved_item_type != "service" else False
     validate_item_uom_policy(params, item=item)
     validate_item_uom_rows(params.default_uom, resolved_uom_rows)
-    resolved_purchase_uom, resolved_sale_uom = _resolved_operational_uoms(params)
+    base_changed = item.default_uom != params.default_uom
+    if base_changed:
+        _reject_reused_uom_conversions_on_base_change(item, resolved_uom_rows)
+    resolved_purchase_uom, resolved_sale_uom = _resolved_item_operational_uoms(item, params)
     validate_item_operational_uoms(params.default_uom, resolved_purchase_uom, resolved_sale_uom, resolved_uom_rows)
     validate_default_warehouse(params.default_warehouse_id, action="editar")
     _validate_item_dimensions(params)
-    if _item_has_records(item_code) and _controles_de_inventario_cambiaron(item, resolved_stock_flag, params):
-        raise InventoryServiceError(_("No se pueden cambiar los controles de inventario después de usar el item."))
-    if _item_has_records(item_code) and _uom_conversions_changed(item_code, resolved_uom_rows, params.default_uom):
-        raise InventoryServiceError(_("No se pueden cambiar las conversiones de UOM si el item tiene documentos históricos."))
-    validate_item_account_rows(
-        resolved_item_type,
-        resolved_stock_flag,
-        resolved_account_rows,
-        action="editar",
-    )
-    _aplica_campos_item(
+    conversions_changed = _validate_item_update_history(item, params, resolved_stock_flag, resolved_uom_rows, base_changed)
+    update_accounts = partial_fields is None or bool(partial_fields & {"account_rows", "item_type", "is_stock_item"})
+    if update_accounts:
+        validate_item_account_rows(
+            resolved_item_type,
+            resolved_stock_flag,
+            resolved_account_rows,
+            action="editar",
+        )
+    _apply_item_update_fields(
         item,
         params,
         resolved_item_type,
@@ -781,11 +807,92 @@ def update_item_with_uoms(
         standard_rate,
         purchase_uom=resolved_purchase_uom,
         sale_uom=resolved_sale_uom,
+        partial_fields=partial_fields,
     )
     database.session.flush()
-    _reemplaza_conversiones_uom(item, resolved_uom_rows, params.default_uom)
-    _reemplaza_cuentas_contables(item, resolved_account_rows)
+    if partial_fields is None or "uom_rows" in partial_fields or base_changed:
+        _reemplaza_conversiones_uom(item, resolved_uom_rows, params.default_uom)
+    if update_accounts:
+        _reemplaza_cuentas_contables(item, resolved_account_rows)
+    if base_changed or conversions_changed:
+        # El UPDATE del articulo ya se emitio y espera a cualquier escritura
+        # de lineas concurrente (FK FOR KEY SHARE). Si un documento confirmo
+        # uso despues de la comprobacion inicial y antes de este punto, la
+        # revalidacion fresca lo ve y la edicion se descarta completa, en
+        # lugar de reinterpretar ese uso contra la base nueva (#2832).
+        if _item_has_records(item_code):
+            raise InventoryServiceError(
+                _("El artículo registró documentos durante la edición; el cambio de UOM se ha descartado.")
+            )
+    log_update(item, before=before, after=_item_audit_snapshot(item))
     return item
+
+
+def _validate_item_update_history(
+    item: Item, params: ItemParams, stock_flag: bool, uom_rows: list[ItemUOMRow], base_changed: bool
+) -> bool:
+    """Rechaza cambios incompatibles con el uso histórico del artículo."""
+    records_before = _item_has_records(item.code)
+    if base_changed and records_before:
+        raise InventoryServiceError(
+            _("El artículo registró documentos durante la edición; el cambio de UOM se ha descartado.")
+        )
+    if records_before and _controles_de_inventario_cambiaron(item, stock_flag, params):
+        raise InventoryServiceError(_("No se pueden cambiar los controles de inventario después de usar el item."))
+    conversions_changed = _uom_conversions_changed(item.code, uom_rows, params.default_uom)
+    if records_before and conversions_changed:
+        raise InventoryServiceError(_("No se pueden cambiar las conversiones de UOM si el item tiene documentos históricos."))
+    return conversions_changed
+
+
+def _apply_item_update_fields(
+    item: Item,
+    params: ItemParams,
+    item_type: str,
+    stock_flag: bool,
+    standard_rate: Decimal | None,
+    *,
+    purchase_uom: str,
+    sale_uom: str,
+    partial_fields: set[str] | None,
+) -> None:
+    """Aplica los campos y conserva las unidades omitidas en edición parcial."""
+    previous_purchase, previous_sale = item.purchase_uom, item.sale_uom
+    _aplica_campos_item(item, params, item_type, stock_flag, standard_rate, purchase_uom=purchase_uom, sale_uom=sale_uom)
+    if partial_fields is not None and "purchase_uom" not in partial_fields:
+        item.purchase_uom = previous_purchase
+    if partial_fields is not None and "sale_uom" not in partial_fields:
+        item.sale_uom = previous_sale
+
+
+def _partial_item_params(item: Item, changes: Mapping[str, Any]) -> ItemParams:
+    """Completa una edición parcial con los datos actuales bajo bloqueo."""
+    allowed = {field.name for field in fields(ItemParams)}
+    unknown = set(changes) - allowed
+    if unknown:
+        raise ValueError(_("Seleccione una opción válida de la lista."))
+    values = {name: getattr(item, name) for name in allowed - {"uom_rows", "account_rows"}}
+    if "uom_rows" not in changes:
+        values["uom_rows"] = [
+            ItemUOMRow(uom_code=row.from_uom, conversion_factor=row.conversion_factor)
+            for row in list_item_uom_conversions(item.code)
+        ]
+    if "account_rows" not in changes:
+        editable = _inventory_editable_companies()
+        values["account_rows"] = [
+            ItemAccountRow(
+                company=row.company,
+                expense_account_id=row.expense_account_id,
+                income_account_id=row.income_account_id,
+                cogs_account_id=row.cogs_account_id,
+                stock_adjustment_account_id=row.stock_adjustment_account_id,
+                cost_center_code=row.cost_center_code,
+            )
+            for row in list_item_account_rows(item.code)
+            if editable is None or row.company in editable
+        ]
+    values.update(changes)
+    return ItemParams(**values)
 
 
 def _validate_item_dimensions(params: ItemParams) -> None:
@@ -794,6 +901,11 @@ def _validate_item_dimensions(params: ItemParams) -> None:
         (params.weight, params.weight_uom, "peso"),
         (params.volume, params.volume_uom, "volumen"),
     ):
+        if value is not None:
+            try:
+                value = coerce_decimal(value, label)
+            except ValueError as exc:
+                raise InventoryServiceError(str(exc)) from exc
         if value is not None and value < 0:
             raise InventoryServiceError(_("El %(label)s del artículo no puede ser negativo.") % {"label": label})
         if value and value > 0:
@@ -801,6 +913,22 @@ def _validate_item_dimensions(params: ItemParams) -> None:
                 raise InventoryServiceError(_("El %(label)s requiere una unidad de medida.") % {"label": label})
             if database.session.execute(database.select(UOM).filter_by(code=uom)).scalar_one_or_none() is None:
                 raise InventoryServiceError(_("La unidad de %(label)s no existe.") % {"label": label})
+
+
+def _validate_item_form_fields(params: ItemParams) -> None:
+    """Aplica al consumidor interno las restricciones del formulario de artículo."""
+    if not isinstance(params.name, str) or not params.name.strip():
+        raise InventoryServiceError(_("Este campo es obligatorio."))
+    if params.item_type not in {"goods", "service"}:
+        raise InventoryServiceError(_("Seleccione una opción válida de la lista."))
+    if params.item_category_id:
+        category = database.session.get(ItemCategory, params.item_category_id)
+        if category is None or not category.is_active:
+            raise InventoryServiceError(_("Seleccione una opción válida de la lista."))
+    if params.currency:
+        currency = database.session.execute(select(Currency).filter_by(code=params.currency, active=True)).scalar_one_or_none()
+        if currency is None:
+            raise InventoryServiceError(_("Seleccione una opción válida de la lista."))
 
 
 def _validated_standard_rate(value: Decimal | None) -> Decimal | None:
@@ -1090,6 +1218,29 @@ def validate_item_uom_rows(default_uom: str, rows: list[ItemUOMRow]) -> None:
         seen.add(row.uom_code)
 
 
+def _reject_reused_uom_conversions_on_base_change(item: Item, rows: list[ItemUOMRow]) -> None:
+    """Impide reinterpretar conversiones existentes al cambiar la UOM base.
+
+    El formulario reenvía las conversiones precargadas. Reutilizar el mismo
+    factor contra una base distinta cambiaría silenciosamente su significado;
+    el usuario debe actualizar explícitamente el factor o retirar la conversión.
+    """
+    proposed = {
+        row.uom_code: Decimal(str(row.conversion_factor)) for row in rows if row.uom_code and row.conversion_factor is not None
+    }
+    existing = database.session.execute(select(ItemUOMConversion).filter_by(item_code=item.code)).scalars().all()
+    for conversion in existing:
+        factor = proposed.get(conversion.from_uom)
+        if factor is not None and factor == Decimal(str(conversion.conversion_factor)):
+            raise InventoryServiceError(
+                _(
+                    "Al cambiar la UOM base, actualice el factor de conversión de '%(uom_code)s'; "
+                    "no puede reutilizar el factor anterior."
+                )
+                % {"uom_code": conversion.from_uom}
+            )
+
+
 def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
     """Completa las UOM de compra y venta con la unidad base cuando faltan.
 
@@ -1098,6 +1249,23 @@ def _resolved_operational_uoms(params: ItemParams) -> tuple[str, str]:
     nulos que los flujos posteriores debían compensar.
     """
     return params.purchase_uom or params.default_uom, params.sale_uom or params.default_uom
+
+
+def _resolved_item_operational_uoms(item: Item, params: ItemParams) -> tuple[str, str]:
+    """Resuelve las UOM operativas al editar, corrigiendo el primer ingreso.
+
+    Las UOM operativas que heredaron la base anterior acompañan el cambio
+    cuando aún no existen documentos ni movimientos. Las UOM distintas
+    configuradas explícitamente se conservan y requieren su conversión.
+    """
+    purchase_uom, sale_uom = _resolved_operational_uoms(params)
+    if item.default_uom == params.default_uom or _item_has_records(item.code):
+        return purchase_uom, sale_uom
+    if purchase_uom == item.default_uom:
+        purchase_uom = params.default_uom
+    if sale_uom == item.default_uom:
+        sale_uom = params.default_uom
+    return purchase_uom, sale_uom
 
 
 def validate_item_operational_uoms(
@@ -1132,6 +1300,10 @@ def create_item_with_uoms(
     Si ``code`` no se proporciona, se genera automaticamente mediante
     :func:`~cacao_accounting.database.helpers.generate_identifier`.
     """
+    from cacao_accounting.audit_trail_service import log_create_snapshot
+
+    require_master_action("inventory", "crear")
+    _validate_item_form_fields(params)
     standard_rate = _validated_standard_rate(params.standard_rate)
     resolved_uom_rows = params.uom_rows or []
     resolved_account_rows = params.account_rows or []
@@ -1210,7 +1382,20 @@ def create_item_with_uoms(
                 cost_center_code=account_row.cost_center_code,
             )
         )
+    log_create_snapshot(item, _item_audit_snapshot(item))
     return item
+
+
+def _item_audit_snapshot(item: Item) -> dict[str, Any]:
+    """Captura el artículo y las filas asociadas dentro de la transacción."""
+    snapshot = {column.name: getattr(item, column.name) for column in item.__table__.columns}
+    for model, key, ordering in (
+        (ItemUOMConversion, "uom_conversions", ItemUOMConversion.from_uom),
+        (ItemAccount, "company_accounts", ItemAccount.company),
+    ):
+        rows = database.session.execute(database.select(model).filter_by(item_code=item.code).order_by(ordering)).scalars()
+        snapshot[key] = [{column.name: getattr(row, column.name) for column in model.__table__.columns} for row in rows]
+    return snapshot
 
 
 def list_item_account_rows(item_code: str) -> list[ItemAccount]:
@@ -1307,7 +1492,7 @@ def validate_item_account_rows(
 
     seen_companies: set[str] = set()
     for row in rows:
-        exige_acceso_compania("inventory", row.company, action)
+        require_master_company_action("inventory", action, [row.company])
         _validate_single_item_account_row(row, requires_expense_by_company, seen_companies)
         seen_companies.add(row.company)
 

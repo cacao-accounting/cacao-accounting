@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% from "smart_select_field.html" import smart_select_field %}
+{% block contenido %}
+<div class="container-fluid py-3" x-data="{{ 'openItemSettlement()' if not settlement else '{}' }}">
+  <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
+    <div>
+      <h1 class="h3 mb-1">{{ _("Conciliación de partidas abiertas") }}</h1>
+      <p class="text-muted mb-0">{{ _("Compense saldos de documentos operativos contabilizados en todos los libros activos.") }}</p>
+    </div>
+    {% if settlement %}
+    <a class="btn btn-outline-secondary" href="{{ url_for('contabilidad.open_item_settlement', source_module=source_module, company=settlement.company, party_type=selected_party_type) }}">{{ _("Nueva conciliación") }}</a>
+    {% endif %}
+  </div>
+
+  {% if settlement %}
+  <section class="ca-card">
+    <div class="ca-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <h2 class="h5 mb-1">{{ settlement.document_no or settlement.id }}</h2>
+        <div class="text-muted">{{ settlement.company }} · {{ settlement.recon_date }} · {{ _("Cliente") if selected_party_type == "customer" else _("Proveedor") }}</div>
+      </div>
+      <div class="d-flex gap-2 align-items-center">
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('contabilidad.open_item_settlement_list', source_module=source_module, company=settlement.company) }}">{{ _("Conciliaciones realizadas") }}</a>
+        <span class="badge text-bg-secondary">{{ settlement_status_label }}</span>
+      </div>
+    </div>
+    {% if approval_status %}
+    <p class="px-3 pt-2 mb-0">{{ _("Aprobación") }}: {{ _(approval_status) }}</p>
+    {% endif %}
+    <div class="table-responsive p-3">
+      <table class="table table-sm align-middle">
+        <caption class="visually-hidden">{{ _("Partidas de la conciliación") }}</caption>
+        <thead><tr><th>{{ _("Tipo") }}</th><th>{{ _("Documento") }}</th><th>{{ _("Monto de origen") }}</th><th>{{ _("Aplicado") }}</th><th>{{ _("Moneda de aplicación") }}</th></tr></thead>
+        <tbody>
+        {% for row in settlement_items if row.kind == "selection" %}
+          <tr><td>{{ row.document_type }}</td><td>{% if row.link %}<a href="{{ row.link }}">{{ row.document_no or row.document_id }}</a>{% else %}{{ row.document_no or row.document_id }}{% endif %}</td><td class="text-end">{{ format_amount_for_currency(row.amount, row.original_currency) }} {{ row.original_currency }}</td><td class="text-end">{{ format_amount_for_currency(row.allocated_amount, row.currency) }} {{ row.currency }}</td><td>{{ row.currency }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if settlement_status == "reconciled" and settlement_items|selectattr('kind', 'equalto', 'selection')|list %}
+    <form method="post" action="{{ url_for('contabilidad.cancel_open_item_settlement_route', identifier=settlement.id) }}" class="border-top p-3 row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source_module" value="{{ source_module }}">
+      <div class="col-md-4"><label class="form-label" for="cancellation_date">{{ _("Fecha de anulación o reversión") }}</label><input class="form-control" id="cancellation_date" name="cancellation_date" type="date" value="{{ settlement.recon_date.isoformat() }}" required></div>
+      <div class="col-md-6"><label class="form-label" for="reason">{{ _("Motivo") }}</label><input class="form-control" id="reason" name="reason" required maxlength="500"></div>
+      <div class="col-md-2"><button class="btn btn-outline-danger w-100" type="submit">{{ _("Revertir conciliación") }}</button></div>
+    </form>
+    {% endif %}
+  </section>
+  {% else %}
+  <section class="ca-card mb-3">
+    <div class="ca-card-header"><h2 class="h5 mb-0">{{ _("Datos de conciliación") }}</h2></div>
+    <div class="p-3">
+      <div class="row g-3">
+        <div class="col-lg-3 col-md-6">
+          <label class="form-label" for="company">{{ _("Compañía") }}</label>
+          <select id="company" class="form-select" x-model="company" @change="reloadPage()">
+            {% for row in companies %}<option value="{{ row.code }}" {% if row.code == selected_company %}selected{% endif %}>{{ row.code }} · {{ row.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-lg-2 col-md-6">
+          <label class="form-label" for="party_type">{{ _("Tipo de tercero") }}</label>
+          <select id="party_type" class="form-select" x-model="partyType" {% if source_module in ['sales', 'purchases'] %}disabled{% endif %} @change="reloadPage()">
+            <option value="customer">{{ _("Cliente") }}</option><option value="supplier">{{ _("Proveedor") }}</option>
+          </select>
+          {% if source_module in ['sales', 'purchases'] %}<input type="hidden" name="party_type" value="{{ selected_party_type }}">{% endif %}
+        </div>
+        <div class="col-lg-3 col-md-6">
+          <label class="form-label" for="party_id">{{ _("Tercero") }}</label>
+          <select id="party_id" class="form-select" x-model="partyId" @change="clearCandidates()" :disabled="busy" required>
+            <option value="">{{ _("Seleccione") }}</option>
+            {% for party in parties %}<option value="{{ party.id }}">{{ party.code }} · {{ party.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-lg-2 col-md-6">
+          {% set initial_currency = currencies[0].code if currencies else '' %}
+          {% set currency_label = (currencies[0].code ~ ' · ' ~ currencies[0].name) if currencies else '' %}
+          {{ smart_select_field(_("Moneda de aplicación"), "application_currency", "currency", initial_currency, "application_currency", 1, None, [], [], initial_label=currency_label, model_binding="currency", change_handler='@change="clearCandidates()"', search_disabled="busy") }}
+        </div>
+        <div class="col-lg-2 col-md-6">
+          <label class="form-label" for="posting_date">{{ _("Fecha de contabilización") }}</label>
+          <input id="posting_date" class="form-control" type="date" x-model="postingDate" @change="clearCandidates()" :disabled="busy" required>
+        </div>
+        <div class="col d-flex align-items-end"><button class="btn btn-outline-primary" type="button" @click="loadCandidates()" :disabled="busy || !partyId">{{ _("Cargar partidas") }}</button></div>
+      </div>
+      <div class="alert alert-danger mt-3 mb-0" role="alert" x-show="error" x-text="error"></div>
+      <div class="alert alert-info mt-3 mb-0" role="status" x-show="notice" x-text="notice"></div>
+    </div>
+  </section>
+
+  <form class="ca-card" @submit.prevent="submit()">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="ca-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h2 class="h5 mb-0">{{ _("Partidas disponibles") }}</h2>
+    </div>
+    <div class="row g-0">
+      <div class="col-xl-6 border-end">
+        <h3 class="h6 p-3 mb-0 border-bottom">{{ _("Saldos deudores") }}</h3>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+          <caption class="visually-hidden">{{ _("Saldos deudores disponibles") }}</caption>
+          <thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Saldo original") }}</th><th>{{ _("Saldo inicial") }}</th><th>{{ _("Saldo pendiente") }}</th><th></th></tr></thead>
+          <tbody><template x-for="item in rows.debit" :key="item.id"><tr>
+            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-muted" x-text="item.account_code"></div><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
+            <td x-text="item.posting_date"></td>
+            <td><span x-text="item.original_amount"></span> <span x-text="item.original_currency"></span><div class="small text-muted">{{ _("Tasa de cambio") }}: <span x-text="item.exchange_rate"></span></div></td>
+            <td><span x-text="item.initial_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
+            <td><span x-text="item.outstanding_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
+            <td><button class="btn btn-sm btn-outline-primary" type="button" @click="add(item)" :disabled="!item.eligible || isSelected(item.id)">{{ _("Agregar") }}</button></td>
+          </tr></template><tr x-show="loaded && !rows.debit.length"><td colspan="6" class="text-muted p-3">{{ _("No hay saldos deudores disponibles.") }}</td></tr></tbody>
+        </table></div>
+      </div>
+      <div class="col-xl-6">
+        <h3 class="h6 p-3 mb-0 border-bottom">{{ _("Saldos acreedores") }}</h3>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+          <caption class="visually-hidden">{{ _("Saldos acreedores disponibles") }}</caption>
+          <thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Saldo original") }}</th><th>{{ _("Saldo inicial") }}</th><th>{{ _("Saldo pendiente") }}</th><th></th></tr></thead>
+          <tbody><template x-for="item in rows.credit" :key="item.id"><tr>
+            <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-muted" x-text="item.account_code"></div><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>
+            <td x-text="item.posting_date"></td>
+            <td><span x-text="item.original_amount"></span> <span x-text="item.original_currency"></span><div class="small text-muted">{{ _("Tasa de cambio") }}: <span x-text="item.exchange_rate"></span></div></td>
+            <td><span x-text="item.initial_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
+            <td><span x-text="item.outstanding_application_amount || '—'"></span> <span x-text="item.application_currency"></span></td>
+            <td><button class="btn btn-sm btn-outline-primary" type="button" @click="add(item)" :disabled="!item.eligible || isSelected(item.id)">{{ _("Agregar") }}</button></td>
+          </tr></template><tr x-show="loaded && !rows.credit.length"><td colspan="6" class="text-muted p-3">{{ _("No hay saldos acreedores disponibles.") }}</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+    <section class="border-top p-3">
+      <h3 class="h5 mb-3">{{ _("Liquidación") }}</h3>
+      <div class="row g-3">
+        <div class="col-xl-6">
+          <h4 class="h6">{{ _("Débitos") }}</h4>
+          <div class="table-responsive"><table class="table table-sm align-middle"><caption class="visually-hidden">{{ _("Débitos seleccionados") }}</caption><thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Saldo pendiente") }}</th><th>{{ _("Monto a aplicar") }}</th><th></th></tr></thead><tbody>
+            <template x-for="item in selected.debit" :key="item.id"><tr>
+              <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small></td>
+              <td><span x-text="item.outstanding_application_amount"></span> <span x-text="item.application_currency"></span></td>
+              <td><input class="form-control form-control-sm" type="number" min="0" step="0.00000001" :max="item.outstanding_application_amount" x-model="amounts[item.id]" @input="rotateApplicationKey()" :aria-label='{{ _('Monto a aplicar')|tojson }}'></td>
+              <td><button class="btn btn-sm btn-outline-secondary" type="button" @click="remove('debit', item.id)">{{ _("Quitar") }}</button></td>
+            </tr></template>
+            <tr x-show="!selected.debit.length"><td colspan="4" class="text-muted">{{ _("Agregue partidas deudoras.") }}</td></tr>
+          </tbody></table></div>
+        </div>
+        <div class="col-xl-6">
+          <h4 class="h6">{{ _("Créditos") }}</h4>
+          <div class="table-responsive"><table class="table table-sm align-middle"><caption class="visually-hidden">{{ _("Créditos seleccionados") }}</caption><thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Saldo pendiente") }}</th><th>{{ _("Monto a aplicar") }}</th><th></th></tr></thead><tbody>
+            <template x-for="item in selected.credit" :key="item.id"><tr>
+              <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small></td>
+              <td><span x-text="item.outstanding_application_amount"></span> <span x-text="item.application_currency"></span></td>
+              <td><input class="form-control form-control-sm" type="number" min="0" step="0.00000001" :max="item.outstanding_application_amount" x-model="amounts[item.id]" @input="rotateApplicationKey()" :aria-label='{{ _('Monto a aplicar')|tojson }}'></td>
+              <td><button class="btn btn-sm btn-outline-secondary" type="button" @click="remove('credit', item.id)">{{ _("Quitar") }}</button></td>
+            </tr></template>
+            <tr x-show="!selected.credit.length"><td colspan="4" class="text-muted">{{ _("Agregue partidas acreedoras.") }}</td></tr>
+          </tbody></table></div>
+        </div>
+      </div>
+      <div class="d-flex justify-content-end gap-3 flex-wrap border-top pt-3 mt-2 small">
+        <span>{{ _("Débitos") }}: <strong x-text="total('debit')"></strong></span>
+        <span>{{ _("Créditos") }}: <strong x-text="total('credit')"></strong></span>
+        <span>{{ _("Diferencia") }}: <strong x-text="difference()"></strong></span>
+      </div>
+    </section>
+    <div class="d-flex justify-content-end border-top p-3"><button class="btn btn-primary" type="submit" :disabled="busy || !loaded || !balanced()"><span x-show="busy" class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{{ _("Conciliar partidas seleccionadas") }}</button></div>
+  </form>
+  {% endif %}
+</div>
+{% if not settlement %}
+<script>
+function openItemSettlement() {
+  return {
+    sourceModule: {{ source_module|tojson }}, company: {{ (selected_company or '')|tojson }}, applicationKey: crypto.randomUUID(),
+    partyType: {{ (selected_party_type or 'customer')|tojson }}, partyId: '',
+    currency: {{ (currencies[0].code if currencies else '')|tojson }},
+    postingDate: {{ today.isoformat()|tojson }},
+    candidatesUrl: {{ candidates_url|tojson }}, submitUrl: {{ submit_url|tojson }},
+    detailUrl: {{ detail_url|tojson }}, csrf: {{ csrf_token()|tojson }},
+    rows: { debit: [], credit: [] }, selected: { debit: [], credit: [] }, amounts: {}, loaded: false, busy: false, error: '', notice: '', loadSeq: 0,
+    clearCandidates() { this.loaded = false; this.rows = { debit: [], credit: [] }; this.selected = { debit: [], credit: [] }; this.amounts = {}; this.error = ''; this.notice = ''; this.loadSeq++; this.rotateApplicationKey(); },
+    rotateApplicationKey() { this.applicationKey = crypto.randomUUID(); },
+    isSelected(id) { return [...this.selected.debit, ...this.selected.credit].some(row => row.id === id); },
+    add(item) {
+      if (!item.eligible || this.isSelected(item.id)) return;
+      this.selected[item.direction].push(item);
+      this.amounts[item.id] = item.outstanding_application_amount;
+      this.rotateApplicationKey();
+    },
+    remove(direction, id) {
+      this.selected[direction] = this.selected[direction].filter(row => row.id !== id);
+      delete this.amounts[id];
+      this.rotateApplicationKey();
+    },
+    reloadPage() {
+      const url = new URL(window.location.href); url.searchParams.set('source_module', this.sourceModule);
+      url.searchParams.set('company', this.company); url.searchParams.set('party_type', this.partyType); window.location.assign(url);
+    },
+    total(direction) {
+      const value = this.selected[direction].reduce((sum, row) => sum + (Number(this.amounts[row.id]) || 0), 0);
+      const decimals = (globalThis.__CACAO_CURRENCY_DECIMALS__ || {})[this.currency] ?? 2;
+      return value.toFixed(decimals) + ' ' + this.currency;
+    },
+    difference() {
+      const debit = this.selected.debit.reduce((sum, row) => sum + (Number(this.amounts[row.id]) || 0), 0);
+      const credit = this.selected.credit.reduce((sum, row) => sum + (Number(this.amounts[row.id]) || 0), 0);
+      const decimals = (globalThis.__CACAO_CURRENCY_DECIMALS__ || {})[this.currency] ?? 2;
+      return (debit - credit).toFixed(decimals) + ' ' + this.currency;
+    },
+    balanced() {
+      if (!this.selected.debit.length || !this.selected.credit.length) return false;
+      const decimals = (globalThis.__CACAO_CURRENCY_DECIMALS__ || {})[this.currency] ?? 2;
+      const scale = 10 ** decimals;
+      const selected = [...this.selected.debit, ...this.selected.credit];
+      const valid = selected.every(row => {
+        const amount = Number(this.amounts[row.id]);
+        return Number.isFinite(amount) && amount > 0 && amount <= Number(row.outstanding_application_amount) && Math.abs(amount * scale - Math.round(amount * scale)) < 0.000001;
+      });
+      const debit = this.selected.debit.reduce((sum, row) => sum + Number(this.amounts[row.id]), 0);
+      const credit = this.selected.credit.reduce((sum, row) => sum + Number(this.amounts[row.id]), 0);
+      return valid && Math.round(debit * scale) > 0 && Math.round(debit * scale) === Math.round(credit * scale);
+    },
+    async loadCandidates() {
+      this.busy = true; this.error = ''; this.notice = '';
+      this.clearCandidates();
+      const seq = this.loadSeq;
+      try {
+        const response = await fetch(this.candidatesUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': this.csrf },
+          body: JSON.stringify({ source_module: this.sourceModule, company: this.company, party_type: this.partyType, party_id: this.partyId, application_currency: this.currency, posting_date: this.postingDate }) });
+        if (seq !== this.loadSeq) return;
+        const payload = await response.json();
+        if (seq !== this.loadSeq) return;
+        if (!response.ok) throw new Error(payload.error || payload.description || {{ _('No se pudieron cargar las partidas.')|tojson }});
+        this.rows = payload.rows; this.loaded = true;
+      } catch (error) { if (seq === this.loadSeq) this.error = error.message; } finally { if (seq === this.loadSeq) this.busy = false; }
+    },
+    async submit() {
+      if (!this.balanced()) return;
+      this.busy = true; this.error = ''; this.notice = '';
+      const selections = [...this.selected.debit, ...this.selected.credit].map(row => ({ open_item_id: row.id, amount: this.amounts[row.id] }));
+      try {
+        const response = await fetch(this.submitUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': this.csrf },
+          body: JSON.stringify({ source_module: this.sourceModule, company: this.company, party_type: this.partyType, party_id: this.partyId, application_currency: this.currency, posting_date: this.postingDate, application_key: this.applicationKey, selections }) });
+        const payload = await response.json(); if (!response.ok) throw new Error(payload.error || {{ _('No se pudo contabilizar la conciliación.')|tojson }});
+        const target = this.detailUrl.replace('__identifier__', encodeURIComponent(payload.reconciliation_id));
+        window.location.assign(target + '?source_module=' + encodeURIComponent(this.sourceModule));
+      } catch (error) { this.error = error.message; } finally { this.busy = false; }
+    }
+  };
+}
+</script>
+{% endif %}
+{% endblock %}

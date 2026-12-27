@@ -1,4 +1,10 @@
-"""MCP boundary for official S2P/O2C draft and approval services."""
+"""MCP boundary for official S2P/O2C draft and approval services.
+
+La integración MCP es una capacidad exclusiva de Cloud (decisión del
+mantenedor en #2842): Desktop opera por diseño con un único usuario y no
+soporta operaciones MCP, por lo que el boundary deniega de forma fail-closed
+cualquier llamada en modo escritorio.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +17,7 @@ from typing import Any
 from flask import abort
 from flask_login import current_user
 
-from cacao_accounting.audit_trail_service import log_task_event
+from cacao_accounting.audit_trail_service import log_task_event, mcp_operation_scope
 from cacao_accounting.config_values import get_or_create_config_value, set_config_value
 from cacao_accounting.database import database
 from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, get_document_type, normalize_doctype
@@ -47,13 +53,25 @@ _MCP_APPROVAL_TARGETS = frozenset(
 )
 
 
+def _require_cloud_mode() -> None:
+    """Deniega cualquier operación MCP en modo Desktop, que no la soporta."""
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        raise ValueError(_("La integración MCP no está disponible en modo Desktop."))
+
+
 def request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Send an eligible S2P/O2C draft to Cacao's existing approval matrix.
 
     This operation only creates or reuses the pending ApprovalRequest. It does
     not change the document's draft status, approve, post, or execute it. The
     authenticated approver must make the decision in Cacao.
+
+    Solo disponible en Cloud: en modo Desktop la integración MCP no está
+    soportada y la llamada se deniega sin tocar la base de datos.
     """
+    _require_cloud_mode()
     try:
         return _request_document_approval_via_mcp(payload)
     except Exception:
@@ -95,13 +113,12 @@ def _request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, 
 
     if not ApprovalEngine.is_enabled(company):
         raise ValueError(_("El motor de aprobación no está habilitado para esta compañía."))
-    request = ApprovalEngine.request_approval(document, actor=current_user)
-    if request is None:
-        raise ValueError(_("No existe una regla de aprobación aplicable a este documento."))
-    if request.status != PENDING_APPROVAL_STATUS:
-        raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
-
-    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)), mcp_operation_scope():
+        request = ApprovalEngine.request_approval(document, actor=current_user)
+        if request is None:
+            raise ValueError(_("No existe una regla de aprobación aplicable a este documento."))
+        if request.status != PENDING_APPROVAL_STATUS:
+            raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
         log_task_event(
             document,
             "commented",
@@ -123,7 +140,11 @@ def create_flow_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: st
     This boundary deliberately excludes payments, journal entries, and direct
     inventory adjustments. Source types and line capacities remain validated
     by the central document-flow service.
+
+    Solo disponible en Cloud: en modo Desktop la integración MCP no está
+    soportada y la llamada se deniega sin tocar la base de datos.
     """
+    _require_cloud_mode()
     try:
         return _create_flow_draft_via_mcp(payload, idempotency_key=idempotency_key)
     except Exception:
@@ -226,7 +247,7 @@ def _create_and_audit_flow_draft(
     """Create through Cacao, log the MCP channel and commit one transaction."""
     config_key = f"mcp_flow_{key_digest}"
     actor_name = str(getattr(current_user, "name", None) or user_id)
-    with audit_actor(user_id, actor_name):
+    with audit_actor(user_id, actor_name), mcp_operation_scope():
         result = create_target_document(payload, commit=False)
         document_id = str(result["target_id"])
         document = database.session.get(get_document_type(target_type).header_model, document_id)

@@ -92,20 +92,31 @@ def _authorized_active_user(user: Any, company: str, module_name: str, action: s
     return bool(scoped and any(row.access for row in permissions) and any(getattr(row, action, False) for row in permissions))
 
 
-def document_module(doctype: str) -> str:
-    """Resolve authority from the existing document registry."""
+def document_module(doctype: str, document: Any | None = None) -> str:
+    """Resolve authority from the document registry and a settlement's entry module."""
     match doctype:
         case "import_landed_cost":
             return "purchases"
         case "bank_transaction":
             return "cash"
+        case "arap_settlement" if document is not None:
+            from cacao_accounting.database import ReconciliationItem
+
+            source_module = database.session.execute(
+                select(ReconciliationItem.source_id).where(
+                    ReconciliationItem.reconciliation_id == document.id,
+                    ReconciliationItem.reference_type == "arap_settlement_request",
+                )
+            ).scalar_one_or_none()
+            if source_module in {"sales", "purchases", "cash", "accounting"}:
+                return str(source_module)
     spec = get_document_type(doctype)
     return str(spec.permission_module or spec.module)
 
 
 def build_policy(document: Any, requester_id: str, doctype: str) -> dict[str, Any]:
     """Freeze preparer provenance and ranks before an independent review starts."""
-    module = document_module(doctype)
+    module = document_module(doctype, document)
     creator_id = getattr(document, "created_by", None) or getattr(document, "user_id", None)
     if not creator_id:
         raise ValueError("missing_preparer")
@@ -147,3 +158,96 @@ def permits_independent_approval(
     if not preparer_ranks:
         return False
     return rank >= max(preparer_ranks)
+
+
+MCP_APPROVAL_ENGINE_KEY = "approval_engine_enabled_{company}"
+_CONFIG_TRUTHY = frozenset({"1", "true", "yes", "on", "enabled"})
+
+
+def approval_engine_explicit_state(company: str | None) -> bool | None:
+    """Estado persistido de la configuración general de aprobación/cuatro ojos.
+
+    Devuelve ``True`` si el motor de aprobación está expresamente activado para
+    la compañía, ``False`` si la fila existe y lo desactiva expresamente, y
+    ``None`` cuando la clave no está configurada (estado implícito no
+    verificable). Reutiliza la única configuración general de cuatro ojos
+    (``approval_engine_enabled_<compañía>`` que escribe la matriz de aprobación);
+    no crea una configuración paralela ni infiere el estado de la ausencia de
+    reglas o de solicitudes pendientes.
+    """
+    if not company:
+        return None
+    from cacao_accounting.database import CacaoConfig
+
+    stored = database.session.execute(
+        select(CacaoConfig.value).filter_by(key=MCP_APPROVAL_ENGINE_KEY.format(company=company))
+    ).scalar_one_or_none()
+    if stored is None:
+        return None
+    return str(stored).strip().lower() in _CONFIG_TRUTHY
+
+
+def four_eyes_explicitly_disabled(company: str | None) -> bool:
+    """Indica si cuatro ojos está expresamente desactivado para la compañía.
+
+    Solo una configuración persistida y explícitamente falsa lo confirma; la
+    ausencia de la clave o el motor activado devuelven ``False`` para que la
+    elegibilidad falle cerrado.
+    """
+    return approval_engine_explicit_state(company) is False
+
+
+def _effective_company_access(user: Any, company: str) -> bool:
+    """Replica el control ordinario de acceso efectivo a una compañía activa."""
+    entity = database.session.execute(select(Entity).where(Entity.code == company, Entity.enabled.is_(True))).first()
+    if entity is None:
+        return False
+    scoped = database.session.execute(
+        select(UserCompanyAccess.id).where(
+            UserCompanyAccess.user_id == getattr(user, "id", None),
+            UserCompanyAccess.company_code == company,
+        )
+    ).first()
+    if is_admin(user):
+        # Desktop conserva el bypass administrativo de un solo usuario; en Cloud
+        # el administrador requiere la concesión explícita de la compañía (#2059).
+        from cacao_accounting.runtime_mode import is_desktop_mode
+
+        return is_desktop_mode() or scoped is not None
+    return scoped is not None
+
+
+def mcp_autoapproval_eligibility(user: Any, company: str | None) -> bool:
+    """Consulta interna fail-closed de elegibilidad para autoaprobación MCP.
+
+    Exige cuenta activa, rol de administrador, acceso efectivo a la compañía,
+    cuatro ojos expresamente desactivado y consentimiento personal vigente.
+    Si alguna condición no puede verificarse, deniega; el consentimiento por sí
+    solo nunca otorga permisos. Se reevalúa contra la base en cada llamada, sin
+    caché de sesión: la revocación del consentimiento, la baja del usuario, la
+    pérdida de rol o de acceso o la reactivación de cuatro ojos invalidan la
+    elegibilidad de inmediato, incluso con la sesión ya abierta.
+
+    La autoaprobación MCP es una capacidad exclusiva de Cloud (decisión del
+    mantenedor en #2842, opción B): Desktop opera por diseño con un único
+    usuario, el principio de cuatro ojos no existe en ese modo y por tanto el
+    consentimiento de autoaprobación no tiene objeto; la elegibilidad deniega
+    con independencia de la configuración persistida o del consentimiento
+    otorgado.
+    """
+    from cacao_accounting.runtime_mode import is_desktop_mode
+
+    if is_desktop_mode():
+        return False
+    if not company or not getattr(user, "id", None):
+        return False
+    actor = database.session.get(User, str(user.id))
+    if actor is None or getattr(actor, "active", None) is not True:
+        return False
+    if not is_admin(actor):
+        return False
+    if not _effective_company_access(actor, company):
+        return False
+    if not four_eyes_explicitly_disabled(company):
+        return False
+    return getattr(actor, "mcp_autoapproval_consent", False) is True

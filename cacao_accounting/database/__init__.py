@@ -280,9 +280,11 @@ class DocBase(BaseTabla):
     # identificable por tabla. Las subclases
     # con __table_args__ propio repiten este mismo CHECK porque el de un
     # mixin no se fusiona con el de la subclase.
+    # SQLAlchemy invokes this directive with the mapped subclass, not an instance.
     @declared_attr.directive
-    def __table_args__(cls) -> tuple[Any, ...]:
+    def __table_args__(cls) -> tuple[Any, ...]:  # pylint: disable=no-self-argument
         """Declara el CHECK de vocabulario con un nombre único por tabla."""
+        # pylint: disable-next=no-member
         return (database.CheckConstraint("docstatus IN (0, 1, 2)", name=f"ck_{cls.__tablename__}_docstatus_vocab"),)
 
     docstatus = database.Column(database.Integer(), default=0, nullable=False, index=True)
@@ -399,6 +401,13 @@ class User(UserMixin, database.Model, BaseTabla):  # type: ignore[name-defined]
     )
     company = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
+    )
+    # Preferencia personal del administrador titular para autoaprobaciones MCP.
+    # Es no nula y nace desactivada para usuarios actuales y nuevos; por si sola
+    # no autoriza nada: la elegibilidad exige ademas rol admin, acceso efectivo a
+    # la compania y cuatro ojos expresamente desactivado (#2842).
+    mcp_autoapproval_consent = database.Column(
+        database.Boolean(), nullable=False, default=False, server_default=database.false()
     )
 
     @validates("e_mail")
@@ -2714,6 +2723,12 @@ class PurchaseInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     document_type = database.Column(database.String(50), nullable=False, default="purchase_invoice")
     credit_note_type = database.Column(database.String(30), nullable=True)
     is_return = database.Column(database.Boolean(), default=False, nullable=False)
+    is_monetary_adjustment = database.Column(database.Boolean(), default=False, nullable=False)
+    adjustment_account_id = database.Column(
+        database.String(26),
+        database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+    )
     purchase_order_id = database.Column(
         database.String(26),
         database.ForeignKey(PURCHASE_ORDER_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
@@ -3336,6 +3351,12 @@ class SalesInvoice(database.Model, DocBase):  # type: ignore[name-defined]
     )
     customer_name = database.Column(database.String(200), nullable=True)
     document_type = database.Column(database.String(50), nullable=False, default="sales_invoice")
+    is_monetary_adjustment = database.Column(database.Boolean(), default=False, nullable=False)
+    adjustment_account_id = database.Column(
+        database.String(26),
+        database.ForeignKey(ACCOUNT_ID, ondelete=FK_RESTRICT, onupdate=FK_CASCADE),
+        nullable=True,
+    )
     is_pos = database.Column(database.Boolean(), default=False, nullable=False)
     poscashregister = database.Column(database.String(30), nullable=True)
     is_return = database.Column(database.Boolean(), default=False, nullable=False)
@@ -4352,8 +4373,8 @@ class DocumentRelation(database.Model, BaseTabla):  # type: ignore[name-defined]
             "target_item_id",
             "relation_type",
             unique=True,
-            sqlite_where=text("status = 'active'"),
-            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active' AND relation_type <> 'monetary_credit_allocation'"),
+            postgresql_where=text("status = 'active' AND relation_type <> 'monetary_credit_allocation'"),
         ).ddl_if(dialect=DDL_DIALECTS),
     )
     source_type = database.Column(database.String(50), nullable=False)
@@ -5502,6 +5523,11 @@ class Reconciliation(database.Model, BaseTabla):  # type: ignore[name-defined]
     recon_date = database.Column(database.Date(), nullable=False)
     # bank, AR, AP
     recon_type = database.Column(database.String(20), nullable=False)
+    # Identificador legible por el usuario (series por compania/doctype
+    # arap_settlement). Nullable: conciliaciones historicas conservan solo el
+    # ULID interno y la interfaz hace fallback a el. La numeracion se asigna
+    # manualmente por despliegue segun la politica vigente de la base de datos.
+    document_no = database.Column(database.String(100), nullable=True, index=True)
 
 
 class ReconciliationItem(database.Model, BaseTabla):  # type: ignore[name-defined]
@@ -6089,6 +6115,14 @@ class AuditTrail(database.Model):  # type: ignore[name-defined]
     prev_hash = database.Column(database.String(64), nullable=True)
     payload_hash = database.Column(database.String(64), nullable=True)
     hash_version = database.Column(database.Integer(), nullable=True)
+    # Banderas de canal derivadas del contexto confiable de ejecucion, nunca del
+    # payload del cliente. Toda accion web o aprobacion humana de un borrador MCP
+    # es (False, False); alta/edicion/borrador/solicitud via MCP es (True, False);
+    # solo una autoaprobacion efectivamente ejecutada por MCP es (True, True).
+    # Las filas historicas heredan False por el default aditivo y su hash v1/v2
+    # no incluye estas columnas, por lo que la verificacion de cadena no cambia.
+    mcp_transaction = database.Column(database.Boolean(), nullable=False, default=False, server_default=database.false())
+    mcp_autoapprove = database.Column(database.Boolean(), nullable=False, default=False, server_default=database.false())
 
 
 class AuditChainState(database.Model):  # type: ignore[name-defined]

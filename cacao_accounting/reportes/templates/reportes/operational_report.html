@@ -33,23 +33,37 @@
           <span class="form-check-label">{{ _('Mostrar usuarios') }}</span>
         </label>
         {% endif %}
-        {% if filter_mode != "withholding_monthly" %}
+        {% if filter_mode not in ("withholding_monthly", "stock_balance", "batches", "serials") %}
           {{ period_range_field(_("Periodo contable"), period_from, period_to, period_from_label=period_from_label, period_to_label=period_to_label) }}
+        {% endif %}
+        {% if filter_mode in ("subledger", "aging") %}
+          <label class="form-label mb-0">
+            {{ _("Tipo de tercero") }}
+            <select class="form-select" name="party_type">
+              <option value="supplier" {% if filter_state.party_type == 'supplier' %}selected{% endif %}>{{ _("Proveedor") }}</option>
+              <option value="customer" {% if filter_state.party_type == 'customer' %}selected{% endif %}>{{ _("Cliente") }}</option>
+            </select>
+          </label>
         {% endif %}
 
         {% if filter_mode in ("bank_movement", "bank_balance_summary") %}
           {{ smart_select_field(_("Cuenta bancaria"), "bank_account_id", "bank_account", filter_state.bank_account_id or '', "report-bank-account", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
         {% endif %}
 
-        {% if filter_mode in ("kardex", "inventory_existence") %}
+        {% if filter_mode in ("kardex", "inventory_existence", "stock_balance", "inventory_valuation", "batches", "serials") %}
           {{ smart_select_field(_("Artículo"), "item_code", "item", filter_state.item_code or '', "report-item-code", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
           {{ smart_select_field(_("Bodega"), "warehouse", "warehouse", filter_state.warehouse or '', "report-warehouse", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
+        {% elif filter_mode in ("purchases_by_item", "sales_by_item") %}
+          {{ smart_select_field(_("Artículo"), "item_code", "item", filter_state.item_code or '', "report-item-code", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
         {% endif %}
 
-        {% if filter_mode in ("accounts_payable", "ap_aging") %}
+        {% if filter_mode in ("accounts_payable", "ap_aging", "purchases_by_supplier") %}
           {{ smart_select_field(_("Proveedor"), "party_id", "supplier", filter_state.party_id or '', "report-party-id", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
-        {% elif filter_mode in ("accounts_receivable", "ar_aging") %}
+        {% elif filter_mode in ("accounts_receivable", "ar_aging", "sales_by_customer") %}
           {{ smart_select_field(_("Cliente"), "party_id", "customer", filter_state.party_id or '', "report-party-id", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
+        {% elif filter_mode in ("subledger", "aging") %}
+          {% set party_doctype = "customer" if filter_state.party_type == "customer" else "supplier" %}
+          {{ smart_select_field(_("Cliente") if party_doctype == "customer" else _("Proveedor"), "party_id", party_doctype, filter_state.party_id or '', "report-party-id", 1, {"company": {"selector": "#report-company"}}, ["#report-company"], ["company"]) }}
         {% endif %}
 
         {% if filter_mode == "withholding_monthly" %}
@@ -57,7 +71,7 @@
             {{ _("Mes fiscal") }}
             <input class="form-control" type="month" name="month" value="{{ filter_state.month or '' }}" required>
           </label>
-        {% elif filter_mode not in ("bank_movement", "kardex") %}
+        {% elif filter_mode not in ("bank_movement", "kardex", "purchases_by_supplier", "purchases_by_item", "sales_by_customer", "sales_by_item", "gross_margin", "stock_balance", "inventory_valuation", "batches", "serials", "subledger", "aging", "reconciliations") %}
           <label class="form-label mb-0">
             {{ _("Fecha clave") }}
             <input class="form-control" type="date" name="as_of_date" value="{{ filter_state.as_of_date or '' }}">
@@ -111,6 +125,8 @@
             {% if column in money_columns and cell_value is number %}
             {% set amount_currency = row.get('functional_currency') if column == 'functional_ending_balance' else row.get('currency') or display_currency %}
             {% set cell_value = report_money(cell_value, amount_currency or display_currency) %}
+            {% elif column in quantity_columns and cell_value is number %}
+            {% set cell_value = format_quantity(cell_value) %}
             {% endif %}
             <td class="{% if column in right_align_columns %}text-end{% endif %}">
               {% if target_url %}<a href="{{ target_url }}" class="link-primary">{{ cell_value }}</a>{% else %}{{ cell_value }}{% endif %}
@@ -135,7 +151,7 @@
       <div class="ca-total-item">
         <span class="ca-total-label">{{ _(summary_labels.get(key, key.replace("_", " ").title())) }}</span>
         <strong class="ca-total-value">
-          {% if key in money_columns and value is number %}{{ report_money(value, total_currency_by_key.get(key, display_currency)) }}{% else %}{{ value }}{% endif %}
+          {% if key in money_columns and value is number %}{{ report_money(value, total_currency_by_key.get(key, display_currency)) }}{% elif key in quantity_columns and value is number %}{{ format_quantity(value) }}{% else %}{{ value }}{% endif %}
         </strong>
       </div>
       {% endfor %}

@@ -1,20 +1,163 @@
 {% extends "base.html" %}
+{% import "macros.html" as macros %}
 {% block contenido %}
-<div class="ca-page-header"><h4>{{ _("Listas de Precio") }}</h4></div>
-<form method="post" class="mb-4">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" />
-  <div class="row g-2">
-    <div class="col-md-3"><input class="form-control" name="name" placeholder="{{ _('Nombre') }}" required></div>
-    <div class="col-md-2"><input class="form-control" name="company" placeholder="{{ _('Compañía') }}"></div>
-    <div class="col-md-2"><input class="form-control" name="currency" placeholder="{{ _('Moneda') }}"></div>
-    <div class="col-md-1 form-check"><input class="form-check-input" type="checkbox" name="is_buying" id="buying"><label class="form-check-label" for="buying">{{ _("Compra") }}</label></div>
-    <div class="col-md-1 form-check"><input class="form-check-input" type="checkbox" name="is_selling" id="selling" checked><label class="form-check-label" for="selling">{{ _("Venta") }}</label></div>
-    <div class="col-md-1 form-check"><input class="form-check-input" type="checkbox" name="is_default" id="pl_default"><label class="form-check-label" for="pl_default">{{ _("Pred.") }}</label></div>
-    <div class="col-md-1 form-check"><input class="form-check-input" type="checkbox" name="is_active" id="pl_active" checked><label class="form-check-label" for="pl_active">{{ _("Activo") }}</label></div>
-    <div class="col-md-1"><button class="btn btn-primary" type="submit">{{ _("Guardar") }}</button></div>
+<div class="ca-card">
+  <div class="ca-card-header d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <h5 class="ca-card-title mb-0"><i class="bi bi-tags me-1"></i>{{ _("Listas de Precio") }}</h5>
+    <div class="d-flex gap-2">
+      <button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newPriceList">
+        <i class="bi bi-plus-circle me-1"></i>{{ _("Nueva lista") }}
+      </button>
+    </div>
   </div>
-</form>
-<table class="table table-sm">
-  <caption>{{ _("Lista de listas de precio") }}</caption>
-  <thead><tr><th>{{ _("Nombre") }}</th><th>{{ _("Compañía") }}</th><th>{{ _("Moneda") }}</th><th>{{ _("Compra") }}</th><th>{{ _("Venta") }}</th><th>{{ _("Predeterminada") }}</th></tr></thead><tbody>{% for price_list in price_lists %}<tr><td>{{ price_list.name }}</td><td>{{ price_list.company or "" }}</td><td>{{ price_list.currency or "" }}</td><td>{{ _('Sí') if price_list.is_buying else _('No') }}</td><td>{{ _('Sí') if price_list.is_selling else _('No') }}</td><td>{{ _('Sí') if price_list.is_default else _('No') }}</td></tr>{% endfor %}</tbody></table>
+  <div class="p-3 border-bottom">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-md-6">
+        <label class="form-label small text-muted mb-1" for="price-list-search">{{ _('Buscar') }}</label>
+        <input id="price-list-search" class="form-control form-control-sm" type="text" name="search" value="{{ request.args.get('search', '') }}" placeholder="{{ _('Buscar por nombre, compañía o moneda...') }}">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small text-muted mb-1" for="price-list-kind">{{ _('Tipo') }}</label>
+        <select id="price-list-kind" class="form-select form-select-sm" name="kind">
+          <option value="">{{ _('Todas') }}</option>
+          <option value="selling" {% if request.args.get('kind') == 'selling' %}selected{% endif %}>{{ _('Venta') }}</option>
+          <option value="buying" {% if request.args.get('kind') == 'buying' %}selected{% endif %}>{{ _('Compra') }}</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small text-muted mb-1" for="price-list-company">{{ _('Compañía') }}</label>
+        <input id="price-list-company" class="form-control form-control-sm" type="text" name="company" value="{{ request.args.get('company', '') }}">
+      </div>
+      <div class="col-md-1 d-grid">
+        <button class="btn btn-sm btn-primary" type="submit">{{ _('Filtrar') }}</button>
+      </div>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="ca-table">
+      <caption style="display:none;">{{ _("Lista de listas de precio") }}</caption>
+      <thead>
+        <tr>
+          <th>{{ _("Nombre") }}</th>
+          <th>{{ _("Compañía") }}</th>
+          <th>{{ _("Moneda") }}</th>
+          <th>{{ _("Compra") }}</th>
+          <th>{{ _("Venta") }}</th>
+          <th>{{ _("Predeterminada") }}</th>
+          <th>{{ _("Activa") }}</th>
+          <th>{{ _("Acciones") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for price_list in price_lists %}
+        <tr>
+          <td class="fw-bold">{{ price_list.name }}</td>
+          <td>{{ price_list.company or "" }}</td>
+          <td>{{ price_list.currency or "" }}</td>
+          <td>{{ _('Sí') if price_list.is_buying else _('No') }}</td>
+          <td>{{ _('Sí') if price_list.is_selling else _('No') }}</td>
+          <td>{{ _('Sí') if price_list.is_default else _('No') }}</td>
+          <td>{{ _('Sí') if price_list.is_active else _('No') }}</td>
+          <td>
+            <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#editPriceList-{{ price_list.id }}">
+              <i class="bi bi-pencil me-1"></i>{{ _("Editar") }}
+            </button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8">{{ _("No hay listas de precios para los filtros seleccionados.") }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if total_pages|default(1) > 1 %}
+  <nav class="d-flex justify-content-between align-items-center px-3 py-2" aria-label="{{ _('Paginación') }}">
+    {% if page > 1 %}
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.lista_precios', page=page - 1, search=request.args.get('search', ''), kind=request.args.get('kind', ''), company=request.args.get('company', '')) }}">{{ _("Anterior") }}</a>
+    {% else %}<span></span>{% endif %}
+    <span class="small text-muted">{{ _("Página") }} {{ page }} / {{ total_pages }} · {{ total }} {{ _("registros") }}</span>
+    {% if page < total_pages %}
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.lista_precios', page=page + 1, search=request.args.get('search', ''), kind=request.args.get('kind', ''), company=request.args.get('company', '')) }}">{{ _("Siguiente") }}</a>
+    {% else %}<span></span>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+
+<div class="modal fade" id="newPriceList" tabindex="-1" aria-labelledby="newPriceListLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.lista_precios') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="newPriceListLabel">{{ _("Nueva lista de precios") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label" for="new-price-list-name">{{ _("Nombre") }}</label>
+            <input id="new-price-list-name" class="form-control" name="name" required>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-list-company">{{ _("Compañía") }}</label>
+              <input id="new-price-list-company" class="form-control" name="company">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="new-price-list-currency">{{ _("Moneda") }}</label>
+              <input id="new-price-list-currency" class="form-control" name="currency">
+            </div>
+          </div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_buying" id="new-buying"><label class="form-check-label" for="new-buying">{{ _("Compra") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_selling" id="new-selling" checked><label class="form-check-label" for="new-selling">{{ _("Venta") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_default" id="new-default"><label class="form-check-label" for="new-default">{{ _("Predeterminada") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="new-active" checked><label class="form-check-label" for="new-active">{{ _("Activa") }}</label></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Cancelar") }}</button>
+          <button type="submit" class="btn btn-primary">{{ _("Guardar") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% for price_list in price_lists %}
+<div class="modal fade" id="editPriceList-{{ price_list.id }}" tabindex="-1" aria-labelledby="editPriceListLabel-{{ price_list.id }}" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="post" action="{{ url_for('admin.actualizar_lista_precio', price_list_id=price_list.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="modal-header">
+          <h5 class="modal-title" id="editPriceListLabel-{{ price_list.id }}">{{ _("Editar lista de precios") }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ _('Cerrar') }}"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label" for="edit-price-list-name-{{ price_list.id }}">{{ _("Nombre") }}</label>
+            <input id="edit-price-list-name-{{ price_list.id }}" class="form-control" name="edit_name" value="{{ price_list.name }}" required>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-6">
+              <label class="form-label" for="edit-price-list-company-{{ price_list.id }}">{{ _("Compañía") }}</label>
+              <input id="edit-price-list-company-{{ price_list.id }}" class="form-control" name="company" value="{{ price_list.company or '' }}">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="edit-price-list-currency-{{ price_list.id }}">{{ _("Moneda") }}</label>
+              <input id="edit-price-list-currency-{{ price_list.id }}" class="form-control" name="currency" value="{{ price_list.currency or '' }}">
+            </div>
+          </div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_buying" id="edit-buying-{{ price_list.id }}" {% if price_list.is_buying %}checked{% endif %}><label class="form-check-label" for="edit-buying-{{ price_list.id }}">{{ _("Compra") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_selling" id="edit-selling-{{ price_list.id }}" {% if price_list.is_selling %}checked{% endif %}><label class="form-check-label" for="edit-selling-{{ price_list.id }}">{{ _("Venta") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_default" id="edit-default-{{ price_list.id }}" {% if price_list.is_default %}checked{% endif %}><label class="form-check-label" for="edit-default-{{ price_list.id }}">{{ _("Predeterminada") }}</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" id="edit-active-{{ price_list.id }}" {% if price_list.is_active %}checked{% endif %}><label class="form-check-label" for="edit-active-{{ price_list.id }}">{{ _("Activa") }}</label></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{{ _("Cancelar") }}</button>
+          <button type="submit" class="btn btn-primary">{{ _("Guardar") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endfor %}
 {% endblock %}

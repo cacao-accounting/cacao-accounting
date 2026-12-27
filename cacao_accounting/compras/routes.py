@@ -167,8 +167,8 @@ from cacao_accounting.party_management import (  # noqa: F401
 )
 
 from cacao_accounting.party_settings import (
+    draft_party_company_settings_rows,
     party_company_settings_rows,
-    upsert_party_company_settings_rows,
 )
 
 from cacao_accounting.version import APPNAME
@@ -198,8 +198,8 @@ from cacao_accounting.compras.services import (
     _supplier_quotation_initial_source_type,
     _supplier_quotation_sources,
     _handle_supplier_quotation_update,
-    _handle_supplier_create,
-    _handle_supplier_update,
+    create_supplier,
+    update_supplier,
     _create_purchase_orders_from_award,
     _save_purchase_request_items,
     _build_purchase_order_transaction_config,
@@ -344,11 +344,13 @@ def compras_():
     """Pantalla principal del modulo de compras."""
     from cacao_accounting.admin.services import is_system_admin_user
     from cacao_accounting.company_context import get_active_company
+    from cacao_accounting.pricing_access import is_purchasing_price_editor
 
     return render_template(
         "compras.html",
         company=get_active_company(),
         can_manage_supplier_groups=is_system_admin_user(),
+        can_manage_purchase_prices=is_purchasing_price_editor(str(current_user.id)),
     )
 
 
@@ -1632,6 +1634,7 @@ def compras_factura_compra_nota_debito_lista():
         page_caption=_("Listado de notas de débito de compra."),
         new_document_type=PURCHASE_DEBIT_NOTE,
         document_type=PURCHASE_DEBIT_NOTE,
+        new_button_url=url_for("compras.compras_factura_compra_nota_debito_monetaria_nueva"),
     )
 
 
@@ -1660,6 +1663,7 @@ def compras_factura_compra_nota_credito_lista():
         page_caption=_("Listado de notas de crédito de compra."),
         new_document_type=PURCHASE_CREDIT_NOTE,
         document_type=PURCHASE_CREDIT_NOTE,
+        new_button_url=url_for("compras.compras_factura_compra_nota_credito_monetaria_nueva"),
     )
 
 
@@ -1681,6 +1685,82 @@ def compras_factura_compra_nota_credito_nueva():
     params = request.args.to_dict()
     params["document_type"] = PURCHASE_CREDIT_NOTE
     return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA_NUEVO, **params))
+
+
+def _compras_nota_monetaria_form(document_type: str):
+    """Renderiza o procesa el formulario de una nota monetaria de compra."""
+    from cacao_accounting.company_context import get_active_company
+    from cacao_accounting.document_flow.service import DocumentFlowError
+    from cacao_accounting.monetary_notes import (
+        DOCUMENT_TYPE_LABELS,
+        create_monetary_note,
+        prepare_form_context,
+    )
+    from cacao_accounting.compras.services import _require_purchase_document_access
+
+    company_codes = _authorized_companies(("purchases",))
+    if not company_codes:
+        preferred = get_active_company(request.values.get("company"))
+        if preferred:
+            company_codes = {preferred}
+    from_invoice_id = request.values.get("from_invoice") or None
+    if from_invoice_id:
+        source_invoice = database.session.get(PurchaseInvoice, str(from_invoice_id))
+        if source_invoice is not None:
+            _require_purchase_document_access(source_invoice, "consultar")
+            company_codes = company_codes or {str(source_invoice.company)}
+
+    values: Any
+    if request.method == "POST" and str(request.form.get("action") or "") == "load":
+        # Recarga de facturas: re-render con los valores enviados sin crear la nota.
+        values = request.form
+    elif request.method == "POST":
+        company = str(request.form.get("company") or "").strip()
+        try:
+            exige_acceso_compania("purchases", company, "crear")
+            note = create_monetary_note(document_type, request.form, str(current_user.id))
+            database.session.commit()
+            flash(_("Nota monetaria creada correctamente."), "success")
+            return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=note.id))
+        except (ValueError, DocumentFlowError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        values = request.form
+    else:
+        values = request.values
+
+    context = prepare_form_context(
+        document_type=document_type,
+        company_codes=company_codes,
+        party_type="supplier",
+        values=values,
+        from_invoice_id=from_invoice_id,
+        user_id=str(current_user.id),
+    )
+    return render_template(
+        "monetary_note_form.html",
+        titulo=_(DOCUMENT_TYPE_LABELS.get(document_type, document_type)) + " - " + APPNAME,
+        cancel_url=url_for("compras.compras_factura_compra_lista"),
+        **context,
+    )
+
+
+@compras.route("/purchase-invoice/monetary-credit-note/new", methods=["GET", "POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "crear")
+def compras_factura_compra_nota_credito_monetaria_nueva():
+    """Crea una nota de crédito monetaria de compra."""
+    return _compras_nota_monetaria_form(PURCHASE_CREDIT_NOTE)
+
+
+@compras.route("/purchase-invoice/monetary-debit-note/new", methods=["GET", "POST"])
+@modulo_activo("purchases")
+@login_required
+@verifica_permiso("purchases", "crear")
+def compras_factura_compra_nota_debito_monetaria_nueva():
+    """Crea una nota de débito monetaria de compra."""
+    return _compras_nota_monetaria_form(PURCHASE_DEBIT_NOTE)
 
 
 @compras.route("/supplier/list")
@@ -1784,7 +1864,29 @@ def compras_proveedor_nuevo():
     if request.method == "POST":
         if any(company not in allowed_companies for company in request.form.getlist("company") if company):
             abort(403)
-        return _handle_supplier_create(request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            create_supplier(request.form, selected_company=selected_company)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            return redirect("/buying/supplier/list")
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("supplier", request.form)
+            flash_error(exc)
+            return render_template(
+                COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="purchases",
+                company_scope_action="crear",
+                group_label=party_group_label(request.form.get("party_group_id") or None),
+            )
     return render_template(
         COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
         form=formulario,
@@ -1839,11 +1941,16 @@ def compras_proveedor_configuracion_compania(supplier_id: str):
     from cacao_accounting.party_management import exigir_companias_tercero
 
     exigir_companias_tercero(supplier_id, "purchases", request.form.getlist("company"))
+    from cacao_accounting.party_master_service import save_party_company_settings
+
     try:
-        upsert_party_company_settings_rows(supplier_id, "supplier", request.form)
+        save_party_company_settings(supplier_id, "supplier", request.form)
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Configuración por compañía del proveedor guardada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1882,7 +1989,32 @@ def compras_proveedor_editar(supplier_id: str):
     )
     if request.method == "POST":
         exigir_companias_tercero(proveedor.id, "purchases", request.form.getlist("company"))
-        return _handle_supplier_update(proveedor, request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            update_supplier(proveedor, request.form)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            flash(_("Proveedor actualizado correctamente."), "success")
+            return redirect(url_for(ROUTE_COMPRAS_PROVEEDOR, supplier_id=proveedor.id))
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("supplier", request.form)
+            flash_error(exc)
+            return render_template(
+                COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                edit=True,
+                registro=proveedor,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="purchases",
+                company_scope_action="editar",
+                group_label=party_group_label(proveedor.party_group_id),
+            )
     from cacao_accounting.database import PaymentTerms
 
     payment_terms = (
@@ -1917,10 +2049,15 @@ def compras_proveedor_contacto_crear(supplier_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        create_party_contact(supplier_id, request.form)
+        save_party_contact(supplier_id, "purchases", request.form)
         database.session.commit()
         flash(_("Contacto agregado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1936,10 +2073,15 @@ def compras_proveedor_contacto_editar(supplier_id: str, link_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        update_party_contact(supplier_id, link_id, request.form)
+        save_party_contact(supplier_id, "purchases", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Contacto actualizado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1953,9 +2095,14 @@ def compras_proveedor_contacto_desactivar(supplier_id: str, link_id: str):
     """Desactiva un contacto de proveedor."""
     _party_or_404(supplier_id)
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import deactivate_party_contact_authorized
+
     try:
-        deactivate_party_contact(supplier_id, link_id)
+        deactivate_party_contact_authorized(supplier_id, link_id, "purchases")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -1972,10 +2119,15 @@ def compras_proveedor_direccion_crear(supplier_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        create_party_address(supplier_id, request.form)
+        save_party_address(supplier_id, "purchases", request.form)
         database.session.commit()
         flash(_("Dirección agregada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1991,10 +2143,15 @@ def compras_proveedor_direccion_editar(supplier_id: str, link_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        update_party_address(supplier_id, link_id, request.form)
+        save_party_address(supplier_id, "purchases", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Dirección actualizada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -2008,9 +2165,14 @@ def compras_proveedor_direccion_desactivar(supplier_id: str, link_id: str):
     """Desactiva una direccion de proveedor."""
     _party_or_404(supplier_id)
     requiere_edicion_tercero(supplier_id, "purchases")
+    from cacao_accounting.party_master_service import deactivate_party_address_authorized
+
     try:
-        deactivate_party_address(supplier_id, link_id)
+        deactivate_party_address_authorized(supplier_id, link_id, "purchases")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -3605,6 +3767,8 @@ def compras_factura_compra_editar(invoice_id: str):
     if not registro:
         abort(404)
     _require_purchase_document_access(registro, "editar")
+    if getattr(registro, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     from cacao_accounting.approval_engine import ApprovalEngine
 
     try:
@@ -3709,6 +3873,8 @@ def compras_factura_compra_duplicar(invoice_id: str):
     if not origen:
         abort(404)
     _require_purchase_document_access(origen, "crear")
+    if getattr(origen, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     if origen.docstatus == 2:
         abort(400)
 
@@ -3810,6 +3976,24 @@ def compras_factura_compra_submit(invoice_id: str):
     exige_acceso_compania("purchases", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    if getattr(registro, "is_monetary_adjustment", False):
+        try:
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+            from cacao_accounting.approval_engine import ApprovalEngine
+
+            validate_monetary_note_for_submission(registro)
+            if ApprovalEngine.handle_submission(registro, current_user, "Nota monetaria"):
+                return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
+            submit_document(registro)  # type: ignore[misc]
+            refresh_source_caches_for_target(registro.document_type or "purchase_invoice", registro.id)
+            log_submit(registro)
+            database.session.commit()
+        except ValueError as exc:
+            database.session.rollback()
+            flash(_(str(exc)), "danger")
+            return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
+        flash(_("Nota monetaria aprobada y contabilizada."), "success")
+        return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
     try:
         _validated_purchase_supplier(registro.supplier_id, registro.company)
         # #2421: el guard de la devolución física debe tomar su lock antes de
@@ -3940,6 +4124,10 @@ def compras_factura_compra_cancel(invoice_id: str):
             source = database.session.get(PurchaseInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)
+        if getattr(registro, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+            refresh_monetary_note_invoices(registro)
         database.session.commit()
     except PostingError as exc:  # type: ignore[misc]
         database.session.rollback()
@@ -4008,7 +4196,11 @@ def _load_landed_cost_new_source(submitted_values):
         abort(400, description=_("Seleccione una sola factura u orden de compra como origen."))
     invoice = _load_landed_cost_invoice(from_invoice_id)
     order = _load_landed_cost_order(from_order_id)
-    source_type = "purchase_invoice" if invoice is not None else "purchase_order" if order is not None else None
+    source_type = None
+    if invoice is not None:
+        source_type = "purchase_invoice"
+    elif order is not None:
+        source_type = "purchase_order"
     return LandedCostSource(
         invoice_id=from_invoice_id,
         order_id=from_order_id,
@@ -4909,11 +5101,16 @@ def compras_proveedor_habilitar_cliente(supplier_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "sales")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_customer_role(supplier_id, enable=True, user_id=current_user.id)
+        toggle_party_role(supplier_id, "customer", True, "sales")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Proveedor habilitado como cliente exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")
@@ -4930,11 +5127,16 @@ def compras_proveedor_deshabilitar_cliente(supplier_id: str):
     from cacao_accounting.party_management import requiere_edicion_tercero
 
     requiere_edicion_tercero(supplier_id, "sales")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_customer_role(supplier_id, enable=False, user_id=current_user.id)
+        toggle_party_role(supplier_id, "customer", False, "sales")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Rol de cliente deshabilitado exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")

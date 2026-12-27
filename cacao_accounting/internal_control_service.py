@@ -17,7 +17,7 @@ from sqlalchemy.sql.elements import BinaryExpression
 from sqlalchemy.sql.dml import Delete, Insert, Update
 from sqlalchemy.sql import operators
 
-from cacao_accounting.audit_trail_service import _current_actor, _json_default
+from cacao_accounting.audit_trail_service import _current_actor, _json_default, current_mcp_flags
 from cacao_accounting.database import (
     AuditTrail,
     DocBase,
@@ -1059,6 +1059,9 @@ def _write_event(mapper: Any, connection: Any, target: Any, action: str) -> None
         after_json=json.dumps(after, default=_json_default, ensure_ascii=False) if after else None,
         changes_json=json.dumps(changes, default=_json_default, ensure_ascii=False) if changes else None,
     )
+    mcp_transaction, mcp_autoapprove = current_mcp_flags()
+    values["mcp_transaction"] = mcp_transaction
+    values["mcp_autoapprove"] = mcp_autoapprove
     from cacao_accounting.audit_chain import stamp_audit_values
 
     stamp_audit_values(connection, values)

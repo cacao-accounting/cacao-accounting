@@ -12,9 +12,15 @@ import json
 import pytest
 from sqlalchemy import select
 
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
+    ARAPOpenItem,
+    Accounts,
+    Book,
     DocumentRelation,
+    GLEntry,
     Party,
     PaymentEntry,
     PaymentReference,
@@ -32,6 +38,8 @@ def _escenario(app) -> dict[str, str]:
     """Create a balanced open invoice/payment pair for the cash route."""
     with app.app_context():
         customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+        ar_account_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code="1105")).scalar_one())
+        book = database.session.execute(select(Book).filter_by(entity="cacao", status="activo")).scalars().first()
         invoice = SalesInvoice(
             company="cacao",
             posting_date=FECHA,
@@ -62,36 +70,70 @@ def _escenario(app) -> dict[str, str]:
         )
         database.session.add_all([invoice, payment])
         database.session.flush()
-        database.session.add_all(
-            [
-                ARAPLedgerEntry(
+
+        openings = [
+            ("sales_invoice", str(invoice.id), invoice.document_no, Decimal("100")),
+            ("payment_entry", str(payment.id), payment.document_no, Decimal("-100")),
+        ]
+        for document_type, document_id, document_no, amount in openings:
+            ledger = ARAPLedgerEntry(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=customer.id,
+                document_type=document_type,
+                document_id=document_id,
+                document_no=document_no,
+                economic_line_id=document_id,
+                posting_date=FECHA,
+                event_type="opening",
+                currency="NIO",
+                document_amount=amount,
+                voucher_type=document_type,
+                voucher_id=document_id,
+            )
+            database.session.add(ledger)
+            database.session.flush()
+            accounting_sign = amount
+            gl_entry = GLEntry(
+                company="cacao",
+                ledger_id=book.id,
+                account_id=ar_account_id,
+                party_type="customer",
+                party_id=customer.id,
+                posting_date=FECHA,
+                voucher_type=document_type,
+                voucher_id=document_id,
+                debit=max(accounting_sign, Decimal("0")),
+                credit=max(-accounting_sign, Decimal("0")),
+            )
+            database.session.add(gl_entry)
+            database.session.flush()
+            _add_book_entry(
+                ledger,
+                book=book,
+                amount=amount,
+                gl_entry=gl_entry,
+            )
+            database.session.add(
+                ARAPOpenItem(
                     company="cacao",
                     ledger_type="AR",
                     party_type="customer",
                     party_id=customer.id,
-                    document_type="sales_invoice",
-                    document_id=invoice.id,
-                    document_no=invoice.document_no,
+                    account_id=ar_account_id,
+                    document_type=document_type,
+                    document_id=document_id,
+                    economic_line_id=document_id,
                     posting_date=FECHA,
-                    event_type="opening",
                     currency="NIO",
-                    document_amount=Decimal("100"),
-                ),
-                ARAPLedgerEntry(
-                    company="cacao",
-                    ledger_type="AR",
-                    party_type="customer",
-                    party_id=customer.id,
-                    document_type="payment_entry",
-                    document_id=payment.id,
-                    document_no=payment.document_no,
-                    posting_date=FECHA,
-                    event_type="opening",
-                    currency="NIO",
-                    document_amount=Decimal("-100"),
-                ),
-            ]
-        )
+                    original_amount=abs(amount),
+                    unallocated_amount=abs(amount),
+                    direction="debit" if amount > 0 else "credit",
+                    status="open",
+                )
+            )
+
         database.session.commit()
         return {"invoice": str(invoice.id), "payment": str(payment.id), "party": str(customer.id)}
 

@@ -23,6 +23,18 @@ def test_lista_de_formatos_renderiza_sus_controles(authenticated_client):
     assert "/admin/print-templates/settings" in body
 
 
+def test_configuracion_global_enlaza_a_formatos_de_impresion(authenticated_client):
+    """La página de Configuración expone el acceso a los formatos de impresión."""
+    client = authenticated_client("admin")
+
+    response = client.get("/settings")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert 'href="/admin/print-templates"' in body
+    assert "Formatos de impresión" in body
+
+
 def test_formulario_de_formato_renderiza_sus_campos(authenticated_client):
     """El alta muestra el cuerpo de plantilla y la hoja de estilos."""
     client = authenticated_client("admin")

@@ -437,6 +437,42 @@ def client(app):
 
 
 @pytest.fixture
+def master_actor_for():
+    """Construye un contexto de actor real para pruebas de servicios maestros."""
+    from cacao_accounting.internal_control_service import audit_actor
+
+    def make_actor(application):
+        with application.app_context():
+            actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one_or_none()
+            if actor is None:
+                actor = User(
+                    user="admin", name="Admin", password=b"unused", classification="admin", active=True, company="cacao"
+                )
+                database.session.add(actor)
+            module = database.session.execute(database.select(Modules).filter_by(module="inventory")).scalar_one_or_none()
+            if module is None:
+                database.session.add(Modules(module="inventory", default=False, enabled=True))
+            database.session.flush()
+            if database.session.execute(database.select(Entity.id).filter_by(code="cacao")).scalar_one_or_none() is not None:
+                grant = database.session.execute(
+                    database.select(UserCompanyAccess).filter_by(user_id=actor.id, company_code="cacao")
+                ).scalar_one_or_none()
+                if grant is None:
+                    database.session.add(UserCompanyAccess(user_id=actor.id, company_code="cacao"))
+            database.session.commit()
+            return audit_actor(str(actor.id), actor.name)
+
+    return make_actor
+
+
+@pytest.fixture
+def master_actor(app, master_actor_for):
+    """Activa un actor de inventario durante una prueba explícitamente marcada."""
+    with master_actor_for(app):
+        yield
+
+
+@pytest.fixture
 def tokens_emitidos(monkeypatch):
     """Captura los JWT de navegador emitidos durante las autenticaciones de la prueba.
 

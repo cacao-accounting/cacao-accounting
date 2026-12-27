@@ -209,7 +209,7 @@ def test_dn_automatica_no_puede_cancelarse_con_factura_activa(entorno_contable_a
         assert stock.actual_qty == Decimal("4")
 
 
-def test_factura_cancela_solo_su_dn_automatica(entorno_contable_aislado):
+def test_factura_cancela_solo_su_dn_automatica(entorno_contable_aislado, monkeypatch):
     """El helper reverte la propiedad y cancela la DN hija, restaurando stock."""
     app = entorno_contable_aislado.app
     item_code, warehouse_code = _preparar_inventario(app)
@@ -218,6 +218,7 @@ def test_factura_cancela_solo_su_dn_automatica(entorno_contable_aislado):
         dn_id = _dn_automatica(app, invoice_id)
         invoice = database.session.get(SalesInvoice, invoice_id)
         actor = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        monkeypatch.setitem(app.config, "INTERNAL_CONTROLS_ENFORCE", True)
         with app.test_request_context("/sales"), audit_actor(actor.id, actor.name):
             _cancel_linked_delivery_note(invoice, reason="Cancelar factura", actor_user_id=actor.id)
         database.session.commit()

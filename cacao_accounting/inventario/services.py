@@ -7,6 +7,7 @@ import logging
 import re
 import sqlite3
 
+from dataclasses import dataclass
 from datetime import date
 
 from decimal import Decimal
@@ -17,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.numbers import coerce_decimal, quantize_scale
+from cacao_accounting.pricing_access import user_can_edit_price_list
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
@@ -31,7 +33,9 @@ from cacao_accounting.database import (
     Entity,
     Item,
     ItemCategory,
+    ItemPrice,
     NamingSeries,
+    PriceList,
     Project,
     PurchaseReceipt,
     StockBin,
@@ -40,8 +44,10 @@ from cacao_accounting.database import (
     UOM,
     Unit,
     Warehouse,
-    WarehouseCompanyAccount,
     database,
+)
+from cacao_accounting.inventario.master_data_service import (  # noqa: F401
+    _validate_warehouse_company_rows,
 )
 
 from cacao_accounting.contabilidad.default_accounts import account_label
@@ -165,6 +171,107 @@ def _inventory_authorized_companies() -> list[str]:
         usuario=current_user.id,
     )
     return list(permissions.obtener_companias_autorizadas()) if permissions.consultar else []
+
+
+@dataclass(frozen=True)
+class ItemPriceListRow:
+    """Precio de un articulo en una lista visible de una compania autorizada."""
+
+    company: str
+    price_list_name: str
+    is_buying: bool
+    is_selling: bool
+    currency: str
+    uom: str
+    min_qty: Decimal | None
+    valid_from: date | None
+    valid_upto: date | None
+    price: Decimal | None
+    item_price_id: str | None
+    can_edit: bool
+
+
+def list_item_price_rows_visible(item_code: str) -> list[ItemPriceListRow]:
+    """Lista precios de compra y venta del articulo segun el alcance del usuario.
+
+    Solo se incluyen listas activas de companias autorizadas en Inventario. Las
+    listas sin tarifa para el articulo se muestran como fila sin precio. Los
+    precios de compra son de solo lectura; una tarifa de una lista de venta es
+    editable si el usuario tiene permiso vigente para editar precios de venta.
+    """
+    companies = _inventory_authorized_companies()
+    if not companies:
+        return []
+    price_lists = list(
+        database.session.execute(
+            database.select(PriceList)
+            .where(PriceList.company.in_(companies), PriceList.is_active.is_(True))
+            .order_by(PriceList.company, PriceList.is_selling, PriceList.name)
+        ).scalars()
+    )
+    if not price_lists:
+        return []
+    list_ids = [price_list.id for price_list in price_lists]
+    prices = list(
+        database.session.execute(
+            database.select(ItemPrice).where(
+                ItemPrice.item_code == item_code,
+                ItemPrice.price_list_id.in_(list_ids),
+            )
+        ).scalars()
+    )
+    prices_by_list: dict[str, list[ItemPrice]] = {list_id: [] for list_id in list_ids}
+    for price in prices:
+        prices_by_list.setdefault(price.price_list_id, []).append(price)
+    rows: list[ItemPriceListRow] = []
+    for price_list in price_lists:
+        editable_list = price_list.is_selling and not price_list.is_buying and user_can_edit_price_list(price_list)
+        entries = sorted(
+            prices_by_list.get(price_list.id, []),
+            key=lambda entry: (
+                entry.uom or "",
+                entry.min_qty is not None,
+                entry.min_qty if entry.min_qty is not None else Decimal("0"),
+                entry.valid_from or date.min,
+                entry.valid_upto or date.max,
+            ),
+        )
+        if not entries:
+            rows.append(
+                ItemPriceListRow(
+                    company=str(price_list.company or ""),
+                    price_list_name=price_list.name,
+                    is_buying=bool(price_list.is_buying),
+                    is_selling=bool(price_list.is_selling),
+                    currency=str(price_list.currency or ""),
+                    uom="",
+                    min_qty=None,
+                    valid_from=None,
+                    valid_upto=None,
+                    price=None,
+                    item_price_id=None,
+                    can_edit=False,
+                )
+            )
+            continue
+        for entry in entries:
+            rows.append(
+                ItemPriceListRow(
+                    company=str(price_list.company or ""),
+                    price_list_name=price_list.name,
+                    is_buying=bool(price_list.is_buying),
+                    is_selling=bool(price_list.is_selling),
+                    currency=str(price_list.currency or ""),
+                    uom=str(entry.uom or ""),
+                    min_qty=entry.min_qty,
+                    valid_from=entry.valid_from,
+                    valid_upto=entry.valid_upto,
+                    price=entry.price,
+                    item_price_id=entry.id,
+                    can_edit=editable_list,
+                )
+            )
+    return rows
 
 
 def _inventory_company_choices() -> list[tuple[str, str]]:
@@ -369,6 +476,9 @@ def _process_item_edit(item, formulario):
         invalidate_cache("smart-select-master-data")
         flash(_("Artículo actualizado correctamente."), "success")
         return redirect(url_for("inventario.inventario_articulo", item_id=item.code))
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -543,46 +653,6 @@ def _warehouse_company_rows_for_template(form_data: Any) -> list[dict[str, str]]
             }
         )
     return rows or [{"company": "", "company_label": "", "inventory_account_id": "", "inventory_account_label": ""}]
-
-
-def _validate_warehouse_company_rows(rows: list[dict[str, str]]) -> None:
-    """Valida filas contables de bodega por compañía."""
-    if not rows:
-        raise ValueError(_("La bodega requiere al menos una configuración por compañía."))
-    if len(rows) > 1:
-        raise ValueError(_("El modelo actual permite una sola compañía por bodega."))
-    seen: set[str] = set()
-    for row in rows:
-        company = row["company"]
-        if company in seen:
-            raise ValueError(_("No se puede repetir la misma compañía en la bodega."))
-        seen.add(company)
-        company_exists = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-        if company_exists is None:
-            raise ValueError(_("La compañía seleccionada no existe."))
-        account_id = row["inventory_account_id"]
-        if not account_id:
-            raise ValueError(_("La cuenta de inventario es obligatoria para la configuración de la bodega."))
-        account = database.session.get(Accounts, account_id)
-        if account is None or account.entity != company:
-            raise ValueError(_("La cuenta de inventario debe pertenecer a la compañía seleccionada."))
-        if (account.account_type or "").strip().lower() != "inventory":
-            raise ValueError(_("La cuenta seleccionada debe ser de tipo inventario."))
-        if not account.active or not account.enabled or account.group:
-            raise ValueError(_("La cuenta de inventario debe estar activa, habilitada y ser una cuenta hoja."))
-
-
-def _save_warehouse_company_rows(warehouse_code: str, rows: list[dict[str, str]]) -> None:
-    """Persist warehouse company accounting configuration."""
-    for row in rows:
-        database.session.add(
-            WarehouseCompanyAccount(
-                warehouse_code=warehouse_code,
-                company=row["company"],
-                inventory_account_id=row["inventory_account_id"] or None,
-                is_active=True,
-            )
-        )
 
 
 def _form_decimal(

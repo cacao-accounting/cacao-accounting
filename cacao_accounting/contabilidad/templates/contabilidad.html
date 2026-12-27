@@ -216,6 +216,28 @@
 
   {# ── Columna 6: Flujo de Efectivo ─────────────────── #}
   <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-arrow-left-right"></i> {{ _("Conciliación") }}</h5>
+    <ul class="ca-module-links">
+      {% if acceso.autorizado %}
+      <li>
+        <a href="{{ url_for('contabilidad.open_item_settlement', source_module='accounting') }}">{{ _('Conciliar partidas abiertas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
+        <a href="{{ url_for('contabilidad.open_item_settlement_list', source_module='accounting') }}">{{ _('Conciliaciones realizadas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      {% else %}
+      <li class="ca-no-access">
+        <span>{{ _('Conciliar partidas abiertas') }}</span>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access', view_permission='access')) }}
+      </li>
+      {% endif %}
+    </ul>
+  </div>
+
+  <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-cash-stack"></i> {{ _("Flujo de efectivo") }}</h5>  <div class="ca-module-card ca-module-card--secondary">
     <h5><i class="bi bi-cash-stack"></i> {{ _("Flujo de efectivo") }}</h5>
     <ul class="ca-module-links">
 

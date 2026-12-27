@@ -14,8 +14,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
+    ARAPOpenItem,
+    Accounts,
+    Book,
     DocumentRelation,
     GLEntry,
     Party,
@@ -82,36 +87,65 @@ def _escenario(party_type: str) -> tuple[str, str, str]:
     )
     database.session.add_all([factura, pago])
     database.session.flush()
-    database.session.add_all(
-        [
-            ARAPLedgerEntry(
+    account_code = "1105" if ledger_type == "AR" else "2101"
+    account_id = str(database.session.execute(select(Accounts.id).filter_by(entity="cacao", code=account_code)).scalar_one())
+    book = database.session.execute(select(Book).filter_by(entity="cacao", status="activo")).scalars().first()
+    for document_type, document_id, document_no, amount in [
+        (factura.document_type, str(factura.id), factura.document_no, Decimal("100")),
+        ("payment_entry", str(pago.id), pago.document_no, Decimal("-100")),
+    ]:
+        ledger = ARAPLedgerEntry(
+            company="cacao",
+            ledger_type=ledger_type,
+            party_type=party_type,
+            party_id=party_id,
+            document_type=document_type,
+            document_id=document_id,
+            document_no=document_no,
+            economic_line_id=document_id,
+            posting_date=FECHA,
+            event_type="opening",
+            currency="NIO",
+            document_amount=amount,
+            voucher_type=document_type,
+            voucher_id=document_id,
+        )
+        database.session.add(ledger)
+        database.session.flush()
+        accounting_sign = amount if ledger_type == "AR" else -amount
+        gl_entry = GLEntry(
+            company="cacao",
+            ledger_id=book.id,
+            account_id=account_id,
+            party_type=party_type,
+            party_id=party_id,
+            posting_date=FECHA,
+            voucher_type=document_type,
+            voucher_id=document_id,
+            debit=max(accounting_sign, Decimal("0")),
+            credit=max(-accounting_sign, Decimal("0")),
+        )
+        database.session.add(gl_entry)
+        database.session.flush()
+        _add_book_entry(ledger, book=book, amount=amount, gl_entry=gl_entry)
+        database.session.add(
+            ARAPOpenItem(
                 company="cacao",
                 ledger_type=ledger_type,
                 party_type=party_type,
                 party_id=party_id,
-                document_type=factura.document_type,
-                document_id=factura.id,
-                document_no=factura.document_no,
+                account_id=account_id,
+                document_type=document_type,
+                document_id=document_id,
+                economic_line_id=document_id,
                 posting_date=FECHA,
-                event_type="opening",
                 currency="NIO",
-                document_amount=Decimal("100"),
-            ),
-            ARAPLedgerEntry(
-                company="cacao",
-                ledger_type=ledger_type,
-                party_type=party_type,
-                party_id=party_id,
-                document_type="payment_entry",
-                document_id=pago.id,
-                document_no=pago.document_no,
-                posting_date=FECHA,
-                event_type="opening",
-                currency="NIO",
-                document_amount=Decimal("-100"),
-            ),
-        ]
-    )
+                original_amount=abs(amount),
+                unallocated_amount=abs(amount),
+                direction="debit" if amount > 0 else "credit",
+                status="open",
+            )
+        )
     database.session.commit()
     return str(factura.id), str(pago.id), party_id
 

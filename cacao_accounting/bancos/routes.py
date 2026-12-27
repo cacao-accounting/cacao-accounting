@@ -69,7 +69,7 @@ from cacao_accounting.database.helpers import get_active_naming_series
 
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
-from cacao_accounting.contabilidad.posting import PostingError, cancel_document, submit_document
+from cacao_accounting.contabilidad.posting import PostingError, cancel_document
 
 
 from cacao_accounting.document_flow.service import DocumentFlowError, apply_payment_reconciliation
@@ -95,26 +95,19 @@ from cacao_accounting.decorators import (
 from cacao_accounting.version import APPNAME
 from cacao_accounting.document_versioning import check_document_version, reject_stale_document_edit
 
-from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_submit
+from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel
 
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
     PettyCashExpenseLine,
     PettyCashExpenseTaxLineInput,
-    _optional_text,
     _safe_bank_reconciliation_candidates,
-    _validate_bank_account_numbering_defaults,
-    _validate_bank_account_references,
-    _validate_payment_gl_accounts,
-    _ensure_bank_account_counter_mapping,
     _lookup_series_name,
     _lookup_counter_name,
-    _ensure_bank_account_numbering_config,
     _paginate_list,
     _bank_reconciliation_allocated_amount,
     _post_bank_difference_adjustment,
     currency_decimals,
-    _save_numbering_configs,
     _build_numbering_config_response,
     _form_decimal,
     _create_payment_from_request,
@@ -124,7 +117,6 @@ from cacao_accounting.bancos.services import (
     latest_payment_external_reference,
     list_payment_external_reference_versions,
     _payment_source_rows_from_request,
-    create_petty_cash_account,
     create_petty_cash_expense,
     save_petty_cash_expense_draft,
     post_petty_cash_expense_draft,
@@ -146,10 +138,7 @@ from cacao_accounting.bancos.services import (
     replenish_petty_cash,
     set_petty_cash_replenishment_status,
     post_petty_cash_reconciliation_adjustment,
-    set_petty_cash_default,
     set_petty_cash_voucher_status,
-    toggle_petty_cash_active,
-    update_petty_cash_account,
     update_petty_cash_reconciliation,
 )
 
@@ -1051,11 +1040,13 @@ def bancos_banco_nuevo():
     formulario = FormularioBanco()
     titulo = _("Nuevo Banco") + " - " + APPNAME
     if formulario.validate_on_submit():
-        banco = Bank(
-            name=request.form.get("name"),
-            swift_code=request.form.get("swift_code"),
-        )
-        database.session.add(banco)
+        from cacao_accounting.bancos.master_data_service import create_bank
+
+        try:
+            create_bank({"name": request.form.get("name"), "swift_code": request.form.get("swift_code")})
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         database.session.commit()
         return redirect("/cash_management/bank/list")
     return render_template("bancos/banco_nuevo.html", form=formulario, titulo=titulo)
@@ -1090,8 +1081,13 @@ def bancos_banco_editar(bank_id):
     formulario = FormularioBanco(obj=registro)
     titulo = _("Editar banco") + " - " + APPNAME
     if formulario.validate_on_submit():
-        registro.name = formulario.name.data
-        registro.swift_code = formulario.swift_code.data or None
+        from cacao_accounting.bancos.master_data_service import update_bank
+
+        try:
+            update_bank(registro, {"name": formulario.name.data, "swift_code": formulario.swift_code.data})
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         database.session.commit()
         flash(_("Banco actualizado."), "success")
         return redirect(url_for("bancos.bancos_banco", bank_id=registro.id))
@@ -1107,7 +1103,13 @@ def bancos_banco_toggle_active(bank_id):
     registro = database.session.get(Bank, bank_id)
     if not registro:
         abort(404)
-    registro.is_active = not registro.is_active
+    from cacao_accounting.bancos.master_data_service import update_bank
+
+    try:
+        update_bank(registro, {"is_active": not registro.is_active})
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Estado del banco actualizado."), "success")
     return redirect(url_for("bancos.bancos_banco", bank_id=registro.id))
@@ -1167,55 +1169,35 @@ def bancos_cuenta_bancaria_nuevo():
     ]
     titulo = _("Nueva Cuenta Bancaria") + " - " + APPNAME
     if formulario.validate_on_submit():
-        gl_account_id = request.form.get("gl_account_id") or None
-        company = request.form.get("company")
-        account_kind = request.form.get("account_kind") or "bank"
-        default_naming_series_id = request.form.get("default_naming_series_id") or None
-        default_external_counter_id = request.form.get("default_external_counter_id") or None
-        exige_acceso_compania("cash", company, "crear")
+        from cacao_accounting.bancos.master_data_service import create_bank_account
+
         try:
-            _validate_bank_account_references(
-                company=company,
-                bank_id=request.form.get("bank_id"),
-                currency=request.form.get("currency") or None,
-                gl_account_id=gl_account_id,
-                account_kind=account_kind,
-            )
-            default_naming_series_id, default_external_counter_id = _validate_bank_account_numbering_defaults(
-                company=company,
-                naming_series_id=default_naming_series_id,
-                external_counter_id=default_external_counter_id,
-            )
-        except IdentifierConfigurationError as exc:
+            create_bank_account(request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
             flash(_(str(exc)), "danger")
             return render_template(BANCOS_BANCO_CUENTA_NUEVO_HTML, form=formulario, titulo=titulo)
-        cuenta = BankAccount(
-            bank_id=request.form.get("bank_id") or None,
-            company=company,
-            account_kind=account_kind,
-            account_name=request.form.get("account_name"),
-            # Un número vacío es ausencia de número, no una cadena repetible:
-            # la restricción única (compañía, account_no) solo debe comparar
-            # números realmente informados.
-            account_no=_optional_text(request.form.get("account_no")),
-            iban=request.form.get("iban"),
-            currency=request.form.get("currency") or None,
-            gl_account_id=gl_account_id,
-            default_naming_series_id=default_naming_series_id,
-            default_external_counter_id=default_external_counter_id,
-        )
-        database.session.add(cuenta)
-        try:
-            database.session.flush()
-            _ensure_bank_account_counter_mapping(cuenta)
-            _ensure_bank_account_numbering_config(cuenta)
-            database.session.commit()
         except IntegrityError:
             database.session.rollback()
             flash(_("Ya existe una cuenta bancaria con ese número para la compañía indicada."), "danger")
             return render_template(BANCOS_BANCO_CUENTA_NUEVO_HTML, form=formulario, titulo=titulo)
         return redirect("/cash_management/bank-account/list")
     return render_template(BANCOS_BANCO_CUENTA_NUEVO_HTML, form=formulario, titulo=titulo)
+
+
+def _save_numbering_configs(bank_account: BankAccount) -> dict[str, str]:
+    """Extrae el JSON de la petición y delega el guardado al servicio headless."""
+    from cacao_accounting.bancos.master_data_service import save_bank_account_numbering_configs
+
+    data = request.get_json(force=True) or {}
+    configs = data.get("configs") if isinstance(data, dict) else None
+    result = save_bank_account_numbering_configs(bank_account, configs)
+    database.session.commit()
+    return result
 
 
 @bancos.route("/bank-account/<account_id>")
@@ -1402,25 +1384,20 @@ def caja_chica_nuevo():
     titulo = _("Nueva Caja Chica") + " - " + APPNAME
 
     if formulario.validate_on_submit() or request.method == "POST":
+        from cacao_accounting.bancos.master_data_service import create_petty_cash_fund
+
         company = request.form.get("company")
         if not company:
             flash(_("Seleccione una compañía."), "danger")
             return render_template(BANCOS_CAJA_CHICA_NUEVO_HTML, form=formulario, usuarios=usuarios, titulo=titulo)
-        exige_acceso_compania("cash", company, "crear")
         try:
-            create_petty_cash_account(
-                company=company,
-                account_id=request.form.get("account_id") or "",
-                name=request.form.get("name") or "",
-                currency=request.form.get("currency") or None,
-                custodian_id=request.form.get("custodian_id") or None,
-                float_amount=_form_decimal("float_amount", "0"),
-                overdraft_limit=_form_decimal("overdraft_limit", "0"),
-                is_default=request.form.get("is_default") == "1",
-                is_active=request.form.get("is_active") is not None,
-                notes=request.form.get("notes") or None,
-            )
+            create_petty_cash_fund(request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
+            database.session.rollback()
             flash(_(str(exc)), "danger")
             return render_template(BANCOS_CAJA_CHICA_NUEVO_HTML, form=formulario, usuarios=usuarios, titulo=titulo)
         return redirect(url_for("bancos.caja_chica_lista"))
@@ -1471,19 +1448,16 @@ def caja_chica_editar(pc_id):
     from cacao_accounting.contabilidad.auxiliares import obtener_lista_monedas
 
     if request.method == "POST":
+        from cacao_accounting.bancos.master_data_service import update_petty_cash_fund
+
         try:
-            update_petty_cash_account(
-                registro,
-                name=request.form.get("name"),
-                account_id=request.form.get("account_id") or None,
-                currency=request.form.get("currency") or None,
-                custodian_id=request.form.get("custodian_id") or None,
-                float_amount=_form_decimal("float_amount", "0") if request.form.get("float_amount") else None,
-                overdraft_limit=_form_decimal("overdraft_limit", "0") if request.form.get("overdraft_limit") else None,
-                notes=request.form.get("notes") or None,
-                actor_id=str(current_user.id),
-            )
+            update_petty_cash_fund(registro, request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
+            database.session.rollback()
             flash(_(str(exc)), "danger")
         return redirect(url_for(BANCOS_CAJA_CHICA_ENDPOINT, pc_id=registro.id))
 
@@ -1525,7 +1499,14 @@ def caja_chica_predeterminada(pc_id):
     if not registro:
         abort(404)
     exige_acceso_compania("cash", registro.company, "editar")
-    set_petty_cash_default(registro)
+    from cacao_accounting.bancos.master_data_service import set_petty_cash_fund_default
+
+    try:
+        set_petty_cash_fund_default(registro)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     flash(_("Caja chica marcada como predeterminada."), "success")
     return redirect(url_for(BANCOS_CAJA_CHICA_ENDPOINT, pc_id=registro.id))
 
@@ -1539,8 +1520,14 @@ def caja_chica_alternar(pc_id):
     if not registro:
         abort(404)
     exige_acceso_compania("cash", registro.company, "editar")
+    from cacao_accounting.bancos.master_data_service import toggle_petty_cash_fund
+
     try:
-        toggle_petty_cash_active(registro)
+        toggle_petty_cash_fund(registro)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash(str(exc), "danger")
@@ -2967,23 +2954,21 @@ def bancos_pago_submit(payment_id: str):
         abort(400)
     try:
         from cacao_accounting.approval_engine import ApprovalEngine
+        from cacao_accounting.bancos.collection_service import submit_payment
 
         if ApprovalEngine.handle_submission(registro, current_user, "Pago"):
             return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
 
-        # Revalida al contabilizar: una cuenta pudo desactivarse o convertirse
-        # en agrupadora después de guardar el borrador.
-        _validate_payment_gl_accounts(
-            company=registro.company,
-            payment_type=registro.payment_type,
-            bank_account_id=registro.bank_account_id,
-            target_bank_account_id=registro.target_bank_account_id,
-            paid_from_account_id=registro.paid_from_account_id,
-            paid_to_account_id=registro.paid_to_account_id,
+        submit_payment(
+            registro,
+            actor_id=str(current_user.id),
+            actor_name=str(getattr(current_user, "name", "") or getattr(current_user, "user", "") or current_user.id),
+            authorization="cash",
         )
-        submit_document(registro)  # type: ignore[misc]
-        log_submit(registro)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except (PostingError, ValueError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash(_(str(exc)), "danger")

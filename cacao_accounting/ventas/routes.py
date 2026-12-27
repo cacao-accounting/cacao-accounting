@@ -75,8 +75,8 @@ from cacao_accounting.decorators import (  # noqa: F401
 
 
 from cacao_accounting.party_settings import (
+    draft_party_company_settings_rows,
     party_company_settings_rows,
-    upsert_party_company_settings_rows,
 )
 
 from cacao_accounting.party_management import (  # noqa: F401
@@ -120,8 +120,8 @@ from cacao_accounting.ventas.services import (
     _require_delivery_note_access,
     _can_manage_delivery_notes,
     _require_sales_document_access,
-    _handle_cliente_create,
-    _handle_cliente_update,
+    create_customer,
+    update_customer,
     _handle_sales_request_update,
     _handle_sales_order_update,
     _save_sales_request_items,
@@ -489,7 +489,11 @@ def ventas_():
     """Modulo de ventas."""
     from cacao_accounting.company_context import get_active_company
 
-    return render_template("ventas.html", company=get_active_company())
+    return render_template(
+        "ventas.html",
+        company=get_active_company(),
+        can_manage_sale_prices=is_sales_price_editor(str(current_user.id)),
+    )
 
 
 @ventas.route("/sales-order/list")
@@ -865,7 +869,10 @@ def ventas_factura_venta_nota_debito_lista():
     consulta = _paginate_list(
         SalesInvoice,
         (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
-        database.select(SalesInvoice).filter_by(document_type="sales_debit_note"),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_debit_note",
+            SalesInvoice.is_monetary_adjustment.is_(False),
+        ),
     )
     titulo = _("Listado de Notas de Débito de Venta") + " - " + APPNAME
     return render_template(
@@ -889,7 +896,10 @@ def ventas_factura_venta_devolucion_lista():
     consulta = _paginate_list(
         SalesInvoice,
         (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
-        database.select(SalesInvoice).filter(SalesInvoice.document_type.in_(["sales_credit_note", "sales_return"])),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type.in_(["sales_credit_note", "sales_return"]),
+            SalesInvoice.is_monetary_adjustment.is_(False),
+        ),
     )
     titulo = _("Listado de Devoluciones de Venta") + " - " + APPNAME
     return render_template(
@@ -919,6 +929,137 @@ def ventas_factura_venta_nota_credito_lista():
 def ventas_factura_venta_devolucion_nueva():
     """Redirige al formulario de factura de venta como devolucion (sales_return)."""
     return redirect(url_for("ventas.ventas_factura_venta_nuevo", document_type="sales_return"))
+
+
+@ventas.route("/sales-invoice/monetary-credit-note/list")
+@modulo_activo("sales")
+@login_required
+def ventas_factura_venta_nota_credito_monetaria_lista():
+    """Listado de notas de crédito monetarias de venta."""
+    consulta = _paginate_list(
+        SalesInvoice,
+        (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_credit_note",
+            SalesInvoice.is_monetary_adjustment.is_(True),
+        ),
+    )
+    titulo = _("Listado de Notas de Crédito de Venta") + " - " + APPNAME
+    return render_template(
+        "ventas/factura_venta_devolucion_lista.html",
+        consulta=consulta,
+        titulo=titulo,
+        page_heading=_("Listado de Notas de Crédito de Venta"),
+        new_button_label=_("Nueva Nota de Crédito"),
+        page_caption=_("Listado de notas de crédito monetarias de venta."),
+        new_document_type="sales_credit_note",
+        document_type="sales_credit_note",
+        new_button_url=url_for("ventas.ventas_factura_venta_nota_credito_monetaria_nueva"),
+        list_endpoint="ventas.ventas_factura_venta_nota_credito_monetaria_lista",
+    )
+
+
+@ventas.route("/sales-invoice/monetary-debit-note/list")
+@modulo_activo("sales")
+@login_required
+def ventas_factura_venta_nota_debito_monetaria_lista():
+    """Listado de notas de débito monetarias de venta."""
+    consulta = _paginate_list(
+        SalesInvoice,
+        (SalesInvoice.document_no, SalesInvoice.customer_name, SalesInvoice.remarks),
+        database.select(SalesInvoice).filter(
+            SalesInvoice.document_type == "sales_debit_note",
+            SalesInvoice.is_monetary_adjustment.is_(True),
+        ),
+    )
+    titulo = _("Listado de Notas de Débito de Venta") + " - " + APPNAME
+    return render_template(
+        "ventas/factura_venta_devolucion_lista.html",
+        consulta=consulta,
+        titulo=titulo,
+        page_heading=_("Listado de Notas de Débito de Venta"),
+        new_button_label=_("Nueva Nota de Débito"),
+        page_caption=_("Listado de notas de débito monetarias de venta."),
+        new_document_type="sales_debit_note",
+        document_type="sales_debit_note",
+        new_button_url=url_for("ventas.ventas_factura_venta_nota_debito_monetaria_nueva"),
+        list_endpoint="ventas.ventas_factura_venta_nota_debito_monetaria_lista",
+    )
+
+
+def _ventas_nota_monetaria_form(document_type: str):
+    """Renderiza o procesa el formulario de una nota monetaria de venta."""
+    from cacao_accounting.document_flow.service import DocumentFlowError
+    from cacao_accounting.monetary_notes import (
+        DOCUMENT_TYPE_LABELS,
+        create_monetary_note,
+        prepare_form_context,
+    )
+    from cacao_accounting.company_context import get_active_company
+
+    company_codes = _authorized_companies(("sales",))
+    if not company_codes:
+        preferred = get_active_company(request.values.get("company"))
+        if preferred:
+            company_codes = {preferred}
+    from_invoice_id = request.values.get("from_invoice") or None
+    if from_invoice_id:
+        source_invoice = database.session.get(SalesInvoice, str(from_invoice_id))
+        if source_invoice is not None:
+            _require_sales_document_access(source_invoice, "consultar")
+            company_codes = company_codes or {str(source_invoice.company)}
+
+    values: Any
+    if request.method == "POST" and str(request.form.get("action") or "") == "load":
+        # Recarga de facturas: re-render con los valores enviados sin crear la nota.
+        values = request.form
+    elif request.method == "POST":
+        company = str(request.form.get("company") or "").strip()
+        try:
+            exige_acceso_compania("sales", company, "crear")
+            note = create_monetary_note(document_type, request.form, str(current_user.id))
+            database.session.commit()
+            flash(_("Nota monetaria creada correctamente."), "success")
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=note.id))
+        except (ValueError, DocumentFlowError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        values = request.form
+    else:
+        values = request.values
+
+    context = prepare_form_context(
+        document_type=document_type,
+        company_codes=company_codes,
+        party_type="customer",
+        values=values,
+        from_invoice_id=from_invoice_id,
+        user_id=str(current_user.id),
+    )
+    return render_template(
+        "monetary_note_form.html",
+        titulo=_(DOCUMENT_TYPE_LABELS.get(document_type, document_type)) + " - " + APPNAME,
+        cancel_url=url_for("ventas.ventas_factura_venta_lista"),
+        **context,
+    )
+
+
+@ventas.route("/sales-invoice/monetary-credit-note/new", methods=["GET", "POST"])
+@modulo_activo("sales")
+@login_required
+@verifica_permiso("sales", "crear")
+def ventas_factura_venta_nota_credito_monetaria_nueva():
+    """Crea una nota de crédito monetaria de venta."""
+    return _ventas_nota_monetaria_form("sales_credit_note")
+
+
+@ventas.route("/sales-invoice/monetary-debit-note/new", methods=["GET", "POST"])
+@modulo_activo("sales")
+@login_required
+@verifica_permiso("sales", "crear")
+def ventas_factura_venta_nota_debito_monetaria_nueva():
+    """Crea una nota de débito monetaria de venta."""
+    return _ventas_nota_monetaria_form("sales_debit_note")
 
 
 @ventas.route("/customer/list")
@@ -976,7 +1117,29 @@ def ventas_cliente_nuevo():
     if request.method == "POST":
         if any(company not in allowed_companies for company in request.form.getlist("company") if company):
             abort(403)
-        return _handle_cliente_create(request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            create_customer(request.form, selected_company=selected_company)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            return redirect("/sales/customer/list")
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("customer", request.form)
+            flash_error(exc)
+            return render_template(
+                VENTAS_CLIENTE_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="sales",
+                company_scope_action="crear",
+                group_label=party_group_label(request.form.get("party_group_id") or None),
+            )
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
         form=formulario,
@@ -1036,11 +1199,16 @@ def ventas_cliente_configuracion_compania(customer_id: str):
     # #1280: el POST procesa compañías presentes y elimina las omitidas;
     # ambas listas exigen permiso de edición por compañía antes de mutar.
     exigir_companias_tercero(registro.id, "sales", request.form.getlist("company"))
+    from cacao_accounting.party_master_service import save_party_company_settings
+
     try:
-        upsert_party_company_settings_rows(customer_id, "customer", request.form)
+        save_party_company_settings(customer_id, "customer", request.form)
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Configuración por compañía del cliente guardada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1079,7 +1247,32 @@ def ventas_cliente_editar(customer_id: str):
     )
     if request.method == "POST":
         exigir_companias_tercero(cliente.id, "sales", request.form.getlist("company"))
-        return _handle_cliente_update(cliente, request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            update_customer(cliente, request.form)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            flash(_("Cliente actualizado correctamente."), "success")
+            return redirect(url_for("ventas.ventas_cliente", customer_id=cliente.id))
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("customer", request.form)
+            flash_error(exc)
+            return render_template(
+                VENTAS_CLIENTE_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                edit=True,
+                registro=cliente,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="sales",
+                company_scope_action="editar",
+                group_label=party_group_label(cliente.party_group_id),
+            )
     from cacao_accounting.database import PaymentTerms
 
     payment_terms = (
@@ -1112,10 +1305,15 @@ def ventas_cliente_contacto_crear(customer_id: str):
     """Crea un contacto para un cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        create_party_contact(customer_id, request.form)
+        save_party_contact(customer_id, "sales", request.form)
         database.session.commit()
         flash(_("Contacto agregado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1129,10 +1327,15 @@ def ventas_cliente_contacto_editar(customer_id: str, link_id: str):
     """Edita un contacto de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        update_party_contact(customer_id, link_id, request.form)
+        save_party_contact(customer_id, "sales", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Contacto actualizado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1146,9 +1349,14 @@ def ventas_cliente_contacto_desactivar(customer_id: str, link_id: str):
     """Desactiva un contacto de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import deactivate_party_contact_authorized
+
     try:
-        deactivate_party_contact(customer_id, link_id)
+        deactivate_party_contact_authorized(customer_id, link_id, "sales")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -1163,10 +1371,15 @@ def ventas_cliente_direccion_crear(customer_id: str):
     """Crea una direccion para un cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        create_party_address(customer_id, request.form)
+        save_party_address(customer_id, "sales", request.form)
         database.session.commit()
         flash(_("Dirección agregada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1180,10 +1393,15 @@ def ventas_cliente_direccion_editar(customer_id: str, link_id: str):
     """Edita una direccion de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        update_party_address(customer_id, link_id, request.form)
+        save_party_address(customer_id, "sales", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Dirección actualizada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1197,9 +1415,14 @@ def ventas_cliente_direccion_desactivar(customer_id: str, link_id: str):
     """Desactiva una direccion de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import deactivate_party_address_authorized
+
     try:
-        deactivate_party_address(customer_id, link_id)
+        deactivate_party_address_authorized(customer_id, link_id, "sales")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -2593,6 +2816,8 @@ def _validate_sales_invoice_editable(registro: SalesInvoice | None) -> SalesInvo
     if not registro:
         abort(404)
     _require_sales_document_access(registro, "editar")
+    if getattr(registro, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     from cacao_accounting.approval_engine import ApprovalEngine
 
     try:
@@ -2722,6 +2947,8 @@ def ventas_factura_venta_duplicar(invoice_id: str):
     if not origen:
         abort(404)
     _require_sales_document_access(origen, "crear")
+    if getattr(origen, "is_monetary_adjustment", False):
+        abort(400, description=_("Las notas monetarias no se editan ni duplican con el formulario estándar."))
     if origen.docstatus == 2:
         abort(400)
 
@@ -2881,6 +3108,24 @@ def ventas_factura_venta_submit(invoice_id: str):
     exige_acceso_compania("sales", registro.company, "autorizar")
     if registro.docstatus != 0:
         abort(400)
+    if getattr(registro, "is_monetary_adjustment", False):
+        try:
+            from cacao_accounting.monetary_notes import validate_monetary_note_for_submission
+            from cacao_accounting.approval_engine import ApprovalEngine
+
+            validate_monetary_note_for_submission(registro)
+            if ApprovalEngine.handle_submission(registro, current_user, "Nota monetaria"):
+                return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+            submit_document(registro)  # type: ignore[misc]
+            refresh_source_caches_for_target(registro.document_type or "sales_invoice", registro.id)
+            log_submit(registro)
+            database.session.commit()
+        except ValueError as exc:
+            database.session.rollback()
+            flash(_(str(exc)), "danger")
+            return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
+        flash(_("Nota monetaria aprobada y contabilizada."), "success")
+        return redirect(url_for(_ENDPOINT_FACTURA_VENTA, invoice_id=invoice_id))
     warnings: list[str] = []
     stock_warnings: list[str] = []
     try:
@@ -3034,6 +3279,10 @@ def ventas_factura_venta_cancel(invoice_id: str):
             source = database.session.get(SalesInvoice, registro.reversal_of)
             if source:
                 refresh_outstanding_amount_cache(source)
+        if getattr(registro, "is_monetary_adjustment", False):
+            from cacao_accounting.monetary_notes import refresh_monetary_note_invoices
+
+            refresh_monetary_note_invoices(registro)
         database.session.commit()
     except (PostingError, ValueError, SQLAlchemyError) as exc:  # type: ignore[misc]
         database.session.rollback()
@@ -3051,11 +3300,16 @@ def ventas_cliente_habilitar_proveedor(customer_id: str):
     # #1282: el rol concedido pertenece a Compras; la transición exige
     # edición del módulo destino, no solo del módulo de origen.
     requiere_edicion_tercero(customer_id, "purchases")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_supplier_role(customer_id, enable=True, user_id=current_user.id)
+        toggle_party_role(customer_id, "supplier", True, "purchases")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Cliente habilitado como proveedor exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")
@@ -3070,11 +3324,16 @@ def ventas_cliente_deshabilitar_proveedor(customer_id: str):
     # #1282: el rol concedido pertenece a Compras; la transición exige
     # edición del módulo destino, no solo del módulo de origen.
     requiere_edicion_tercero(customer_id, "purchases")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_supplier_role(customer_id, enable=False, user_id=current_user.id)
+        toggle_party_role(customer_id, "supplier", False, "purchases")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Rol de proveedor deshabilitado exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")

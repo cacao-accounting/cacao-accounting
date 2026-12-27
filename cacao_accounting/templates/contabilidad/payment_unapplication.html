@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block contenido %}
+<div class="ca-card mb-3">
+  <div class="ca-card-header"><h1 class="h5 mb-0">{{ _("Desaplicar pagos de facturas") }}</h1></div>
+  <div class="p-3">
+    <p>{{ _("Seleccione la factura cuya aplicación desea revertir. El pago permanecerá registrado y el importe quedará disponible para conciliarse nuevamente.") }}</p>
+    <form method="get" class="row g-2 align-items-end">
+      <input type="hidden" name="source_module" value="{{ source_module }}">
+      <div class="col-md-5"><label for="company" class="form-label">{{ _("Compañía") }}</label>
+        <select id="company" name="company" class="form-select">{% for row in companies %}<option value="{{ row.code }}" {% if row.code == company %}selected{% endif %}>{{ row.code }} · {{ row.name }}</option>{% endfor %}</select>
+      </div>
+      <div class="col-md-2"><button class="btn btn-outline-primary" type="submit">{{ _("Consultar") }}</button></div>
+    </form>
+  </div>
+</div>
+<div class="ca-card"><div class="table-responsive"><table class="table align-middle">
+  <caption class="visually-hidden">{{ _("Aplicaciones de pagos a facturas") }}</caption>
+  <thead><tr><th>{{ _("Tercero") }}</th><th>{{ _("Pago") }}</th><th>{{ _("Factura") }}</th><th>{{ _("Importe aplicado") }}</th><th>{{ _("Desaplicar") }}</th></tr></thead>
+  <tbody>{% for ref in page.items %}{% set payment = payments.get(ref.payment_id|string) %}{% set party = parties.get(payment.party_id|string) if payment else none %}
+    <tr><td>{{ party.name if party else '' }}</td><td>{{ payment.document_no or payment.id if payment else '' }}</td><td>{{ ref.reference_document_no or ref.reference_id }}</td><td>{{ format_amount_for_currency(ref.allocated_amount, ref.currency) }} {{ ref.currency or '' }}</td>
+      <td><form method="post" class="d-flex flex-wrap gap-2 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="source_module" value="{{ source_module }}"><input type="hidden" name="company" value="{{ company }}"><input type="hidden" name="reference_id" value="{{ ref.id }}">
+        {% set application_date = ref.allocation_date or payment.posting_date %}
+        <label>{{ _("Fecha") }}<input class="form-control form-control-sm" type="date" name="effective_date" value="{{ application_date.isoformat() if application_date else '' }}" required></label>
+        <label>{{ _("Motivo") }}<input class="form-control form-control-sm" name="reason" maxlength="500" required></label>
+        <button type="submit" class="btn btn-sm btn-outline-danger">{{ _("Desaplicar") }}</button>
+      </form></td></tr>
+  {% else %}<tr><td colspan="5">{{ _("No hay aplicaciones de pago disponibles.") }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if page.pages > 1 %}<div class="p-3 d-flex gap-3 align-items-center">
+  {% if page.has_prev %}<a href="{{ url_for('contabilidad.payment_unapplication', source_module=source_module, company=company, page=page.prev_num) }}">{{ _("Anterior") }}</a>{% endif %}
+  <span>{{ _("Página %(page)s de %(pages)s", page=page.page, pages=page.pages) }}</span>
+  {% if page.has_next %}<a href="{{ url_for('contabilidad.payment_unapplication', source_module=source_module, company=company, page=page.next_num) }}">{{ _("Siguiente") }}</a>{% endif %}
+</div>{% endif %}</div>
+<div class="ca-card mt-3"><div class="ca-card-header"><h2 class="h5 mb-0">{{ _("Aplicaciones desde conciliaciones de partidas abiertas") }}</h2></div>
+  <div class="table-responsive"><table class="table align-middle">
+    <caption class="visually-hidden">{{ _("Aplicaciones desde conciliaciones de partidas abiertas") }}</caption>
+    <thead><tr><th>{{ _("Tercero") }}</th><th>{{ _("Pago") }}</th><th>{{ _("Factura") }}</th><th>{{ _("Importe aplicado") }}</th><th>{{ _("Desaplicar") }}</th></tr></thead>
+    <tbody>{% for row in pair_rows %}<tr>
+      <td>{{ row.party.name if row.party else '' }}</td>
+      <td>{{ row.payment.document_no or row.payment.document_id }}</td>
+      <td>{{ row.invoice.document_no or row.invoice.document_id }}</td>
+      <td>{{ format_amount_for_currency(row.pair.amount, row.pair.currency) }} {{ row.pair.currency }}</td>
+      <td><form method="post" class="d-flex flex-wrap gap-2 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="source_module" value="{{ source_module }}"><input type="hidden" name="company" value="{{ company }}"><input type="hidden" name="kind" value="pair"><input type="hidden" name="reference_id" value="{{ row.pair.id }}">
+        <label>{{ _("Fecha") }}<input class="form-control form-control-sm" type="date" name="effective_date" value="{{ row.pair.reconciliation_date.isoformat() if row.pair.reconciliation_date else '' }}" required></label>
+        <label>{{ _("Motivo") }}<input class="form-control form-control-sm" name="reason" maxlength="500" required></label>
+        <button type="submit" class="btn btn-sm btn-outline-danger">{{ _("Desaplicar") }}</button>
+      </form></td>
+    </tr>{% else %}<tr><td colspan="5">{{ _("No hay aplicaciones de pago disponibles.") }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if pair_page.pages > 1 %}<div class="p-3 d-flex gap-3 align-items-center">
+    {% if pair_page.has_prev %}<a href="{{ url_for('contabilidad.payment_unapplication', source_module=source_module, company=company, pair_page=pair_page.prev_num) }}">{{ _("Anterior") }}</a>{% endif %}
+    <span>{{ _("Página %(page)s de %(pages)s", page=pair_page.page, pages=pair_page.pages) }}</span>
+    {% if pair_page.has_next %}<a href="{{ url_for('contabilidad.payment_unapplication', source_module=source_module, company=company, pair_page=pair_page.next_num) }}">{{ _("Siguiente") }}</a>{% endif %}
+  </div>{% endif %}
+</div>
+{% endblock %}

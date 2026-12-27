@@ -74,14 +74,17 @@
       </div>
       <div class="col-md-2">
         <label class="form-label" for="allocation_date">{{ _("Fecha de aplicación") }}</label>
-        <input class="form-control" type="date" id="allocation_date" x-model="criteria.allocation_date" required>
+        <input class="form-control" type="date" id="allocation_date" x-model="criteria.allocation_date" :min="minimumAllocationDate()" required>
+        <div class="form-text text-danger" x-show="isDateBeforeMinimum()">
+          {{ _("La fecha de aplicación debe ser igual o posterior a la fecha de la nota y la factura seleccionadas.") }}
+        </div>
       </div>
     </div>
     <div class="mt-3 d-flex gap-2">
       <button class="btn btn-sm btn-outline-primary" type="button" @click="loadCandidates()" :disabled="loadingCandidates">
         <i class="bi bi-arrow-repeat me-1"></i>{{ _("Cargar candidatos") }}
       </button>
-      <button class="btn btn-sm btn-primary" type="submit" :disabled="!lines.length">
+      <button class="btn btn-sm btn-primary" type="submit" :disabled="!lines.length || isDateBeforeMinimum()">
         <i class="bi bi-check2-circle me-1"></i>{{ _("Aplicar conciliación") }}
       </button>
       <span class="text-danger small align-self-center" x-text="error"></span>
@@ -102,7 +105,7 @@
         <caption style="display:none;">{{ _("Pagos abiertos para conciliación") }}</caption>
         <thead>
           <tr>
-            <th>{{ _("Pago") }}</th>
+            <th>{{ _("Pago o nota") }}</th>
             <th>{{ _("Tipo") }}</th>
             <th>{{ _("Fecha") }}</th>
             <th>{{ _("Moneda") }}</th>
@@ -120,6 +123,76 @@
             </tr>
           </template>
           <tr x-show="!payments.length"><td colspan="5" class="text-center text-muted py-3">{{ _("No hay pagos abiertos.") }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="ca-card p-3 mb-3">
+    <div class="ca-card-header px-0 pt-0">
+      <h5 class="ca-card-title">{{ _("Notas monetarias abiertas") }}</h5>
+    </div>
+    <div class="table-responsive">
+      <table class="ca-table">
+        <caption style="display:none;">{{ _("Notas monetarias abiertas para conciliación") }}</caption>
+        <thead>
+          <tr>
+            <th>{{ _("Nota") }}</th>
+            <th>{{ _("Tipo") }}</th>
+            <th>{{ _("Fecha") }}</th>
+            <th>{{ _("Moneda") }}</th>
+            <th class="text-end">{{ _("Disponible") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="note in notes" :key="note.note_id">
+            <tr>
+              <td x-text="note.document_no"></td>
+              <td x-text="note.note_type === 'debit' ? '{{ _("Débito") }}' : '{{ _("Crédito") }}'"></td>
+              <td x-text="note.posting_date"></td>
+              <td x-text="note.currency"></td>
+              <td class="text-end" x-text="formatMoney(note.unallocated_amount)"></td>
+            </tr>
+          </template>
+          <tr x-show="!notes.length"><td colspan="5" class="text-center text-muted py-3">{{ _("No hay notas monetarias abiertas.") }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="ca-card p-3 mb-3">
+    <div class="ca-card-header px-0 pt-0">
+      <h5 class="ca-card-title">{{ _("Documentos abiertos") }}</h5>
+    </div>
+    <div class="table-responsive">
+      <table class="ca-table">
+        <caption style="display:none;">{{ _("Documentos abiertos para aplicar notas monetarias") }}</caption>
+        <thead>
+          <tr>
+            <th>{{ _("Documento") }}</th>
+            <th>{{ _("Fecha") }}</th>
+            <th>{{ _("Moneda") }}</th>
+            <th class="text-end">{{ _("Saldo") }}</th>
+            <th>{{ _("Acciones") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="document in invoiceCandidates()" :key="document.flow_source_type + ':' + document.reference_id">
+            <tr>
+              <td x-text="document.document_no"></td>
+              <td x-text="document.document_date"></td>
+              <td x-text="document.currency"></td>
+              <td class="text-end" x-text="formatMoney(document.pending_amount)"></td>
+              <td>
+                <button class="btn btn-sm btn-outline-primary" type="button" @click="addDocumentLine(document)">
+                  {{ _("Añadir factura") }}
+                </button>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!invoiceCandidates().length">
+            <td colspan="5" class="text-center text-muted py-3">{{ _("No hay documentos abiertos para el tercero y la moneda seleccionados.") }}</td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -151,25 +224,28 @@
           <template x-for="(line, index) in lines" :key="line.uid">
             <tr>
               <td>
-                <select class="form-select form-select-sm" x-model="line.payment_id">
+                <select class="form-select form-select-sm" x-model="line.source_key" @change="selectSource(line)">
                   <option value="">{{ _("Seleccione") }}</option>
-                  <template x-for="payment in payments" :key="payment.payment_id">
-                    <option :value="payment.payment_id" x-text="payment.document_no + ' - ' + formatMoney(payment.unallocated_amount)"></option>
+                  <template x-for="payment in payments" :key="'payment:' + payment.payment_id">
+                    <option :value="'payment:' + payment.payment_id" x-text="payment.document_no + ' - ' + formatMoney(payment.unallocated_amount)"></option>
+                  </template>
+                  <template x-for="note in notes.filter(note => note.note_type === 'credit')" :key="'note:' + note.note_id">
+                    <option :value="'note:' + note.note_id" x-text="note.document_no + ' - ' + formatMoney(note.unallocated_amount)"></option>
                   </template>
                 </select>
               </td>
               <td>
                 <select class="form-select form-select-sm" x-model="line.reference_key" @change="selectDocument(line)">
                   <option value="">{{ _("Seleccione") }}</option>
-                  <template x-for="document in documents" :key="document.flow_source_type + ':' + document.reference_id">
+                  <template x-for="document in documentsFor(line)" :key="document.flow_source_type + ':' + document.reference_id">
                     <option :value="document.flow_source_type + ':' + document.reference_id" x-text="document.document_no"></option>
                   </template>
                 </select>
               </td>
               <td class="text-end" x-text="formatMoney(line.outstanding_amount)"></td>
               <td><input class="form-control form-control-sm text-end" type="number" min="0.0001" step="0.0001" x-model.number="line.allocated_amount"></td>
-              <td><input class="form-control form-control-sm text-end" type="number" min="0" step="0.0001" x-model.number="line.discount_amount"></td>
-              <td><input class="form-control form-control-sm text-end" type="number" step="0.0001" x-model.number="line.gain_loss_amount"></td>
+              <td><input class="form-control form-control-sm text-end" type="number" min="0" step="0.0001" x-model.number="line.discount_amount" :disabled="line.source_kind === 'monetary_note'"></td>
+              <td><input class="form-control form-control-sm text-end" type="number" step="0.0001" x-model.number="line.gain_loss_amount" :disabled="line.source_kind === 'monetary_note'"></td>
               <td><input class="form-control form-control-sm" type="text" x-model="line.notes"></td>
               <td>
                 <button class="btn btn-sm btn-outline-danger" type="button" @click="lines.splice(index, 1)">
@@ -197,6 +273,7 @@ function paymentReconciliation(initialCompany = '') {
       allocation_date: globalThis.cacaoLocalIsoDate(new Date()),
     },
     payments: [],
+    notes: [],
     documents: [],
     lines: [],
     payload: '{}',
@@ -216,6 +293,7 @@ function paymentReconciliation(initialCompany = '') {
     },
     clearCandidates() {
       this.payments = [];
+      this.notes = [];
       this.documents = [];
       this.lines = [];
     },
@@ -236,6 +314,7 @@ function paymentReconciliation(initialCompany = '') {
         party_type: this.criteria.party_type || '',
         party_id: this.criteria.party_id || '',
         currency: this.criteria.currency || '',
+        include_notes: '1',
       });
       try {
         const response = await fetch(`/api/document-flow/payment-reconciliation-candidates?${params.toString()}`, { credentials: 'same-origin' });
@@ -247,6 +326,7 @@ function paymentReconciliation(initialCompany = '') {
         const data = await response.json();
         if (requestId !== this.candidateRequestId) return;
         this.payments = data.payments || [];
+        this.notes = data.notes || [];
         this.documents = data.documents || [];
         this.lines = [];
       } catch {
@@ -300,6 +380,9 @@ function paymentReconciliation(initialCompany = '') {
         this.lines = (validation.rows || []).map((row) => ({
           uid: `${Date.now()}-${Math.random()}`,
           payment_id: row.payment_id,
+          note_id: '',
+          source_kind: 'payment',
+          source_key: `payment:${row.payment_id}`,
           reference_key: `${row.reference_type}:${row.reference_id}`,
           reference_type: row.reference_type,
           flow_source_type: row.reference_type,
@@ -324,6 +407,9 @@ function paymentReconciliation(initialCompany = '') {
       this.lines.push({
         uid: `${Date.now()}-${Math.random()}`,
         payment_id: '',
+        note_id: '',
+        source_kind: 'payment',
+        source_key: '',
         reference_key: '',
         reference_type: '',
         flow_source_type: '',
@@ -335,6 +421,70 @@ function paymentReconciliation(initialCompany = '') {
         notes: '',
       });
     },
+    addDocumentLine(document) {
+      this.addLine();
+      const line = this.lines[this.lines.length - 1];
+      line.reference_key = `${document.flow_source_type}:${document.reference_id}`;
+      this.selectDocument(line);
+    },
+    invoiceCandidates() {
+      const allowedTypes = this.criteria.party_type === 'supplier'
+        ? ['purchase_invoice', 'purchase_debit_note']
+        : ['sales_invoice', 'sales_debit_note'];
+      return this.documents.filter(document => allowedTypes.includes(document.flow_source_type));
+    },
+    minimumAllocationDate() {
+      let minimumDate = '';
+      for (const line of this.lines) {
+        if (!line.note_id) continue;
+        const note = this.notes.find(item => item.note_id === line.note_id);
+        const document = this.documents.find(item => `${item.flow_source_type}:${item.reference_id}` === line.reference_key);
+        for (const candidateDate of [note && note.posting_date, document && document.document_date]) {
+          if (candidateDate && (!minimumDate || candidateDate > minimumDate)) minimumDate = candidateDate;
+        }
+      }
+      return minimumDate;
+    },
+    isDateBeforeMinimum() {
+      const minimumDate = this.minimumAllocationDate();
+      return Boolean(minimumDate && this.criteria.allocation_date && this.criteria.allocation_date < minimumDate);
+    },
+    suggestedAllocation(line, document) {
+      const documentPending = Number(document.pending_amount || 0);
+      if (line.source_kind !== 'monetary_note') return documentPending;
+      const note = this.notes.find(item => item.note_id === line.note_id);
+      return note ? Math.min(documentPending, Number(note.unallocated_amount || 0)) : documentPending;
+    },
+    selectSource(line) {
+      const value = String(line.source_key || '');
+      if (value.startsWith('note:')) {
+        line.source_kind = 'monetary_note';
+        line.note_id = value.slice(5);
+        line.payment_id = '';
+        line.discount_amount = 0;
+        line.gain_loss_amount = 0;
+        const document = this.documents.find((item) => `${item.flow_source_type}:${item.reference_id}` === line.reference_key);
+        if (document) line.allocated_amount = this.suggestedAllocation(line, document);
+        return;
+      }
+      if (value.startsWith('payment:')) {
+        line.source_kind = 'payment';
+        line.payment_id = value.slice(8);
+        line.note_id = '';
+        const document = this.documents.find((item) => `${item.flow_source_type}:${item.reference_id}` === line.reference_key);
+        if (document) line.allocated_amount = this.suggestedAllocation(line, document);
+        return;
+      }
+      line.source_kind = 'payment';
+      line.payment_id = '';
+      line.note_id = '';
+    },
+    documentsFor(line) {
+      if (line.source_kind === 'monetary_note') {
+        return this.documents.filter(document => ['sales_invoice', 'purchase_invoice', 'sales_debit_note', 'purchase_debit_note'].includes(document.flow_source_type));
+      }
+      return this.documents;
+    },
     selectDocument(line) {
       const document = this.documents.find((item) => `${item.flow_source_type}:${item.reference_id}` === line.reference_key);
       if (!document) return;
@@ -342,7 +492,7 @@ function paymentReconciliation(initialCompany = '') {
       line.flow_source_type = document.flow_source_type;
       line.reference_id = document.reference_id;
       line.outstanding_amount = Number(document.pending_amount || 0);
-      line.allocated_amount = Number(document.pending_amount || 0);
+      line.allocated_amount = this.suggestedAllocation(line, document);
     },
     buildPayload() {
       return {
@@ -351,9 +501,12 @@ function paymentReconciliation(initialCompany = '') {
         party_id: this.criteria.party_id,
         allocation_date: this.criteria.allocation_date,
         lines: this.lines
-          .filter((line) => line.payment_id && line.reference_id && Number(line.allocated_amount || 0) > 0)
+          .filter((line) => (line.payment_id || line.note_id) && line.reference_id && Number(line.allocated_amount || 0) > 0)
           .map((line) => ({
-            payment_id: line.payment_id,
+            uid: line.uid,
+            source_kind: line.source_kind || 'payment',
+            payment_id: line.payment_id || '',
+            note_id: line.note_id || '',
             reference_type: line.reference_type,
             flow_source_type: line.flow_source_type,
             reference_id: line.reference_id,

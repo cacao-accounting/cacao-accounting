@@ -20,6 +20,7 @@ from cacao_accounting.database import (
     Contact,
     Entity,
     Party,
+    PartyAccount,
     PartyAddress,
     PartyContact,
     PartyGroup,
@@ -33,6 +34,49 @@ from cacao_accounting.i18n import LazyText, _, _l
 
 NATIONALITY_LABELS: dict[str, LazyText] = {"national": _l("Nacional"), "foreign": _l("Extranjero")}
 PERSON_TYPE_LABELS: dict[str, LazyText] = {"natural": _l("Natural"), "juridical": _l("Jurídica")}
+
+_PARTY_PROFILE_FIELDS = (
+    "nationality_type",
+    "person_type",
+    "fiscal_name",
+    "primary_phone",
+    "primary_email",
+    "website",
+    "primary_address_line1",
+    "primary_address_line2",
+    "primary_address_city",
+    "primary_address_state",
+    "primary_address_country",
+    "primary_address_postal_code",
+    "legal_representative_name",
+    "legal_representative_id",
+    "legal_representative_position",
+    "legal_representative_email",
+    "legal_representative_phone",
+    "legal_constitution_date",
+    "legal_constitution_place",
+    "legal_registration_number",
+    "legal_notification_address",
+    "legal_notes",
+)
+
+
+def partial_party_update_values(party: Party, values: Mapping[str, Any]) -> dict[str, Any]:
+    """Completa una edición parcial con los valores actuales del tercero.
+
+    Las filas por compañía se procesan por separado, conservando los campos
+    y filas que no se incluyan en la edición parcial.
+    """
+    fields = ("name", "comercial_name", "tax_id", "party_group_id", *_PARTY_PROFILE_FIELDS)
+    merged = {field: getattr(party, field) for field in fields}
+    constitution_date = merged["legal_constitution_date"]
+    if constitution_date is not None:
+        merged["legal_constitution_date"] = constitution_date.isoformat()
+    merged["is_active"] = "on" if party.is_active else None
+    merged.update(values)
+    if isinstance(merged.get("is_active"), bool):
+        merged["is_active"] = "on" if merged["is_active"] else None
+    return merged
 
 
 def filtrar_parties_por_companias(query: Any, companies: Iterable[str], *, include_inactive: bool = False) -> Any:
@@ -70,11 +114,16 @@ def companias_autorizadas_por_accion(module: str, action: str) -> list[str]:
     """Return action-scoped company grants, requiring explicit Cloud grants."""
     from flask_login import current_user
 
+    return companias_autorizadas_para_actor(getattr(current_user, "id", None), module, action)
+
+
+def companias_autorizadas_para_actor(actor_id: str | None, module: str, action: str) -> list[str]:
+    """Resuelve permisos y compañías del actor real sin depender de HTTP."""
     from cacao_accounting.auth.permisos import Permisos as _Permisos
     from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre as _obtener_id
     from cacao_accounting.runtime_mode import is_desktop_mode
 
-    permisos = _Permisos(modulo=_obtener_id(module), usuario=getattr(current_user, "id", None))
+    permisos = _Permisos(modulo=_obtener_id(module), usuario=actor_id)
     if not getattr(permisos, action, False):
         return []
     if not is_desktop_mode():
@@ -82,11 +131,53 @@ def companias_autorizadas_por_accion(module: str, action: str) -> list[str]:
             database.session.execute(
                 database.select(UserCompanyAccess.company_code)
                 .join(Entity, Entity.code == UserCompanyAccess.company_code)
-                .where(UserCompanyAccess.user_id == current_user.id, Entity.enabled.is_(True))
+                .where(UserCompanyAccess.user_id == actor_id, Entity.enabled.is_(True))
                 .order_by(UserCompanyAccess.company_code)
             ).scalars()
         )
     return list(permisos.obtener_companias_autorizadas())
+
+
+def authorize_party_write(
+    module: str,
+    action: str,
+    companies: Iterable[str],
+    *,
+    selected_company: str | None = None,
+    party: Party | None = None,
+    replace_companies: bool = True,
+) -> None:
+    """Exige actor autenticado, permiso por acción y alcance del tercero."""
+    from cacao_accounting.internal_control_service import current_audit_actor
+
+    actor_id, _actor_name = current_audit_actor()
+    allowed = set(companias_autorizadas_para_actor(actor_id, module, action)) if actor_id else set()
+    if not allowed or (party is None and not selected_company):
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+    targets = {str(company).strip() for company in companies if str(company).strip()}
+    if selected_company:
+        targets.add(selected_company)
+    if party is not None:
+        if not tercero_tiene_vinculo_autorizado(party.id, allowed):
+            raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+        if replace_companies:
+            existing = database.session.execute(
+                database.select(CompanyParty.company)
+                .join(Entity, Entity.code == CompanyParty.company)
+                .where(CompanyParty.party_id == party.id, CompanyParty.is_active.is_(True), Entity.enabled.is_(True))
+            ).scalars()
+            targets.update(existing)
+    if not targets.issubset(allowed):
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+
+
+def party_audit_snapshot(party: Party) -> dict[str, Any]:
+    """Captura el tercero y su configuración por compañía para la auditoría."""
+    snapshot = {column.name: getattr(party, column.name) for column in party.__table__.columns}
+    for model, key in ((CompanyParty, "company_settings"), (PartyAccount, "company_accounts")):
+        rows = database.session.execute(database.select(model).filter_by(party_id=party.id).order_by(model.company)).scalars()
+        snapshot[key] = [{column.name: getattr(row, column.name) for column in model.__table__.columns} for row in rows]
+    return snapshot
 
 
 def companias_editables_de_modulo(module: str) -> list[str]:

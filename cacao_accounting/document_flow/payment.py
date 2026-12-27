@@ -573,6 +573,21 @@ def _note_relation_amount_subquery(
     exclude_note_id: str | None = None,
 ):
     """Construye la subconsulta de importes de notas aplicadas a un documento."""
+    from cacao_accounting.database import ARAPLedgerEntry
+
+    represented = (
+        select(ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.reference_type == "monetary_note_application",
+            ARAPLedgerEntry.reference_id == DocumentRelation.id,
+            ARAPLedgerEntry.document_type == document_type,
+            ARAPLedgerEntry.document_id == document_id,
+            ARAPLedgerEntry.event_type == "allocation",
+            ARAPLedgerEntry.posting_date <= as_of_date,
+        )
+        .correlate(DocumentRelation)
+        .exists()
+    )
     query = (
         select(
             DocumentRelation.source_id.label("source_id"),
@@ -598,6 +613,7 @@ def _note_relation_amount_subquery(
         .where(
             DocumentRelation.source_type == document_type,
             DocumentRelation.source_id == document_id,
+            ~represented,
             _relation_active_at_cutoff(as_of_date),
             (
                 DocumentRelation.created <= utcnow()
@@ -712,13 +728,13 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
 
     def _sum_applications(source_model: Any, source_type: str, credit_types: tuple[str, ...]) -> Decimal:
         query = (
-            select(func.sum(DocumentRelation.amount))
+            select(DocumentRelation)
             .join(source_model, DocumentRelation.source_id == source_model.id)
             .where(
-                DocumentRelation.source_type == source_type,
+                DocumentRelation.source_type.in_((source_type, source_type.replace("invoice", "debit_note"))),
                 DocumentRelation.target_type == document_type,
                 DocumentRelation.target_id == document_id,
-                DocumentRelation.relation_type == "invoice_reversal",
+                DocumentRelation.relation_type.in_(("invoice_reversal", "monetary_credit_allocation")),
                 _relation_active_at_cutoff(as_of_date),
                 (
                     DocumentRelation.created <= utcnow()
@@ -732,19 +748,41 @@ def _compute_applied_credit_amount(document: Any, as_of_date: date, *, current_v
                 source_model.document_type.notin_(credit_types),
             )
         )
-        return decimal_or_zero(database.session.execute(query).scalar_one())
+        return sum(
+            (_monetary_relation_amount(relation, "note") for relation in database.session.execute(query).scalars()),
+            Decimal("0"),
+        )
 
     sales = _sum_applications(
         SalesInvoice,
         "sales_invoice",
-        ("sales_credit_note", "sales_debit_note", "sales_return"),
+        ("sales_credit_note", "sales_return"),
     )
     purchases = _sum_applications(
         PurchaseInvoice,
         "purchase_invoice",
-        ("purchase_credit_note", "purchase_debit_note"),
+        ("purchase_credit_note",),
     )
     return max(sales + purchases - decimal_or_zero(represented_amount), Decimal("0"))
+
+
+def _monetary_relation_amount(relation: DocumentRelation, side: str) -> Decimal:
+    """Devuelve el importe de una aplicación en moneda de nota o de factura."""
+    if not relation.metadata_json:
+        return decimal_or_zero(relation.amount)
+    try:
+        metadata = json.loads(relation.metadata_json)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(_("La aplicación monetaria tiene metadatos inválidos.")) from exc
+    if not isinstance(metadata, dict):
+        raise ValueError(_("La aplicación monetaria tiene metadatos inválidos."))
+    if not metadata.get("monetary_note_allocation"):
+        return decimal_or_zero(relation.amount)
+    key = "note_amount" if side == "note" else "invoice_amount"
+    value = metadata.get(key)
+    if value is None:
+        raise ValueError(_("La aplicación monetaria no conserva el importe de cada moneda."))
+    return decimal_or_zero(value)
 
 
 def _compute_cash_consumed_from_reference(
@@ -1219,6 +1257,7 @@ def payment_reconciliation_candidates(
     party_type: str,
     party_id: str | None = None,
     currency: str | None = None,
+    include_monetary_notes: bool = False,
 ) -> dict[str, list[dict[str, Any]]]:
     """Devuelve pagos abiertos y documentos pendientes para conciliacion AR/AP."""
     if not company or party_type not in {"supplier", "customer"}:
@@ -1226,7 +1265,71 @@ def payment_reconciliation_candidates(
 
     payments = _candidate_payments(company, party_type, party_id, currency)
     documents = _candidate_documents(company, party_type, party_id, currency)
-    return {"payments": payments, "documents": documents}
+    result: dict[str, list[dict[str, Any]]] = {"payments": payments, "documents": documents}
+    if include_monetary_notes:
+        result["notes"] = _candidate_monetary_notes(company, party_type, party_id, currency)
+    return result
+
+
+def _monetary_note_candidate_row(
+    note: SalesInvoice | PurchaseInvoice,
+    party_type: str,
+    party_id: str | None,
+    available: Decimal,
+) -> dict[str, Any]:
+    """Construye la fila de candidato de una nota monetaria abierta."""
+    from cacao_accounting.monetary_notes import DEBIT_NOTE_TYPES
+
+    is_customer = party_type == "customer"
+    note_type = "debit" if str(note.document_type) in DEBIT_NOTE_TYPES else "credit"
+    note_party = getattr(note, "customer_id" if is_customer else "supplier_id", "")
+    note_party_name = getattr(note, "customer_name" if is_customer else "supplier_name", "")
+    return {
+        "note_id": str(note.id),
+        "document_no": getattr(note, "document_no", None) or str(note.id),
+        "document_type": str(note.document_type or ""),
+        "note_type": note_type,
+        "posting_date": note.posting_date.isoformat() if note.posting_date else "",
+        "party_type": party_type,
+        "party_id": str(party_id or note_party or ""),
+        "party_name": str(note_party_name or ""),
+        "company": note.company,
+        "currency": note.transaction_currency or "",
+        "unallocated_amount": _to_json_number(available),
+    }
+
+
+def _candidate_monetary_notes(
+    company: str,
+    party_type: str,
+    party_id: str | None,
+    currency: str | None,
+) -> list[dict[str, Any]]:
+    """Devuelve notas monetarias abiertas disponibles para conciliar."""
+    from cacao_accounting.monetary_notes import PURCHASE_MONETARY_TYPES, SALES_MONETARY_TYPES
+
+    is_customer = party_type == "customer"
+    model = SalesInvoice if is_customer else PurchaseInvoice
+    note_types = SALES_MONETARY_TYPES if is_customer else PURCHASE_MONETARY_TYPES
+    party_field = model.customer_id if is_customer else model.supplier_id
+    query = (
+        select(model)
+        .where(model.company == company)
+        .where(model.docstatus == 1)
+        .where(model.is_monetary_adjustment.is_(True))
+        .where(model.document_type.in_(sorted(note_types)))
+        .order_by(model.posting_date, model.id)
+    )
+    if party_id:
+        query = query.where(party_field == party_id)
+    if currency:
+        query = query.where(model.transaction_currency == currency)
+    rows: list[dict[str, Any]] = []
+    for note in database.session.execute(query).scalars():
+        available = compute_outstanding_amount(note)
+        if available > 0:
+            rows.append(_monetary_note_candidate_row(note, party_type, party_id, available))
+    return rows
 
 
 def _candidate_payments(
@@ -1326,11 +1429,9 @@ def _payment_type_matches_source(payment_type: str, flow_source_type: str) -> bo
     source_type = normalize_doctype(flow_source_type)
     if source_type == "purchase_return":
         return False
-    if source_type == "purchase_debit_note":
-        # A supplier can return funds against the debit note restoring a closed-period payable.
-        return payment_type in {"pay", "receive"}
     expected = {
         "purchase_invoice": "pay",
+        "purchase_debit_note": "pay",
         "purchase_order": "pay",
         "purchase_credit_note": "receive",
         "sales_invoice": "receive",
@@ -1393,6 +1494,11 @@ def apply_payment_reconciliation(
     processed: set[tuple[str, str, str]] = set()
     payment_remaining: dict[str, Decimal] = {}
     for raw_line in lines:
+        if str(raw_line.get("source_kind") or "") == "monetary_note" or raw_line.get("note_id"):
+            _process_monetary_note_reconciliation_line(
+                raw_line, company, party_type, party_id, allocation_date, processed, reconciliation.id
+            )
+            continue
         _process_reconciliation_line(
             raw_line, company, party_type, party_id, allocation_date, reconciliation.id, processed, payment_remaining
         )
@@ -1413,7 +1519,7 @@ def apply_payment_reconciliation(
             )
         ).scalars()
     }
-    if payment_ids and posted_payment_ids == payment_ids:
+    if posted_payment_ids == payment_ids:
         try:
             reconcile_arap_to_gl(
                 company=company,
@@ -1424,6 +1530,103 @@ def apply_payment_reconciliation(
         except ARAPGLReconciliationError as exc:
             raise _document_flow_error(str(exc), 409) from exc
     return reconciliation
+
+
+def _load_reconciliation_monetary_note(
+    raw_line: dict[str, Any],
+    company: str,
+    party_type: str,
+    party_id: str,
+) -> tuple[SalesInvoice | PurchaseInvoice, str]:
+    """Carga y valida la nota monetaria origen de una conciliación."""
+    from cacao_accounting.monetary_notes import is_monetary_note, is_sales_note
+
+    note_id = str(raw_line.get("note_id") or raw_line.get("payment_id") or "").strip()
+    if not note_id:
+        raise _document_flow_error(_("La nota monetaria es obligatoria."), 409)
+    note = database.session.get(SalesInvoice, note_id) or database.session.get(PurchaseInvoice, note_id)
+    if note is None or not is_monetary_note(note):
+        raise _document_flow_error(_("La nota monetaria no existe o no es válida."), 404)
+    if str(note.company) != str(company) or getattr(note, "docstatus", 0) != 1:
+        raise _document_flow_error(_("La nota monetaria no está aprobada en la compañía indicada."), 409)
+    note_party = getattr(note, "customer_id", None) if party_type == "customer" else getattr(note, "supplier_id", None)
+    if not note_party or str(note_party) != str(party_id):
+        raise _document_flow_error(_("La nota monetaria no coincide con el tercero indicado."), 409)
+    if (party_type == "customer") != is_sales_note(str(note.document_type or "")):
+        raise _document_flow_error(_("La nota monetaria no corresponde al tipo de tercero."), 409)
+    return note, note_id
+
+
+def _load_reconciliation_invoice(
+    raw_line: dict[str, Any],
+    company: str,
+    party_type: str,
+) -> tuple[str, str, SalesInvoice | PurchaseInvoice]:
+    """Carga la factura destino validando tipo, compañía y tercero."""
+    from cacao_accounting.monetary_notes import INVOICE_TYPES, DEBIT_NOTE_TYPES, is_sales_note
+
+    flow_source_type = normalize_doctype(str(raw_line.get("flow_source_type") or raw_line.get("reference_type") or ""))
+    if flow_source_type not in INVOICE_TYPES | DEBIT_NOTE_TYPES:
+        raise _document_flow_error(_("La nota monetaria solo puede aplicarse a facturas."), 409)
+    if (party_type == "customer") != is_sales_note(flow_source_type):
+        raise _document_flow_error(_("La factura no corresponde al tipo de tercero."), 409)
+    document_id = str(raw_line.get("reference_id") or raw_line.get("document_id") or "").strip()
+    invoice_model = SalesInvoice if is_sales_note(flow_source_type) else PurchaseInvoice
+    invoice = database.session.get(invoice_model, document_id) if document_id else None
+    if invoice is None or str(invoice.company) != str(company) or str(invoice.document_type or "") != flow_source_type:
+        raise _document_flow_error(_("La factura indicada no existe o no corresponde a la compañía."), 404)
+    return flow_source_type, document_id, invoice
+
+
+def _process_monetary_note_reconciliation_line(
+    raw_line: dict[str, Any],
+    company: str,
+    party_type: str,
+    party_id: str,
+    allocation_date: date,
+    processed: set[tuple[str, str, str]],
+    reconciliation_id: str,
+) -> None:
+    """Aplica una línea de conciliación cuyo origen es una nota monetaria."""
+    from cacao_accounting.monetary_notes import apply_monetary_note_to_invoice
+
+    note, note_id = _load_reconciliation_monetary_note(raw_line, company, party_type, party_id)
+    flow_source_type, document_id, invoice = _load_reconciliation_invoice(raw_line, company, party_type)
+    allocated = decimal_or_zero(raw_line.get("allocated_amount"))
+    if any(decimal_or_zero(raw_line.get(field)) for field in ("discount_amount", "gain_loss_amount", "difference_amount")):
+        raise _document_flow_error(_("La aplicación de notas solo permite vincular saldos existentes."), 409)
+    if allocated <= 0:
+        raise _document_flow_error(_MSG_MONTO_MAYOR_CERO, 409)
+    key = (note_id, flow_source_type, document_id)
+    if key in processed:
+        raise _document_flow_error(_("No se puede aplicar la misma factura dos veces en la conciliación."), 409)
+    processed.add(key)
+    try:
+        apply_monetary_note_to_invoice(
+            note,
+            invoice,
+            allocated,
+            allocation_date=allocation_date,
+            application_key=str(raw_line.get("uid") or raw_line.get("application_key") or "") or None,
+            reconciliation_id=reconciliation_id,
+        )
+    except ValueError as exc:
+        raise _document_flow_error(str(exc), 409) from exc
+    database.session.add(
+        ReconciliationItem(
+            reconciliation_id=reconciliation_id,
+            reference_type=flow_source_type,
+            reference_id=document_id,
+            amount=allocated,
+            allocated_amount=allocated,
+            reconciliation_date=allocation_date,
+            source_type=str(note.document_type),
+            source_id=note_id,
+            target_type=flow_source_type,
+            target_id=document_id,
+            status="reconciled",
+        )
+    )
 
 
 def _parse_reconciliation_line(raw_line: dict[str, Any]) -> _ReconciliationLineValues:

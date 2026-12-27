@@ -15,8 +15,14 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import insert, select
 
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
+    ARAPOpenItem,
+    Accounts,
+    Book,
+    GLEntry,
     DocumentRelation,
     Party,
     PaymentEntry,
@@ -32,6 +38,64 @@ from cacao_accounting.document_flow.payment import (
 from cacao_accounting.internal_control_service import payment_reconciliation_transition
 
 FECHA = date(2026, 5, 15)
+
+
+def _seed_opening(company, party_type, party_id, ledger_type, document_type, document_id, document_no, amount, account_code):
+    account_id = str(database.session.execute(select(Accounts.id).filter_by(entity=company, code=account_code)).scalar_one())
+    book = database.session.execute(select(Book).filter_by(entity=company, status="activo")).scalars().first()
+    ledger = ARAPLedgerEntry(
+        company=company,
+        ledger_type=ledger_type,
+        party_type=party_type,
+        party_id=party_id,
+        document_type=document_type,
+        document_id=document_id,
+        document_no=document_no,
+        economic_line_id=document_id,
+        posting_date=FECHA,
+        event_type="opening",
+        currency="NIO",
+        document_amount=amount,
+        voucher_type=document_type,
+        voucher_id=document_id,
+    )
+    database.session.add(ledger)
+    database.session.flush()
+    accounting_sign = amount if ledger_type == "AR" else -amount
+    gl_entry = GLEntry(
+        company=company,
+        ledger_id=book.id,
+        account_id=account_id,
+        party_type=party_type,
+        party_id=party_id,
+        posting_date=FECHA,
+        voucher_type=document_type,
+        voucher_id=document_id,
+        debit=max(accounting_sign, Decimal("0")),
+        credit=max(-accounting_sign, Decimal("0")),
+    )
+    database.session.add(gl_entry)
+    database.session.flush()
+    _add_book_entry(ledger, book=book, amount=amount, gl_entry=gl_entry)
+    database.session.add(
+        ARAPOpenItem(
+            company=company,
+            ledger_type=ledger_type,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            document_type=document_type,
+            document_id=document_id,
+            economic_line_id=document_id,
+            posting_date=FECHA,
+            currency="NIO",
+            original_amount=abs(amount),
+            unallocated_amount=abs(amount),
+            direction="debit" if amount > 0 else "credit",
+            status="open",
+        )
+    )
+    database.session.flush()
 
 
 def _supplier_id() -> str:
@@ -59,22 +123,9 @@ def _posted_payment(amount: Decimal) -> PaymentEntry:
     )
     database.session.add(payment)
     database.session.flush()
-    database.session.add(
-        ARAPLedgerEntry(
-            company="cacao",
-            ledger_type="AP",
-            party_type="supplier",
-            party_id=payment.party_id,
-            document_type="payment_entry",
-            document_id=str(payment.id),
-            document_no=payment.document_no,
-            posting_date=FECHA,
-            event_type="opening",
-            currency="NIO",
-            document_amount=-amount,
-        )
+    _seed_opening(
+        "cacao", "supplier", payment.party_id, "AP", "payment_entry", str(payment.id), payment.document_no, -amount, "2101"
     )
-    database.session.flush()
     return payment
 
 
@@ -98,22 +149,9 @@ def _posted_purchase_invoice(payment: PaymentEntry, document_no: str) -> Purchas
     )
     database.session.add(invoice)
     database.session.flush()
-    database.session.add(
-        ARAPLedgerEntry(
-            company="cacao",
-            ledger_type="AP",
-            party_type="supplier",
-            party_id=payment.party_id,
-            document_type="purchase_invoice",
-            document_id=str(invoice.id),
-            document_no=document_no,
-            posting_date=FECHA,
-            event_type="opening",
-            currency="NIO",
-            document_amount=Decimal("100"),
-        )
+    _seed_opening(
+        "cacao", "supplier", payment.party_id, "AP", "purchase_invoice", str(invoice.id), document_no, Decimal("100"), "2101"
     )
-    database.session.flush()
     return invoice
 
 

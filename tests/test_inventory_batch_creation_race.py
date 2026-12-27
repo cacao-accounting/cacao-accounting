@@ -16,7 +16,8 @@ from uuid import uuid4
 
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
-from cacao_accounting.database import Batch, Currency, Entity, Item, UOM, database
+from cacao_accounting.database import Batch, Currency, Entity, Item, Modules, UOM, User, database
+from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.inventario import service
 from cacao_accounting.inventario.service import BatchParams, InventoryServiceError, create_batch
 
@@ -48,6 +49,8 @@ def test_concurrent_batch_creation_returns_a_business_conflict(tmp_path, monkeyp
         database.create_all()
         database.session.add_all(
             [
+                Modules(module="inventory", default=False, enabled=True),
+                User(user=f"admin-{suffix}", name="Admin", password=b"unused", classification="admin", active=True),
                 Currency(code="NIO", name="Córdoba", decimals=2, active=True, default=True),
                 Entity(
                     code="alpha",
@@ -74,6 +77,7 @@ def test_concurrent_batch_creation_returns_a_business_conflict(tmp_path, monkeyp
         )
         database.session.commit()
         item_code = f"ITEM-{suffix}"
+        actor_id = database.session.execute(database.select(User.id).filter_by(user=f"admin-{suffix}")).scalar_one()
         database.session.remove()
 
     barrier = Barrier(2, timeout=30)
@@ -87,7 +91,7 @@ def test_concurrent_batch_creation_returns_a_business_conflict(tmp_path, monkeyp
     monkeypatch.setattr(service, "validate_batch_params", synchronized_validation)
 
     def create() -> tuple[str, str | None, int | None]:
-        with app.app_context():
+        with app.app_context(), audit_actor(str(actor_id), "Admin"):
             try:
                 create_batch(BatchParams(item_code=item_code, batch_no="LOTE-RACE"))
                 database.session.commit()

@@ -28,7 +28,7 @@ from cacao_accounting.inventario.service import ItemParams, ItemUOMRow, create_i
 
 
 @pytest.fixture
-def item_uom_edit_scenario():
+def item_uom_edit_scenario(master_actor_for):
     """Compañía con un artículo que ya tiene la conversión BOX -> EA."""
     app = create_app(
         {
@@ -60,18 +60,20 @@ def item_uom_edit_scenario():
             ]
         )
         database.session.commit()
-        item = create_item_with_uoms(
-            ItemParams(
-                name="Artículo con conversión",
-                item_type="goods",
-                is_stock_item=True,
-                default_uom="EA",
-                uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("12"))],
+        with master_actor_for(app):
+            item = create_item_with_uoms(
+                ItemParams(
+                    name="Artículo con conversión",
+                    item_type="goods",
+                    is_stock_item=True,
+                    default_uom="EA",
+                    uom_rows=[ItemUOMRow(uom_code="BOX", conversion_factor=Decimal("12"))],
+                )
             )
-        )
-        item_code = item.code
-        database.session.commit()
-    yield app, item_code
+            item_code = item.code
+            database.session.commit()
+    with master_actor_for(app):
+        yield app, item_code
     with app.app_context():
         database.session.remove()
         database.engine.dispose()

@@ -5,12 +5,11 @@
 
 from typing import Any, cast
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import date
 
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
-from cacao_accounting.default_scope import lock_default_scope
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request
 
@@ -24,27 +23,16 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from cacao_accounting.contabilidad.services import (
     _company_label,
     _validate_active_entity_submission,
-    _accounting_period_status_label,
-    _validate_accounting_period_range,
-    _validate_entity_can_be_deactivated,
     _resolve_account_parent,
-    _validate_account_parent,
     _build_cost_center_edit_form,
     _build_account_edit_form,
     _resolve_cost_center_parent,
-    _validate_cost_center_parent,
     _lock_cost_center,
-    _lock_cost_center_companies,
     _cost_center_has_children,
-    _validate_project_creation_form,
     _populate_project_edit_form,
-    _validate_project_edit_form,
     _setup_project_edit_form,
     _render_project_edit_form,
-    _resolve_project_budget_currency,
-    _update_project_from_form,
     hierarchy_parent_choices,
-    commit_hierarchy_change,
     _get_templates_and_applied_ids,
     _get_period_close_checks,
     _monthly_ledger_source_entries,
@@ -61,10 +49,6 @@ from cacao_accounting.contabilidad.services import (
     _build_journal_selected_books,
     _build_journal_lineas,
     _get_journal_currency_label,
-    _update_series_sequence,
-    validate_monthly_reset_prefix,
-    _update_counter_from_form,
-    _sync_counter_naming_series_map,
     enforce_close_and_recurring_company_access,
 )
 
@@ -103,25 +87,21 @@ from cacao_accounting.contabilidad.auxiliares import (
     obtener_lista_monedas_activas,
 )
 
-from cacao_accounting.contabilidad.currency_guard import CurrencyGuard, CurrencyGuardError
 from cacao_accounting.contabilidad.unique_code import (
-    commit_unique_code,
     ensure_unique_code,
     find_code_conflict,
     resolve_unique_code_model,
 )
 
-from cacao_accounting.setup.service import (
-    available_catalog_files,
-    create_company,
-)
+from cacao_accounting.setup.service import available_catalog_files
 
 
 from cacao_accounting.audit_trail_service import format_document_timeline
 
+from cacao_accounting.contabilidad import master_data_service as accounting_master_service
+
 from cacao_accounting.database import (
     STATUS,
-    Accounts,
     ComprobanteContable,
     ExchangeRevaluation,
     Project,
@@ -130,10 +110,8 @@ from cacao_accounting.database import (
 )
 
 from cacao_accounting.database.helpers import (
-    check_hierarchy_cycle,
     get_descendant_ids,
     obtener_id_modulo_por_nombre,
-    update_hierarchy_attributes,
 )
 
 from cacao_accounting.company_context import authorized_company_codes
@@ -664,33 +642,33 @@ def nueva_moneda():
     TITULO = _("Contabilidad | Nueva Moneda") + " - " + APPNAME
 
     if formulario.validate_on_submit():
-        DATA = Currency(
-            code=formulario.code.data,
-            name=formulario.name.data,
-            decimals=formulario.decimals.data,
-        )
         try:
-            CurrencyGuard().apply_currency_create(
-                DATA,
-                active=bool(formulario.active.data),
-                default=bool(formulario.default.data),
+            accounting_master_service.nueva_moneda(
+                {
+                    "code": formulario.code.data,
+                    "name": formulario.name.data,
+                    "decimals": formulario.decimals.data,
+                    "active": bool(formulario.active.data),
+                    "default": bool(formulario.default.data),
+                }
             )
-        except CurrencyGuardError as error:
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as error:
+            database.session.rollback()
             flash_error(error)
+        except IntegrityError:
+            database.session.rollback()
+            duplicate = database.session.execute(
+                database.select(Currency.id).where(Currency.code == formulario.code.data)
+            ).scalar_one_or_none()
+            if duplicate is None:
+                raise
+            flash(_("El código de moneda ya existe."), "danger")
         else:
-            database.session.add(DATA)
-            try:
-                database.session.commit()
-            except IntegrityError:
-                database.session.rollback()
-                duplicate = database.session.execute(
-                    database.select(Currency.id).where(Currency.code == DATA.code)
-                ).scalar_one_or_none()
-                if duplicate is None:
-                    raise
-                flash(_("El código de moneda ya existe."), "danger")
-            else:
-                return redirect(url_for(CONTABILIDAD_MONEDAS))
+            return redirect(url_for(CONTABILIDAD_MONEDAS))
 
     return render_template(
         CONTABILIDAD_MONEDA_CREAR_TEMPLATE,
@@ -741,15 +719,26 @@ def editar_moneda(code):
         formulario.active.data = bool(registro.active)
         formulario.default.data = bool(registro.default)
     if formulario.validate_on_submit():
-        registro.name = formulario.name.data
-        registro.decimals = formulario.decimals.data
         try:
-            CurrencyGuard().apply_currency_edit(
-                registro,
-                active=bool(formulario.active.data),
-                default=bool(formulario.default.data),
+            accounting_master_service.editar_moneda(
+                registro.code,
+                {
+                    "name": formulario.name.data,
+                    "decimals": formulario.decimals.data,
+                    "active": bool(formulario.active.data),
+                    "default": bool(formulario.default.data),
+                },
             )
-        except CurrencyGuardError as error:
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError as error:
+            database.session.rollback()
+            flash_error(error, "warning")
+            return redirect(url_for(CONTABILIDAD_MONEDAS))
+        except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 CONTABILIDAD_MONEDA_CREAR_TEMPLATE,
@@ -757,7 +746,6 @@ def editar_moneda(code):
                 form=formulario,
                 edit=True,
             )
-        database.session.commit()
         return redirect(url_for("contabilidad.moneda", code=registro.code))
 
     return render_template(
@@ -782,17 +770,20 @@ def currency_toggle_active(code):
         flash(_(CONTABILIDAD_MONEDA_NO_EXISTE_MESSAGE), "warning")
         return redirect(url_for(CONTABILIDAD_MONEDAS))
 
-    if registro.active:
-        try:
-            CurrencyGuard().assert_can_deactivate(registro)
-        except CurrencyGuardError as error:
-            flash_error(error, "warning")
-            return redirect(url_for("contabilidad.moneda", code=code))
-        registro.active = False
-    else:
-        registro.active = True
-
-    database.session.commit()
+    try:
+        accounting_master_service.currency_toggle_active(code)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        flash(_(CONTABILIDAD_MONEDA_NO_EXISTE_MESSAGE), "warning")
+        return redirect(url_for(CONTABILIDAD_MONEDAS))
+    except ValueError as error:
+        database.session.rollback()
+        flash_error(error, "warning")
+        return redirect(url_for("contabilidad.moneda", code=code))
     return redirect(url_for(CONTABILIDAD_MONEDAS))
 
 
@@ -891,7 +882,7 @@ def nueva_entidad():
     TITULO = _("Contabilidad | Nueva Entidad") + " - " + APPNAME
     if formulario.validate_on_submit():
         try:
-            ENTIDAD = create_company(
+            accounting_master_service.nueva_entidad(
                 {
                     "id": formulario.id.data,
                     "razon_social": formulario.razon_social.data,
@@ -910,6 +901,10 @@ def nueva_entidad():
                 status="activo",
                 default=False,
             )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
             database.session.rollback()
             flash_error(exc)
@@ -918,40 +913,6 @@ def nueva_entidad():
                 form=formulario,
                 titulo=TITULO,
             )
-
-        from cacao_accounting.compras.purchase_reconciliation_service import seed_matching_config_for_company
-        from cacao_accounting.database import Roles, RolesUser, User, UserCompanyAccess
-
-        seed_matching_config_for_company(ENTIDAD.code)
-
-        admin_role = database.session.execute(database.select(Roles.id).filter_by(name="admin")).scalar_one_or_none()
-        role_user_ids = set()
-        if admin_role:
-            role_user_ids = set(
-                database.session.execute(
-                    database.select(RolesUser.user_id).where(RolesUser.role_id == admin_role, RolesUser.active.is_(True))
-                ).scalars()
-            )
-        admin_users = [
-            user
-            for user in database.session.execute(database.select(User).where(User.active.is_(True))).scalars()
-            if user.classification == "admin" or user.id in role_user_ids
-        ]
-        existing = {
-            (row.user_id, row.company_code)
-            for row in database.session.execute(
-                database.select(UserCompanyAccess.user_id, UserCompanyAccess.company_code).where(
-                    UserCompanyAccess.company_code == ENTIDAD.code
-                )
-            ).all()
-        }
-        for user in admin_users:
-            key = (user.id, ENTIDAD.code)
-            if key not in existing:
-                database.session.add(UserCompanyAccess(user_id=user.id, company_code=ENTIDAD.code))
-                existing.add(key)
-
-        database.session.commit()
         invalidate_cache("companies")
         invalidate_cache("smart-select-master-data")
 
@@ -964,25 +925,6 @@ def nueva_entidad():
         form=formulario,
         titulo=TITULO,
     )
-
-
-def _entity_identity_error(entity: object, tax_id: str, company_name: str) -> str | None:
-    """Valida identidad mínima y unicidad de la entidad antes de persistir."""
-    from cacao_accounting.database import Entity
-
-    if not tax_id or not company_name:
-        return _("La identificación fiscal y la razón social son obligatorias.")
-    conflict = database.session.execute(
-        database.select(Entity.code)
-        .where(
-            database.or_(Entity.tax_id == tax_id, Entity.company_name == company_name),
-            Entity.code != getattr(entity, "code"),
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    if conflict is not None:
-        return _("Ya existe otra entidad con esa identificación fiscal o razón social.")
-    return None
 
 
 @contabilidad.route("/entity/edit/<id_entidad>", methods=["GET", "POST"])
@@ -1002,36 +944,25 @@ def editar_entidad(id_entidad):
     formulario.moneda.choices = obtener_lista_monedas()
 
     if request.method == "POST":
-        tax_id = (request.form.get("id_fiscal") or "").strip()
-        company_name = (request.form.get("razon_social") or "").strip()
-        identity_error = _entity_identity_error(ENTIDAD, tax_id, company_name)
-        if identity_error:
-            flash(identity_error, "danger")
+        try:
+            accounting_master_service.editar_entidad(ENTIDAD.code, request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except accounting_master_service.EntityDeactivationError as error:
+            database.session.rollback()
+            flash_error(error, "warning")
+            return redirect(url_for(CONTABILIDAD_ENTIDAD_ENDPOINT, entidad_id=ENTIDAD.code))
+        except ValueError as error:
+            database.session.rollback()
+            flash_error(error)
             return render_template(
                 CONTABILIDAD_ENTIDAD_EDITAR_HTML,
                 entidad=ENTIDAD,
                 form=formulario,
                 titulo=_(CONTABILIDAD_EDITAR_ENTIDAD) + f" {ENTIDAD.code} - " + APPNAME,
             )
-        habilitado = bool(request.form.get("habilitado"))
-        if ENTIDAD.enabled and not habilitado:
-            try:
-                _validate_entity_can_be_deactivated(ENTIDAD.code)
-            except ValueError as error:
-                flash_error(error, "warning")
-                return redirect(url_for(CONTABILIDAD_ENTIDAD_ENDPOINT, entidad_id=ENTIDAD.code))
-        ENTIDAD.tax_id = tax_id
-        ENTIDAD.name = request.form.get("nombre_comercial", None)
-        ENTIDAD.company_name = company_name
-        ENTIDAD.phone1 = request.form.get("telefono1", None)
-        ENTIDAD.phone2 = request.form.get("telefono2", None)
-        ENTIDAD.e_mail = request.form.get("correo_electronico", None)
-        ENTIDAD.fax = request.form.get("fax", None)
-        ENTIDAD.web = request.form.get("web", None)
-        ENTIDAD.enabled = habilitado
-        database.session.add(ENTIDAD)
-        try:
-            database.session.commit()
         except IntegrityError:
             database.session.rollback()
             flash(_("Ya existe otra entidad con esa identificación fiscal o razón social."), "danger")
@@ -1148,15 +1079,19 @@ def inactivar_entidad(id_entidad):
     ENTIDAD = database.session.execute(database.select(Entity).filter_by(id=id_entidad)).first()
     if ENTIDAD is None:
         return LISTA_ENTIDADES
-    exige_acceso_compania("accounting", ENTIDAD[0].code, "editar")
     try:
-        _validate_entity_can_be_deactivated(ENTIDAD[0].code)
-    except ValueError as error:
+        accounting_master_service.inactivar_entidad(id_entidad)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        return LISTA_ENTIDADES
+    except accounting_master_service.EntityDeactivationError as error:
+        database.session.rollback()
         flash_error(error, "warning")
         return redirect(url_for(CONTABILIDAD_ENTIDAD_ENDPOINT, entidad_id=ENTIDAD[0].code))
-    ENTIDAD[0].enabled = False
-    ENTIDAD[0].status = "inactivo"
-    database.session.commit()
     invalidate_cache("companies")
     invalidate_cache("smart-select-master-data")
 
@@ -1175,11 +1110,15 @@ def activar_entidad(id_entidad):
     ENTIDAD = database.session.execute(database.select(Entity).filter_by(id=id_entidad)).first()
     if ENTIDAD is None:
         return LISTA_ENTIDADES
-    exige_acceso_compania("accounting", ENTIDAD[0].code, "editar")
-    ENTIDAD[0].enabled = True
-    if ENTIDAD[0].status != "predeterminado":
-        ENTIDAD[0].status = "activo"
-    database.session.commit()
+    try:
+        accounting_master_service.activar_entidad(id_entidad)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        return LISTA_ENTIDADES
     invalidate_cache("companies")
     invalidate_cache("smart-select-master-data")
 
@@ -1193,22 +1132,16 @@ def activar_entidad(id_entidad):
 @verifica_acceso("accounting")
 def predeterminar_entidad(id_entidad):
     """Establece una entidad como predeterminada."""
-    from cacao_accounting.database import Entity
-
     _require_entity_administration_in_cloud()
-    # Serializa la transición entre escritores concurrentes en PostgreSQL;
-    # SQLite la ignora y conserva el modo desktop de un solo usuario.
-    entidades = database.session.execute(database.select(Entity).with_for_update()).scalars().all()
-    objetivo = next((entidad for entidad in entidades if entidad.id == id_entidad), None)
-    if objetivo is None:
+    try:
+        accounting_master_service.predeterminar_entidad(id_entidad)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
         abort(404)
-    for entidad in entidades:
-        entidad.default = entidad.id == id_entidad
-        if entidad.id == id_entidad:
-            entidad.status = "default"
-        elif entidad.status == "default":
-            entidad.status = "activo"
-    database.session.commit()
     invalidate_cache("companies")
     invalidate_cache("smart-select-master-data")
 
@@ -1336,27 +1269,30 @@ def nueva_unidad():
     TITULO = _("Contabilidad | Nueva Unidad de Negocio") + " - " + APPNAME
     if formulario.validate_on_submit():
         try:
-            _validate_active_entity_submission(formulario.entidad.data or "")
             ensure_unique_code("unit", formulario.entidad.data, formulario.id.data)
-            parent_id = formulario.parent_id.data or None
-            check_hierarchy_cycle(Unit, None, parent_id, entity=formulario.entidad.data or "")
+            accounting_master_service.nueva_unidad(
+                {
+                    "id": formulario.id.data,
+                    "nombre": formulario.nombre.data,
+                    "entidad": formulario.entidad.data,
+                    "parent_id": formulario.parent_id.data or None,
+                    "habilitado": bool(formulario.habilitado.data),
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_UNIDAD_CREAR,
                 titulo=TITULO,
                 form=formulario,
             )
-        DATA = Unit(
-            code=formulario.id.data,
-            name=formulario.nombre.data,
-            entity=formulario.entidad.data,
-            status="activo",
-            enabled=bool(formulario.habilitado.data),
-            parent_id=parent_id,
-        )
-        database.session.add(DATA)
-        if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
+        except IntegrityError:
+            database.session.rollback()
             flash(
                 _commit_conflict_message("unit", formulario.entidad.data, formulario.id.data),
                 "danger",
@@ -1399,19 +1335,21 @@ def editar_unidad(id_unidad):
 
     if formulario.validate_on_submit():
         try:
-            exige_acceso_compania("accounting", formulario.entidad.data or "")
-            _validate_active_entity_submission(formulario.entidad.data)
-            if formulario.entidad.data != registro.entity:
-                raise ValueError(_("La compañía de una unidad de negocio no puede cambiarse después de crearla."))
-            parent_id = formulario.parent_id.data or None
-            check_hierarchy_cycle(
-                Unit,
+            accounting_master_service.editar_unidad(
                 registro.id,
-                parent_id,
-                entity=formulario.entidad.data or "",
-                current_entity=registro.entity,
+                {
+                    "nombre": formulario.nombre.data,
+                    "entidad": formulario.entidad.data,
+                    "habilitado": bool(formulario.habilitado.data),
+                    "parent_id": formulario.parent_id.data or None,
+                },
             )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_UNIDAD_CREAR,
@@ -1421,11 +1359,8 @@ def editar_unidad(id_unidad):
                 entity_initial_label=entity_initial_label,
                 parent_exclude_id=registro.id,
             )
-        registro.name = formulario.nombre.data
-        registro.entity = formulario.entidad.data
-        registro.enabled = bool(formulario.habilitado.data)
-        registro.parent_id = parent_id
-        if not commit_hierarchy_change(lambda: update_hierarchy_attributes(registro)):
+        except IntegrityError:
+            database.session.rollback()
             flash(
                 _(CONFLICTO_AL_GUARDAR),
                 "danger",
@@ -1577,10 +1512,26 @@ def editar_libro(id_libro):
     TITULO = _("Contabilidad | Editar Libro de Contabilidad") + " - " + APPNAME
 
     if formulario.validate_on_submit():
-        exige_acceso_compania("accounting", formulario.entidad.data, "editar")
         try:
-            _validate_active_entity_submission(formulario.entidad.data)
+            accounting_master_service.editar_libro(
+                libro.code,
+                {
+                    "nombre": formulario.nombre.data,
+                    "entidad": formulario.entidad.data,
+                    "moneda": formulario.moneda.data,
+                    "estado": formulario.estado.data,
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError as error:
+            database.session.rollback()
+            flash_error(error, "warning")
+            return redirect(url_for(CONTABILIDAD_LIBROS))
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_BOOK_CREAR,
@@ -1590,82 +1541,6 @@ def editar_libro(id_libro):
                 entity_initial_label=entity_initial_label,
                 exclude_id=libro.id,
             )
-        try:
-            if formulario.estado.data == "activo":
-                CurrencyGuard().validate_active_currency(
-                    formulario.moneda.data,
-                    _("No se puede activar un libro con una moneda inactiva."),
-                )
-            else:
-                CurrencyGuard().get_currency(formulario.moneda.data)
-        except CurrencyGuardError as error:
-            flash_error(error)
-            return render_template(
-                _TPL_BOOK_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                edit=True,
-                entity_initial_label=entity_initial_label,
-                exclude_id=libro.id,
-            )
-        from cacao_accounting.database import (
-            Budget,
-            ComprobanteContable,
-            ExchangeRevaluationItem,
-            GLEntry,
-            LedgerMappingRule,
-            PeriodCloseRun,
-            RecurringJournalApplication,
-            RecurringJournalTemplate,
-        )
-
-        history_queries = (
-            database.select(GLEntry.id).filter_by(ledger_id=libro.id),
-            database.select(ExchangeRevaluationItem.id).filter_by(ledger_id=libro.id),
-            database.select(Budget.id).filter_by(ledger_id=libro.id),
-            database.select(RecurringJournalTemplate.id).where(
-                or_(
-                    RecurringJournalTemplate.ledger_id == libro.id,
-                    RecurringJournalTemplate.ledger_id == libro.code,
-                )
-            ),
-            database.select(RecurringJournalApplication.id).where(
-                or_(
-                    RecurringJournalApplication.ledger_id == libro.id,
-                    RecurringJournalApplication.ledger_id == libro.code,
-                )
-            ),
-            database.select(ComprobanteContable.id).filter_by(book=libro.code),
-            database.select(LedgerMappingRule.id).where(
-                or_(
-                    LedgerMappingRule.source_book == libro.code,
-                    LedgerMappingRule.target_book == libro.code,
-                ),
-                LedgerMappingRule.is_active.is_(True),
-            ),
-            database.select(PeriodCloseRun.id).filter_by(company=libro.entity),
-        )
-        if any(database.session.execute(query.limit(1)).scalar_one_or_none() for query in history_queries):
-            flash(
-                _(
-                    "No se puede cambiar compañía o moneda de un libro con historial contable; "
-                    "cree un libro nuevo para ese contexto."
-                ),
-                "danger",
-            )
-            return render_template(
-                _TPL_BOOK_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                edit=True,
-                entity_initial_label=entity_initial_label,
-                exclude_id=libro.id,
-            )
-        libro.name = formulario.nombre.data
-        libro.entity = formulario.entidad.data
-        libro.currency = formulario.moneda.data
-        libro.status = formulario.estado.data
-        database.session.commit()
         return redirect(url_for(CONTABILIDAD_LIBROS))
 
     return render_template(
@@ -1685,51 +1560,40 @@ def editar_libro(id_libro):
 def nuevo_libro():
     """Formulario para crear un nuevo libro de contabilidad."""
     from cacao_accounting.contabilidad.forms import FormularioLibro
-    from cacao_accounting.database import Book
 
     formulario = FormularioLibro()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
     formulario.moneda.choices = obtener_lista_monedas_activas()
     TITULO = _("Crear Nuevo Libro de Contabilidad") + " - " + APPNAME
     if formulario.validate_on_submit():
-        exige_acceso_compania("accounting", formulario.entidad.data, "crear")
         try:
-            _validate_active_entity_submission(formulario.entidad.data)
-            ensure_unique_code("book", formulario.entidad.data, formulario.id.data)
+            accounting_master_service.nuevo_libro(
+                {
+                    "id": formulario.id.data,
+                    "nombre": formulario.nombre.data,
+                    "entidad": formulario.entidad.data,
+                    "moneda": formulario.moneda.data,
+                    "estado": formulario.estado.data,
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_BOOK_CREAR,
                 titulo=TITULO,
                 form=formulario,
             )
-        try:
-            if formulario.estado.data == "activo":
-                CurrencyGuard().validate_active_currency(
-                    formulario.moneda.data,
-                    _("No se puede crear un libro activo con una moneda inactiva."),
-                )
-            else:
-                CurrencyGuard().get_currency(formulario.moneda.data)
-        except CurrencyGuardError as error:
-            flash_error(error)
-            return render_template(
-                _TPL_BOOK_CREAR,
-                titulo=TITULO,
-                form=formulario,
+        except IntegrityError:
+            database.session.rollback()
+            flash(
+                _commit_conflict_message("book", formulario.entidad.data, formulario.id.data),
+                "danger",
             )
-        DATA = Book(
-            code=formulario.id.data,
-            name=formulario.nombre.data,
-            entity=formulario.entidad.data,
-            currency=formulario.moneda.data,
-            status=formulario.estado.data,
-        )
-        database.session.add(DATA)
-        try:
-            commit_unique_code("book", formulario.entidad.data, formulario.id.data)
-        except ValueError as error:
-            flash_error(error)
             return render_template(
                 _TPL_BOOK_CREAR,
                 titulo=TITULO,
@@ -1884,44 +1748,6 @@ def _configure_account_currency_choices(formulario: Any, current_code: str | Non
     formulario.currency.choices = choices
 
 
-def _validate_account_currency_change(account: Any, currency_code: str | None) -> None:
-    """Keep a used GL account's currency stable for existing references and history."""
-    if account.currency == currency_code:
-        return
-
-    from cacao_accounting.database import BankAccount, GLEntry
-
-    has_bank_account = database.session.execute(
-        database.select(BankAccount.id).where(BankAccount.gl_account_id == account.id).limit(1)
-    ).scalar_one_or_none()
-    has_ledger_entry = database.session.execute(
-        database.select(GLEntry.id).where(GLEntry.account_id == account.id).limit(1)
-    ).scalar_one_or_none()
-    if has_bank_account or has_ledger_entry:
-        raise ValueError(
-            _("No se puede cambiar la moneda de una cuenta con cuentas bancarias o movimientos contables asociados.")
-        )
-
-
-def _validate_account_type_change(account: Any, account_type: str | None) -> None:
-    """Prevent changing the reporting role of an account with posted history."""
-    if account.account_type == account_type:
-        return
-
-    from cacao_accounting.database import GLEntry
-
-    has_ledger_entry = database.session.execute(
-        database.select(GLEntry.id)
-        .where(
-            GLEntry.company == account.entity,
-            or_(GLEntry.account_id == account.id, GLEntry.account_code == account.code),
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    if has_ledger_entry:
-        raise ValueError(_("No se puede cambiar el tipo de una cuenta con movimientos contables asociados."))
-
-
 @contabilidad.route("/account/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -1929,7 +1755,6 @@ def _validate_account_type_change(account: Any, account_type: str | None) -> Non
 def nueva_cuenta():
     """Formulario para crear una nueva cuenta contable."""
     from cacao_accounting.contabilidad.forms import FormularioCuenta
-    from cacao_accounting.database import Accounts
 
     formulario = FormularioCuenta()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -1949,11 +1774,25 @@ def nueva_cuenta():
     if formulario.validate_on_submit():
         try:
             _validate_active_entity_submission(formulario.entidad.data)
-            ensure_unique_code("account", formulario.entidad.data, formulario.code.data)
-            currency_code = formulario.currency.data or None
-            if currency_code:
-                CurrencyGuard().validate_active_currency(currency_code)
+            accounting_master_service.nueva_cuenta(
+                {
+                    "code": formulario.code.data,
+                    "name": formulario.name.data,
+                    "entidad": formulario.entidad.data,
+                    "grupo": bool(formulario.grupo.data),
+                    "padre": formulario.padre.data or None,
+                    "clasificacion": formulario.clasificacion.data or "",
+                    "account_type": formulario.account_type.data or None,
+                    "currency": formulario.currency.data or None,
+                    "activo": bool(formulario.activo.data),
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_CUENTA_CREAR,
@@ -1962,38 +1801,9 @@ def nueva_cuenta():
                 entity_initial_label=entity_initial_label,
                 parent_initial_label=parent_initial_label,
             )
-        from cacao_accounting.default_scope import lock_default_scope
-
-        lock_default_scope("account_hierarchy", formulario.entidad.data)
-        try:
-            parent_code = _validate_account_parent(formulario.entidad.data, formulario.padre.data or None, for_update=True)
-        except ValueError as error:
-            flash_error(error)
-            return render_template(
-                _TPL_CUENTA_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                entity_initial_label=entity_initial_label,
-                parent_initial_label=parent_initial_label,
-            )
-        DATA = Accounts(
-            entity=formulario.entidad.data,
-            code=formulario.code.data,
-            name=formulario.name.data,
-            group=bool(formulario.grupo.data),
-            parent=parent_code,
-            currency=currency_code,
-            classification=formulario.clasificacion.data or None,
-            type_=None,
-            account_type=formulario.account_type.data or None,
-            active=bool(formulario.activo.data),
-            enabled=bool(formulario.activo.data),
-        )
-        database.session.add(DATA)
-        try:
-            commit_unique_code("account", formulario.entidad.data, formulario.code.data)
-        except ValueError as error:
-            flash_error(error)
+        except IntegrityError:
+            database.session.rollback()
+            flash_error(ValueError(_commit_conflict_message("account", formulario.entidad.data, formulario.code.data)))
             return render_template(
                 _TPL_CUENTA_CREAR,
                 titulo=TITULO,
@@ -2041,32 +1851,29 @@ def editar_cuenta(id_cta):
 
     try:
         _validate_active_entity_submission(formulario.entidad.data)
-    except ValueError as error:
-        flash_error(error)
-        return render_template(
-            _TPL_CUENTA_CREAR,
-            titulo=TITULO,
-            form=formulario,
-            edit=True,
-            entity_initial_label=entity_initial_label,
-            parent_initial_label=parent_initial_label,
-            exclude_id=registro.id,
+        accounting_master_service.editar_cuenta(
+            registro.id,
+            {
+                "code": formulario.code.data,
+                "name": formulario.name.data,
+                "entidad": formulario.entidad.data,
+                "grupo": bool(formulario.grupo.data),
+                "padre": formulario.padre.data or None,
+                "clasificacion": formulario.clasificacion.data or "",
+                "account_type": formulario.account_type.data or None,
+                "currency": formulario.currency.data or None,
+                "activo": bool(formulario.activo.data),
+            },
         )
-    from cacao_accounting.default_scope import lock_default_scope
-
-    lock_default_scope("account_hierarchy", registro.entity)
-    from cacao_accounting.contabilidad.services import _lock_account_row
-
-    registro = _lock_account_row(registro.entity, registro.id)
-    if registro is None:
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
         abort(404)
-    currency_code = formulario.currency.data or None
-    try:
-        if currency_code and currency_code != registro.currency:
-            CurrencyGuard().validate_active_currency(currency_code)
-        _validate_account_currency_change(registro, currency_code)
-        _validate_account_type_change(registro, formulario.account_type.data or None)
     except ValueError as error:
+        database.session.rollback()
         flash_error(error)
         return render_template(
             _TPL_CUENTA_CREAR,
@@ -2077,15 +1884,9 @@ def editar_cuenta(id_cta):
             parent_initial_label=parent_initial_label,
             exclude_id=registro.id,
         )
-    try:
-        parent_code = _validate_account_parent(
-            formulario.entidad.data,
-            formulario.padre.data or None,
-            current_code=registro.code,
-            for_update=True,
-        )
-    except ValueError as error:
-        flash_error(error)
+    except IntegrityError:
+        database.session.rollback()
+        flash_error(ValueError(_commit_conflict_message("account", registro.entity, registro.code)))
         return render_template(
             _TPL_CUENTA_CREAR,
             titulo=TITULO,
@@ -2095,32 +1896,6 @@ def editar_cuenta(id_cta):
             parent_initial_label=parent_initial_label,
             exclude_id=registro.id,
         )
-    from cacao_accounting.contabilidad.services import _account_descendant_codes
-
-    if (
-        registro.group
-        and not bool(formulario.grupo.data)
-        and _account_descendant_codes(registro.entity, registro.code, for_update=True)
-    ):
-        flash_error(_("No se puede quitar la condición de grupo porque la cuenta tiene cuentas hijas."))
-        return render_template(
-            _TPL_CUENTA_CREAR,
-            titulo=TITULO,
-            form=formulario,
-            edit=True,
-            entity_initial_label=entity_initial_label,
-            parent_initial_label=parent_initial_label,
-            exclude_id=registro.id,
-        )
-    registro.name = formulario.name.data
-    registro.group = bool(formulario.grupo.data)
-    registro.parent = parent_code
-    registro.currency = currency_code
-    registro.classification = formulario.clasificacion.data or None
-    registro.account_type = formulario.account_type.data or None
-    registro.active = bool(formulario.activo.data)
-    registro.enabled = bool(formulario.activo.data)
-    database.session.commit()
     invalidate_cache("smart-select-master-data")
     return redirect(url_for("contabilidad.cuenta", id_cta=registro.id))
 
@@ -2161,7 +1936,6 @@ def ccostos():
 def nuevo_centro_costo():
     """Formulario para crear un nuevo centro de costos."""
     from cacao_accounting.contabilidad.forms import FormularioCentroCosto
-    from cacao_accounting.database import CostCenter
 
     formulario = FormularioCentroCosto()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -2180,9 +1954,23 @@ def nuevo_centro_costo():
     if formulario.validate_on_submit():
         entity = request.form.get("entidad", formulario.entidad.data)
         try:
-            _validate_active_entity_submission(entity)
-            ensure_unique_code("cost_center", entity, request.form.get("id"))
+            accounting_master_service.nuevo_centro_costo(
+                {
+                    "id": formulario.id.data,
+                    "nombre": formulario.nombre.data,
+                    "entidad": entity,
+                    "activo": bool(formulario.activo.data),
+                    "predeterminado": bool(formulario.predeterminado.data),
+                    "grupo": bool(formulario.grupo.data),
+                    "padre": request.form.get("padre") or None,
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_CENTRO_COSTO_CREAR,
@@ -2191,41 +1979,9 @@ def nuevo_centro_costo():
                 entity_initial_label=entity_initial_label,
                 parent_initial_label=parent_initial_label,
             )
-        try:
-            parent_code = _validate_cost_center_parent(entity, request.form.get("padre") or None)
-        except ValueError as error:
-            flash_error(error)
-            return render_template(
-                _TPL_CENTRO_COSTO_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                entity_initial_label=entity_initial_label,
-                parent_initial_label=parent_initial_label,
-            )
-        from cacao_accounting.contabilidad.services import _ensure_single_default_cost_center, _lock_cost_center_companies
-
-        _lock_cost_center_companies((entity,))
-        DATA = CostCenter(
-            entity=entity,
-            code=request.form.get("id", None),
-            name=request.form.get("nombre", None),
-            active=bool(formulario.activo.data),
-            enabled=bool(formulario.activo.data),
-            default=False,
-            group=bool(formulario.grupo.data),
-            parent=parent_code,
-            status="activo",
-        )
-        database.session.add(DATA)
-        database.session.flush()
-        if bool(formulario.predeterminado.data):
-            _ensure_single_default_cost_center(entity, preferred_id=DATA.id)
-        else:
-            _ensure_single_default_cost_center(entity)
-        try:
-            commit_unique_code("cost_center", entity, request.form.get("id"))
-        except ValueError as error:
-            flash_error(error)
+        except IntegrityError:
+            database.session.rollback()
+            flash_error(ValueError(_commit_conflict_message("cost_center", entity, formulario.id.data)))
             return render_template(
                 _TPL_CENTRO_COSTO_CREAR,
                 titulo=TITULO,
@@ -2264,128 +2020,6 @@ def _render_cost_center_edit(
     )
 
 
-def _cost_center_has_other_active(entity: str, exclude_id: Any) -> bool:
-    """Indica si la compañía conserva otro centro activo, habilitado y no grupo."""
-    from cacao_accounting.database import CostCenter
-
-    return (
-        database.session.execute(
-            database.select(CostCenter.id)
-            .where(
-                CostCenter.entity == entity,
-                CostCenter.id != exclude_id,
-                CostCenter.active.is_(True),
-                CostCenter.enabled.is_(True),
-                CostCenter.group.is_(False),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
-
-
-def _cost_center_hierarchy_edit_error(registro: Any, formulario: Any, entity: str) -> ValueError | None:
-    """Valida el cambio de jerarquía al editar un centro de costos."""
-    hierarchy_change = entity != registro.entity or (registro.group and not bool(formulario.grupo.data))
-    if not hierarchy_change or not _cost_center_has_children(registro.entity, registro.code):
-        return None
-    if entity != registro.entity:
-        return ValueError(_("No se puede cambiar la compañía de un centro de costos porque tiene centros hijos."))
-    return ValueError(_("No se puede quitar la condición de grupo porque el centro de costos tiene centros hijos."))
-
-
-def _cost_center_edit_error(registro: Any, formulario: Any, entity: str) -> tuple[str | None, ValueError | None]:
-    """Valida referencias, jerarquía y predeterminado antes de mutar el centro."""
-    try:
-        _validate_active_entity_submission(entity)
-        parent_code = _validate_cost_center_parent(
-            entity,
-            request.form.get("padre") or None,
-            current_code=registro.code,
-        )
-    except ValueError as error:
-        return None, error
-
-    hierarchy_error = _cost_center_hierarchy_edit_error(registro, formulario, entity)
-    if hierarchy_error is not None:
-        return None, hierarchy_error
-
-    previous_entity = registro.entity
-    wants_default = bool(formulario.predeterminado.data)
-    will_be_active_postable = bool(formulario.activo.data) and not bool(formulario.grupo.data)
-    if wants_default and not will_be_active_postable:
-        return None, ValueError(_("El centro de costo predeterminado debe estar activo y no ser de grupo."))
-    if bool(registro.default) and previous_entity == entity and not wants_default:
-        return None, ValueError(_("La compa??a debe conservar un centro de costo predeterminado."))
-    if bool(registro.default) and previous_entity == entity and wants_default and not will_be_active_postable:
-        return None, ValueError(_("No se puede desactivar o convertir en grupo el ?nico centro de costo predeterminado."))
-    if (
-        bool(registro.default)
-        and previous_entity != entity
-        and not _cost_center_has_other_active(previous_entity, registro.id)
-    ):
-        # Mover el ?nico predeterminado deja compa??a origen sin default.
-        return None, ValueError(_("No se puede mover el ?nico centro de costo predeterminado de la compa??a."))
-    return parent_code, None
-
-
-def _apply_cost_center_edit(registro: Any, formulario: Any, entity: str, parent_code: str | None) -> None:
-    """Aplica al registro los campos ya validados del formulario."""
-    registro.name = request.form.get("nombre", registro.name)
-    registro.entity = entity
-    registro.active = bool(formulario.activo.data)
-    registro.enabled = bool(formulario.activo.data)
-    registro.group = bool(formulario.grupo.data)
-    registro.parent = parent_code
-
-
-def _sync_default_cost_center_after_edit(
-    registro: Any,
-    previous_entity: str,
-    entity: str,
-    wants_default: bool,
-    will_be_active_postable: bool,
-) -> None:
-    """Normaliza el centro predeterminado tras cambiar compañía o estado."""
-    from cacao_accounting.contabilidad.services import _ensure_single_default_cost_center
-
-    if previous_entity == entity:
-        if wants_default:
-            registro.default = False
-            database.session.flush()
-            _ensure_single_default_cost_center(entity, preferred_id=registro.id)
-        else:
-            # No era default y no quiere serlo; normalizar empresa por datos hist?ricos.
-            database.session.flush()
-            _ensure_single_default_cost_center(entity)
-        return
-
-    was_default = bool(registro.default)
-    registro.default = False
-    database.session.flush()
-    if was_default:
-        _ensure_single_default_cost_center(previous_entity)
-    if wants_default and will_be_active_postable:
-        _ensure_single_default_cost_center(entity, preferred_id=registro.id)
-        return
-    # No asignar como predeterminado por normalizaci?n al mover entre compa??as.
-    from cacao_accounting.database import CostCenter
-
-    existing_target_default = database.session.execute(
-        database.select(CostCenter.id)
-        .where(
-            CostCenter.entity == entity,
-            CostCenter.default.is_(True),
-            CostCenter.id != registro.id,
-        )
-        .limit(1)
-    ).first()
-    if existing_target_default is None:
-        _ensure_single_default_cost_center(entity)
-    else:
-        _ensure_single_default_cost_center(entity, preferred_id=str(existing_target_default[0]))
-
-
 @contabilidad.route("/costs_center/<id_cc>/edit", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -2398,30 +2032,39 @@ def editar_centro_costo(id_cc):
     requested_entity = request.form.get("entidad") if request.method == "POST" else None
     if requested_entity:
         exige_acceso_compania("accounting", requested_entity)
-    _lock_cost_center_companies((registro.entity, requested_entity or registro.entity))
-    registro = _lock_cost_center(registro.entity, registro.code)
-    if registro is None:
-        abort(404)
-
     formulario, entity_initial_label, parent_initial_label = _build_cost_center_edit_form(registro)
     titulo = _("Contabilidad | Editar Centro de Costos") + " - " + APPNAME
 
     if not formulario.validate_on_submit():
         return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label, registro.id)
 
-    entity = request.form.get("entidad", registro.entity)
-    parent_code, error = _cost_center_edit_error(registro, formulario, entity)
-    if error is not None:
+    try:
+        accounting_master_service.editar_centro_costo(
+            registro.id,
+            {
+                "nombre": formulario.nombre.data,
+                "entidad": request.form.get("entidad", registro.entity),
+                "activo": bool(formulario.activo.data),
+                "predeterminado": bool(formulario.predeterminado.data),
+                "grupo": bool(formulario.grupo.data),
+                "padre": request.form.get("padre") or None,
+            },
+        )
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        abort(404)
+    except ValueError as error:
+        database.session.rollback()
         flash_error(error)
         return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label, registro.id)
-
-    previous_entity = registro.entity
-    wants_default = bool(formulario.predeterminado.data)
-    will_be_active_postable = bool(formulario.activo.data) and not bool(formulario.grupo.data)
-    _apply_cost_center_edit(registro, formulario, entity, parent_code)
-    _sync_default_cost_center_after_edit(registro, previous_entity, entity, wants_default, will_be_active_postable)
-
-    database.session.commit()
+    except IntegrityError:
+        database.session.rollback()
+        flash_error(ValueError(_commit_conflict_message("cost_center", registro.entity, registro.code)))
+        return _render_cost_center_edit(formulario, titulo, entity_initial_label, parent_initial_label, registro.id)
     invalidate_cache("smart-select-master-data")
     return redirect(url_for("contabilidad.centro_costo", id_cc=registro.id))
 
@@ -2544,6 +2187,7 @@ def proyectos():
 def nuevo_proyecto():
     """Formulario para crear un nuevo proyecto."""
     from cacao_accounting.contabilidad.forms import FormularioProyecto
+    from cacao_accounting.database import Accounts
 
     formulario = FormularioProyecto()
     formulario.entidad.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -2556,9 +2200,28 @@ def nuevo_proyecto():
 
     if formulario.validate_on_submit():
         try:
-            parent_id, capitalization_account_id, capitalizable = _validate_project_creation_form(formulario)
-            ensure_unique_code("project", formulario.entidad.data, request.form.get("id"))
+            ensure_unique_code("project", formulario.entidad.data, request.form.get("id", formulario.id.data))
+            accounting_master_service.nuevo_proyecto(
+                {
+                    "id": formulario.id.data,
+                    "nombre": formulario.nombre.data,
+                    "entidad": request.form.get("entidad", formulario.entidad.data),
+                    "parent_id": request.form.get("parent_id") or None,
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                    "presupuesto": formulario.presupuesto.data,
+                    "habilitado": bool(formulario.habilitado.data),
+                    "status": formulario.status.data,
+                    "capitalizable": bool(formulario.capitalizable.data),
+                    "capitalization_account_id": request.form.get("capitalization_account_id") or None,
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return render_template(
                 _TPL_PROYECTO_CREAR,
@@ -2566,37 +2229,10 @@ def nuevo_proyecto():
                 form=formulario,
                 budget_currency_code="",
             )
-        budget_amount = formulario.presupuesto.data
-        budget_currency = None
-        if budget_amount is not None:
-            try:
-                budget_currency = CurrencyGuard().validate_company_functional_currency(request.form.get("entidad")).code
-            except CurrencyGuardError as error:
-                flash_error(error)
-                return render_template(
-                    _TPL_PROYECTO_CREAR,
-                    titulo=TITULO,
-                    form=formulario,
-                    budget_currency_code="",
-                )
-        DATA = Project(
-            code=request.form.get("id", None),
-            name=request.form.get("nombre", None),
-            entity=request.form.get("entidad", None),
-            start=formulario.inicio.data,
-            end=formulario.fin.data,
-            budget=Decimal(str(budget_amount or 0)),
-            budget_currency_code=budget_currency,
-            enabled=bool(formulario.habilitado.data),
-            status=formulario.status.data or "open",
-            parent_id=parent_id,
-            capitalizable=capitalizable,
-            capitalization_account_id=capitalization_account_id,
-        )
-        database.session.add(DATA)
-        if not commit_hierarchy_change(lambda: update_hierarchy_attributes(DATA)):
+        except IntegrityError:
+            database.session.rollback()
             flash(
-                _commit_conflict_message("project", formulario.entidad.data, request.form.get("id")),
+                _commit_conflict_message("project", formulario.entidad.data, formulario.id.data),
                 "danger",
             )
             return render_template(
@@ -2657,18 +2293,35 @@ def editar_proyecto(project_id):
 
     if formulario.validate_on_submit():
         try:
-            _validate_project_edit_form(formulario, proyecto)
+            accounting_master_service.editar_proyecto(
+                proyecto.id,
+                {
+                    "id": formulario.id.data,
+                    "nombre": formulario.nombre.data,
+                    "entidad": request.form.get("entidad", proyecto.entity),
+                    "parent_id": request.form.get("parent_id") or None,
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                    "presupuesto": formulario.presupuesto.data,
+                    "habilitado": bool(formulario.habilitado.data),
+                    "status": formulario.status.data,
+                    "capitalizable": bool(formulario.capitalizable.data),
+                    "capitalization_account_id": request.form.get("capitalization_account_id") or None,
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            abort(404)
         except ValueError as error:
+            database.session.rollback()
             flash_error(error)
             return _render_project_edit_form(formulario, TITULO, proyecto, entity_initial_label)
-        budget_amount = formulario.presupuesto.data
-        try:
-            budget_currency = _resolve_project_budget_currency(request.form.get("entidad", proyecto.entity), budget_amount)
-        except CurrencyGuardError as error:
-            flash_error(error)
-            return _render_project_edit_form(formulario, TITULO, proyecto, entity_initial_label)
-        _update_project_from_form(proyecto, formulario, budget_amount, budget_currency)
-        if not commit_hierarchy_change(lambda: update_hierarchy_attributes(proyecto)):
+        except IntegrityError:
+            database.session.rollback()
             flash(
                 _(CONFLICTO_AL_GUARDAR),
                 "danger",
@@ -2747,30 +2400,34 @@ def fiscal_year_list():
 def fiscal_year_new():
     """Crear un nuevo año fiscal."""
     from cacao_accounting.contabilidad.forms import FormularioFiscalYear
-    from cacao_accounting.database import FiscalYear
 
     formulario = FormularioFiscalYear()
     formulario.entidad.choices = _accounting_entity_choices("crear")
     TITULO = _("Contabilidad | Nuevo Año Fiscal") + " - " + APPNAME
 
     if formulario.validate_on_submit():
-        DATA = FiscalYear(
-            entity=request.form.get("entidad", None),
-            name=request.form.get("id", None),
-            year_start_date=formulario.inicio.data,
-            year_end_date=formulario.fin.data,
-            is_closed=bool(formulario.cerrado.data),
-        )
-        exige_acceso_compania("accounting", DATA.entity, "crear")
-        if _fiscal_year_range_conflicts(DATA.entity, DATA.year_start_date, DATA.year_end_date):
-            flash(_("El rango del año fiscal se superpone con otro año fiscal de la compañía."), "danger")
+        try:
+            accounting_master_service.fiscal_year_new(
+                {
+                    "id": formulario.id.data,
+                    "entidad": request.form.get("entidad", None),
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                    "cerrado": bool(formulario.cerrado.data),
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as error:
+            database.session.rollback()
+            flash_error(error)
             return render_template(
                 CONTABILIDAD_FISCAL_YEAR_CREAR_TEMPLATE,
                 titulo=TITULO,
                 form=formulario,
             )
-        database.session.add(DATA)
-        database.session.commit()
         return redirect(url_for(CONTABILIDAD_FISCAL_YEAR_LIST))
 
     return render_template(
@@ -2807,12 +2464,32 @@ def fiscal_year_edit(fy_id):
 
     if formulario.validate_on_submit():
         try:
-            requested_entity = request.form.get("entidad", fiscal_year.entity)
-            _validate_active_entity_submission(requested_entity)
-            if requested_entity != fiscal_year.entity:
-                raise ValueError(_("La compañía del año fiscal no puede cambiarse."))
-            exige_acceso_compania("accounting", fiscal_year.entity, "editar")
+            accounting_master_service.fiscal_year_edit(
+                fiscal_year.id,
+                {
+                    "id": formulario.id.data,
+                    "entidad": request.form.get("entidad", fiscal_year.entity),
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                    "cerrado": bool(formulario.cerrado.data),
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            return redirect(url_for(CONTABILIDAD_FISCAL_YEAR_LIST))
         except ValueError as error:
+            database.session.rollback()
+            if fiscal_year.financial_closed and (
+                not bool(formulario.cerrado.data)
+                or formulario.inicio.data != fiscal_year.year_start_date
+                or formulario.fin.data != fiscal_year.year_end_date
+            ):
+                flash(_(str(error)), "danger")
+                return redirect(url_for("contabilidad.fiscal_year_edit", fy_id=fy_id))
             flash_error(error)
             return render_template(
                 CONTABILIDAD_FISCAL_YEAR_CREAR_TEMPLATE,
@@ -2821,30 +2498,7 @@ def fiscal_year_edit(fy_id):
                 edit=True,
                 entity_initial_label=entity_initial_label,
             )
-        if fiscal_year.financial_closed and not bool(formulario.cerrado.data):
-            flash(_("No se puede abrir un año con cierre contable realizado."), "danger")
-            return redirect(url_for("contabilidad.fiscal_year_edit", fy_id=fy_id))
-
-        if fiscal_year.financial_closed and (
-            formulario.inicio.data != fiscal_year.year_start_date or formulario.fin.data != fiscal_year.year_end_date
-        ):
-            flash(_("No se pueden modificar las fechas de un año con cierre contable realizado."), "danger")
-            return redirect(url_for("contabilidad.fiscal_year_edit", fy_id=fy_id))
-
-        if _fiscal_year_range_conflicts(
-            fiscal_year.entity,
-            formulario.inicio.data,
-            formulario.fin.data,
-            exclude_fiscal_year_id=fiscal_year.id,
-        ):
-            flash(_("El rango del año fiscal se superpone con otro año fiscal de la compañía."), "danger")
-        else:
-            fiscal_year.name = request.form.get("id", fiscal_year.name)
-            fiscal_year.year_start_date = formulario.inicio.data
-            fiscal_year.year_end_date = formulario.fin.data
-            fiscal_year.is_closed = bool(formulario.cerrado.data)
-            database.session.commit()
-            return redirect(url_for(CONTABILIDAD_FISCAL_YEAR_LIST))
+        return redirect(url_for(CONTABILIDAD_FISCAL_YEAR_LIST))
 
     return render_template(
         CONTABILIDAD_FISCAL_YEAR_CREAR_TEMPLATE,
@@ -2918,7 +2572,7 @@ def fiscal_year_delete(fy_id):
 def accounting_period_new():
     """Crear un nuevo período contable."""
     from cacao_accounting.contabilidad.forms import FormularioAccountingPeriod
-    from cacao_accounting.database import AccountingPeriod, FiscalYear
+    from cacao_accounting.database import FiscalYear
 
     formulario = FormularioAccountingPeriod()
     formulario.entidad.choices = _accounting_entity_choices("crear")
@@ -2934,14 +2588,20 @@ def accounting_period_new():
 
     if formulario.validate_on_submit():
         try:
-            requested_entity = request.form.get("entidad", "")
-            _validate_active_entity_submission(requested_entity)
-            selected_fiscal_year = database.session.get(FiscalYear, request.form.get("fiscal_year"))
-            if not selected_fiscal_year or selected_fiscal_year.entity != requested_entity:
-                raise ValueError(_("El año fiscal debe pertenecer a la compañía del período."))
-            exige_acceso_compania("accounting", requested_entity, "crear")
-            lock_default_scope("accounting_period", requested_entity)
-            _validate_accounting_period_range(requested_entity, formulario.inicio.data, formulario.fin.data)
+            accounting_master_service.accounting_period_new(
+                {
+                    "entidad": request.form.get("entidad", None),
+                    "fiscal_year": request.form.get("fiscal_year", None),
+                    "nombre": request.form.get("nombre", None),
+                    "habilitado": bool(formulario.habilitado.data),
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as error:
             database.session.rollback()
             flash_error(error)
@@ -2951,18 +2611,6 @@ def accounting_period_new():
                 form=formulario,
                 no_fiscal_years=no_fiscal_years,
             )
-        DATA = AccountingPeriod(
-            entity=request.form.get("entidad", None),
-            fiscal_year_id=request.form.get("fiscal_year", None),
-            name=request.form.get("nombre", None),
-            status=_accounting_period_status_label(bool(formulario.habilitado.data), False),
-            enabled=bool(formulario.habilitado.data),
-            is_closed=False,
-            start=formulario.inicio.data,
-            end=formulario.fin.data,
-        )
-        database.session.add(DATA)
-        database.session.commit()
         return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
 
     return render_template(
@@ -3020,17 +2668,24 @@ def accounting_period_edit(period_id):
 
     if formulario.validate_on_submit():
         try:
-            requested_entity = request.form.get("entidad", period.entity)
-            _validate_active_entity_submission(requested_entity)
-            if requested_entity != period.entity:
-                raise ValueError(_("La compañía del período no puede cambiarse."))
-            exige_acceso_compania("accounting", period.entity, "editar")
-            fiscal_year_id = request.form.get("fiscal_year", period.fiscal_year_id)
-            selected_fiscal_year = database.session.get(FiscalYear, fiscal_year_id)
-            if not selected_fiscal_year or selected_fiscal_year.entity != period.entity:
-                raise ValueError(_("El año fiscal debe pertenecer a la compañía del período."))
-            lock_default_scope("accounting_period", period.entity)
-            _validate_accounting_period_range(period.entity, formulario.inicio.data, formulario.fin.data, exclude_id=period.id)
+            accounting_master_service.accounting_period_edit(
+                period.id,
+                {
+                    "entidad": request.form.get("entidad", period.entity),
+                    "fiscal_year": request.form.get("fiscal_year", period.fiscal_year_id),
+                    "nombre": request.form.get("nombre", period.name),
+                    "habilitado": bool(formulario.habilitado.data),
+                    "inicio": formulario.inicio.data,
+                    "fin": formulario.fin.data,
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
         except ValueError as error:
             database.session.rollback()
             flash_error(error)
@@ -3043,17 +2698,6 @@ def accounting_period_edit(period_id):
                 period_id=period.id,
                 period_is_closed=bool(period.is_closed),
             )
-        period.fiscal_year_id = fiscal_year_id
-        period.name = request.form.get("nombre", period.name)
-        nuevo_habilitado = bool(formulario.habilitado.data)
-        if period.enabled != nuevo_habilitado or not period.status:
-            # #2643: editar sin cambios no debe reescribir el estado con otra
-            # terminología; solo un cambio real de habilitación lo recalcula.
-            period.status = _accounting_period_status_label(nuevo_habilitado, bool(period.is_closed))
-        period.enabled = nuevo_habilitado
-        period.start = formulario.inicio.data
-        period.end = formulario.fin.data
-        database.session.commit()
         return redirect(url_for(CONTABILIDAD_PERIODO_CONTABLE))
 
     return render_template(
@@ -3197,9 +2841,7 @@ def tasa_cambio():
 @verifica_acceso("accounting")
 def nueva_tasa_cambio():
     """Formulario para crear una nueva tasa de cambio."""
-    from cacao_accounting.contabilidad.exchange_rate_import_service import ExchangeRateImportService
     from cacao_accounting.contabilidad.forms import FormularioTasaCambio
-    from cacao_accounting.database import ExchangeRate
 
     formulario = FormularioTasaCambio()
     monedas_choices = obtener_lista_monedas_activas()
@@ -3209,61 +2851,30 @@ def nueva_tasa_cambio():
 
     if formulario.validate_on_submit():
         try:
-            CurrencyGuard().validate_active_currency(
-                formulario.origin.data,
-                _("La moneda origen debe existir y estar activa."),
+            accounting_master_service.nueva_tasa_cambio(
+                {
+                    "origin": formulario.origin.data,
+                    "destination": formulario.destination.data,
+                    "rate": formulario.rate.data,
+                    "date": formulario.date.data,
+                }
             )
-            CurrencyGuard().validate_active_currency(
-                formulario.destination.data,
-                _("La moneda destino debe existir y estar activa."),
-            )
-        except CurrencyGuardError as error:
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as error:
+            database.session.rollback()
             flash_error(error)
-            return render_template(
-                _TPL_TC_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                monedas=monedas_choices,
+        except IntegrityError as error:
+            _handle_exchange_rate_integrity_error(
+                error,
+                formulario.origin.data,
+                formulario.destination.data,
+                formulario.date.data,
             )
-        if formulario.origin.data == formulario.destination.data:
-            flash(_("La moneda origen y destino deben ser diferentes."), "danger")
-            return render_template(
-                _TPL_TC_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                monedas=monedas_choices,
-            )
-        rate, rate_error = ExchangeRateImportService.validate_positive_rate(formulario.rate.data)
-        if rate_error:
-            flash(rate_error, "danger")
-            return render_template(
-                _TPL_TC_CREAR,
-                titulo=TITULO,
-                form=formulario,
-                monedas=monedas_choices,
-            )
-        assert rate is not None
-        if _exchange_rate_conflicts(formulario.origin.data, formulario.destination.data, formulario.date.data):
-            flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
         else:
-            DATA = ExchangeRate(
-                origin=formulario.origin.data,
-                destination=formulario.destination.data,
-                rate=rate,
-                date=formulario.date.data,
-            )
-            database.session.add(DATA)
-            try:
-                database.session.commit()
-            except IntegrityError as error:
-                _handle_exchange_rate_integrity_error(
-                    error,
-                    formulario.origin.data,
-                    formulario.destination.data,
-                    formulario.date.data,
-                )
-            else:
-                return redirect(url_for(CONTABILIDAD_TASA_CAMBIO))
+            return redirect(url_for(CONTABILIDAD_TASA_CAMBIO))
 
     return render_template(
         _TPL_TC_CREAR,
@@ -3383,7 +2994,6 @@ def _handle_exchange_rate_integrity_error(
 @verifica_acceso("accounting")
 def editar_tasa_cambio(rate_id):
     """Editar una tasa de cambio."""
-    from cacao_accounting.contabilidad.exchange_rate_import_service import ExchangeRateImportService
     from cacao_accounting.contabilidad.forms import FormularioTasaCambio
     from cacao_accounting.database import ExchangeRate
 
@@ -3403,45 +3013,37 @@ def editar_tasa_cambio(rate_id):
     formulario.origin.choices = monedas_choices
     formulario.destination.choices = monedas_choices
     if formulario.validate_on_submit():
-        rate, rate_error = ExchangeRateImportService.validate_positive_rate(formulario.rate.data)
-        if formulario.origin.data == formulario.destination.data:
-            flash(_("La moneda origen y destino deben ser diferentes."), "danger")
-        elif rate_error:
-            flash(rate_error, "danger")
-        else:
-            assert rate is not None
-            if _exchange_rate_is_used_in_accounting(registro):
-                flash(
-                    _(
-                        "No se puede editar una tasa que ya fue utilizada en contabilidad; "
-                        "registre una nueva tasa correctiva."
-                    ),
-                    "danger",
-                )
-            elif _exchange_rate_conflicts(
+        try:
+            accounting_master_service.editar_tasa_cambio(
+                registro_id,
+                {
+                    "origin": formulario.origin.data,
+                    "destination": formulario.destination.data,
+                    "rate": formulario.rate.data,
+                    "date": formulario.date.data,
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            flash(_("La tasa de cambio indicada no existe."), "warning")
+            return redirect(url_for(CONTABILIDAD_TASA_CAMBIO))
+        except ValueError as error:
+            database.session.rollback()
+            flash_error(error)
+        except IntegrityError as error:
+            _handle_exchange_rate_integrity_error(
+                error,
                 formulario.origin.data,
                 formulario.destination.data,
                 formulario.date.data,
                 registro_id,
-            ):
-                flash(_(YA_EXISTE_UNA_TASA_DE_CAMBIO_PARA_ESE_PAR_DE_MON), "danger")
-            else:
-                registro.origin = formulario.origin.data
-                registro.destination = formulario.destination.data
-                registro.rate = rate
-                registro.date = formulario.date.data
-                try:
-                    database.session.commit()
-                except IntegrityError as error:
-                    _handle_exchange_rate_integrity_error(
-                        error,
-                        formulario.origin.data,
-                        formulario.destination.data,
-                        formulario.date.data,
-                        registro_id,
-                    )
-                else:
-                    return redirect(url_for("contabilidad.tipo_cambio", rate_id=registro_id))
+            )
+        else:
+            return redirect(url_for("contabilidad.tipo_cambio", rate_id=registro_id))
 
     return render_template(
         _TPL_TC_CREAR,
@@ -4786,62 +4388,38 @@ def naming_series_list():
 def naming_series_new():
     """Nueva serie de numeracion."""
     from cacao_accounting.contabilidad.forms import FormularioNamingSeries
-    from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
-    from cacao_accounting.document_identifiers import enforce_single_default_series
 
     form = FormularioNamingSeries()
     form.company.choices = [("", "— Global (sin compania) —")] + _accounting_entity_choices("crear")
 
     if form.validate_on_submit():
         try:
-            validate_monthly_reset_prefix(form.prefix_template.data, form.reset_policy.data)
+            accounting_master_service.naming_series_new(
+                {
+                    "nombre": form.nombre.data,
+                    "entity_type": form.entity_type.data,
+                    "company": form.company.data or None,
+                    "prefix_template": form.prefix_template.data,
+                    "current_value": form.current_value.data,
+                    "increment": form.increment.data,
+                    "padding": form.padding.data,
+                    "reset_policy": form.reset_policy.data,
+                    "is_active": bool(form.is_active.data),
+                    "is_default": bool(form.is_default.data),
+                }
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
-            flash(_(str(exc)), "danger")
+            database.session.rollback()
+            flash_error(exc)
             return render_template(
                 CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
                 form=form,
                 titulo=_("Nueva Serie de Numeracion") + " - " + APPNAME,
             )
-        company = form.company.data or None
-        _enforce_series_write_scope(company, "crear")
-        is_default = bool(form.is_default.data)
-
-        if is_default:
-            enforce_single_default_series(
-                entity_type=form.entity_type.data,
-                company=company,
-                exclude_id=None,
-            )
-
-        secuencia = Sequence(
-            name=f"{form.nombre.data} sequence",
-            current_value=form.current_value.data or 0,
-            increment=form.increment.data or 1,
-            padding=form.padding.data or 5,
-            reset_policy=form.reset_policy.data or "never",
-        )
-        database.session.add(secuencia)
-        database.session.flush()
-
-        nueva = NamingSeries(
-            name=form.nombre.data,
-            entity_type=form.entity_type.data,
-            company=company,
-            prefix_template=form.prefix_template.data,
-            is_active=bool(form.is_active.data),
-            is_default=is_default,
-        )
-        database.session.add(nueva)
-        database.session.flush()
-        database.session.add(
-            SeriesSequenceMap(
-                naming_series_id=nueva.id,
-                sequence_id=secuencia.id,
-                priority=0,
-                condition=None,
-            )
-        )
-        database.session.commit()
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
     return render_template(
@@ -4858,25 +4436,18 @@ def naming_series_new():
 @verifica_acceso("accounting")
 def naming_series_toggle_default(series_id: str):
     """Alterna el estado predeterminado de una serie de numeracion."""
-    from cacao_accounting.database import NamingSeries
-    from cacao_accounting.document_identifiers import enforce_single_default_series
-
-    serie = database.session.get(NamingSeries, series_id)
-    if not serie:
+    try:
+        accounting_master_service.naming_series_toggle_default(series_id)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
-    _enforce_series_write_scope(serie.company, "editar")
-
-    if not serie.is_default:
-        enforce_single_default_series(
-            entity_type=serie.entity_type,
-            company=serie.company,
-            exclude_id=serie.id,
-        )
-        serie.is_default = True
-    else:
-        serie.is_default = False
-
-    database.session.commit()
+    except ValueError as error:
+        database.session.rollback()
+        flash_error(error)
     return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
 
@@ -4889,8 +4460,6 @@ def naming_series_edit(series_id: str):
     """Editar una serie de numeracion."""
     from cacao_accounting.contabilidad.forms import FormularioNamingSeries
     from cacao_accounting.database import NamingSeries, Sequence, SeriesSequenceMap
-    from cacao_accounting.document_identifiers import enforce_single_default_series
-    from cacao_accounting.default_scope import lock_default_scopes
 
     serie = database.session.get(NamingSeries, series_id)
     if serie is None:
@@ -4917,38 +4486,38 @@ def naming_series_edit(series_id: str):
             edit=True,
         )
 
-    company = form.company.data or None
-    _enforce_series_write_scope(company, "editar")
     try:
-        validate_monthly_reset_prefix(form.prefix_template.data, form.reset_policy.data)
+        accounting_master_service.naming_series_edit(
+            serie.id,
+            {
+                "nombre": form.nombre.data,
+                "entity_type": form.entity_type.data,
+                "company": form.company.data or None,
+                "prefix_template": form.prefix_template.data,
+                "current_value": form.current_value.data,
+                "increment": form.increment.data,
+                "padding": form.padding.data,
+                "reset_policy": form.reset_policy.data,
+                "is_active": bool(form.is_active.data),
+                "is_default": bool(form.is_default.data),
+            },
+        )
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
     except ValueError as exc:
-        flash(_(str(exc)), "danger")
+        database.session.rollback()
+        flash_error(exc)
         return render_template(
             CONTABILIDAD_NAMING_SERIES_NUEVA_HTML,
             form=form,
             titulo=_("Editar Serie de Numeracion") + " - " + APPNAME,
             edit=True,
         )
-    if form.is_default.data:
-        lock_default_scopes(
-            "naming_series",
-            [(serie.entity_type, serie.company), (form.entity_type.data, company)],
-        )
-        enforce_single_default_series(
-            entity_type=form.entity_type.data,
-            company=company,
-            exclude_id=serie.id,
-        )
-    serie.name = form.nombre.data
-    serie.entity_type = form.entity_type.data
-    serie.company = company
-    serie.prefix_template = form.prefix_template.data
-    serie.is_active = bool(form.is_active.data)
-    serie.is_default = bool(form.is_default.data)
-
-    _update_series_sequence(serie, form)
-
-    database.session.commit()
     return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
 
@@ -4959,25 +4528,20 @@ def naming_series_edit(series_id: str):
 @verifica_acceso("accounting")
 def naming_series_delete(series_id: str):
     """Eliminar una serie de numeracion si no ha sido utilizada."""
-    from cacao_accounting.database import GeneratedIdentifierLog, NamingSeries, SeriesSequenceMap
+    from cacao_accounting.database import NamingSeries
 
     serie = database.session.get(NamingSeries, series_id)
     if serie is None:
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
-    _enforce_series_write_scope(serie.company, "eliminar")
-
-    has_history = (
-        database.session.execute(
-            database.select(GeneratedIdentifierLog)
-            .join(SeriesSequenceMap, GeneratedIdentifierLog.sequence_id == SeriesSequenceMap.sequence_id)
-            .filter(SeriesSequenceMap.naming_series_id == series_id)
-            .limit(1)
-        ).scalar_one_or_none()
-        is not None
-    )
-    if not has_history:
-        database.session.delete(serie)
-        database.session.commit()
+    try:
+        deleted = accounting_master_service.naming_series_delete(series_id)
+        if deleted:
+            database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
 
     return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
@@ -4989,33 +4553,18 @@ def naming_series_delete(series_id: str):
 @verifica_acceso("accounting")
 def naming_series_toggle_active(series_id: str):
     """Activa o desactiva una serie de numeracion."""
-    from cacao_accounting.database import GeneratedIdentifierLog, NamingSeries, SeriesSequenceMap
-
-    serie = database.session.get(NamingSeries, series_id)
-    if not serie:
+    try:
+        accounting_master_service.naming_series_toggle_active(series_id)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
         return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
-    _enforce_series_write_scope(serie.company, "editar")
-
-    if serie.is_active:
-        # Comprobar si la serie ya genero identificadores (no se puede eliminar, solo desactivar)
-        series_has_generated_identifiers = (
-            database.session.execute(
-                database.select(GeneratedIdentifierLog)
-                .join(SeriesSequenceMap, GeneratedIdentifierLog.sequence_id == SeriesSequenceMap.sequence_id)
-                .filter(SeriesSequenceMap.naming_series_id == series_id)
-                .limit(1)
-            ).scalar_one_or_none()
-            is not None
-        )
-        # Serie utilizada — solo marcarla inactiva, nunca eliminar aunque no haya generado documentos
-        _ = series_has_generated_identifiers
-        serie.is_active = False
-        if serie.is_default:
-            serie.is_default = False
-    else:
-        serie.is_active = True
-
-    database.session.commit()
+    except ValueError as error:
+        database.session.rollback()
+        flash_error(error)
     return redirect(url_for(CONTABILIDAD_NAMING_SERIES_LIST))
 
 
@@ -5062,7 +4611,7 @@ def external_counter_list():
 def external_counter_new():
     """Nuevo contador externo."""
     from cacao_accounting.contabilidad.forms import FormularioExternalCounter
-    from cacao_accounting.database import ExternalCounter, NamingSeries, SeriesExternalCounterMap
+    from cacao_accounting.database import NamingSeries
 
     form = FormularioExternalCounter()
     form.company.choices = _accounting_entity_choices("crear")
@@ -5079,32 +4628,35 @@ def external_counter_new():
     form.naming_series_id.choices = [("", "— Sin asociar —")] + [(s.id, f"{s.name} ({s.entity_type})") for s in series_list]
 
     if form.validate_on_submit():
-        exige_acceso_compania("accounting", form.company.data, "crear")
-        naming_series_id = form.naming_series_id.data or None
-        _enforce_counter_series_scope(naming_series_id, form.company.data)
-        nuevo = ExternalCounter(
-            company=form.company.data,
-            name=form.name.data,
-            counter_type=form.counter_type.data,
-            prefix=form.prefix.data or None,
-            last_used=form.last_used.data or 0,
-            padding=form.padding.data or 5,
-            is_active=bool(form.is_active.data),
-            description=form.description.data or None,
-            naming_series_id=naming_series_id,
-        )
-        database.session.add(nuevo)
-        database.session.flush()
-        if naming_series_id:
-            database.session.add(
-                SeriesExternalCounterMap(
-                    naming_series_id=naming_series_id,
-                    external_counter_id=nuevo.id,
-                    priority=0,
-                    condition_json=None,
-                )
+        try:
+            accounting_master_service.external_counter_new(
+                {
+                    "company": form.company.data,
+                    "name": form.name.data,
+                    "counter_type": form.counter_type.data,
+                    "prefix": form.prefix.data or None,
+                    "last_used": form.last_used.data or 0,
+                    "padding": form.padding.data or 5,
+                    "is_active": bool(form.is_active.data),
+                    "description": form.description.data or None,
+                    "naming_series_id": form.naming_series_id.data or None,
+                }
             )
-        database.session.commit()
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            abort(404)
+        except ValueError as error:
+            database.session.rollback()
+            flash_error(error)
+            return render_template(
+                "contabilidad/external_counter_nuevo.html",
+                form=form,
+                titulo=_("Nuevo Contador Externo") + " - " + APPNAME,
+            )
         return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
 
     return render_template(
@@ -5197,13 +4749,14 @@ def external_counter_audit_log(counter_id: str):
 @verifica_acceso("accounting")
 def external_counter_toggle_active(counter_id: str):
     """Activa o desactiva un contador externo."""
-    from cacao_accounting.database import ExternalCounter
-
-    counter = database.session.get(ExternalCounter, counter_id)
-    if counter:
-        _enforce_accounting_config_company(counter.company, "editar")
-        counter.is_active = not counter.is_active
+    try:
+        accounting_master_service.external_counter_toggle_active(counter_id)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
     return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
 
 
@@ -5237,11 +4790,37 @@ def external_counter_edit(counter_id: str):
     form.naming_series_id.choices = [("", "— Sin asociar —")] + [(s.id, f"{s.name} ({s.entity_type})") for s in series_list]
 
     if form.validate_on_submit():
-        exige_acceso_compania("accounting", form.company.data, "editar")
-        _enforce_counter_series_scope(form.naming_series_id.data or None, form.company.data)
-        _update_counter_from_form(counter, form)
-        _sync_counter_naming_series_map(counter, form.naming_series_id.data or None)
-        database.session.commit()
+        try:
+            accounting_master_service.external_counter_edit(
+                counter.id,
+                {
+                    "company": form.company.data,
+                    "name": form.name.data,
+                    "counter_type": form.counter_type.data,
+                    "prefix": form.prefix.data or None,
+                    "padding": form.padding.data or 5,
+                    "is_active": bool(form.is_active.data),
+                    "description": form.description.data or None,
+                    "naming_series_id": form.naming_series_id.data or None,
+                },
+            )
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except LookupError:
+            database.session.rollback()
+            abort(404)
+        except ValueError as error:
+            database.session.rollback()
+            flash_error(error)
+            return render_template(
+                "contabilidad/external_counter_nuevo.html",
+                form=form,
+                counter=counter,
+                titulo=_("Editar Contador Externo") + " - " + APPNAME,
+                modo_edicion=True,
+            )
         return redirect(url_for(CONTABILIDAD_EXTERNAL_COUNTER_LIST))
 
     return render_template(
@@ -5394,7 +4973,6 @@ def cash_flow_config(company):
         SECTION_LABELS,
         VALID_SECTIONS,
         get_cash_flow_config_overview,
-        save_cash_flow_mappings,
     )
     from cacao_accounting.database import Entity
 
@@ -5415,28 +4993,17 @@ def cash_flow_config(company):
     exige_acceso_compania("accounting", selected_company, action)
 
     if request.method == "POST":
-        account_ids = request.form.getlist("account_ids")
-        if not account_ids:
-            flash(_("No se recibieron cuentas para actualizar la clasificación."), "danger")
-            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
-        expected_ids = {str(row["id"]) for row in get_cash_flow_config_overview(selected_company)["rows"]}
-        if set(account_ids) != expected_ids:
-            flash(_("La clasificación debe enviarse completa para evitar borrados accidentales."), "danger")
-            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
-        if any(request.form.get(f"section_{account_id}") is None for account_id in account_ids):
-            # Un formulario que enumera las cuentas pero omite su sección no es
-            # una edición explícita: tratarlo como borrado permitiría destruir
-            # el mapeo NIC-7 con un payload incompleto (#1789).
-            flash(_("Cada cuenta debe incluir su sección de flujo de efectivo."), "danger")
-            return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
-        overrides = {account_id: request.form.get(f"section_{account_id}") for account_id in account_ids}
         try:
-            save_cash_flow_mappings(selected_company, overrides)
+            accounting_master_service.guardar_clasificacion_flujo_efectivo(selected_company, request.form)
             database.session.commit()
-            flash(_("Clasificación del flujo de efectivo guardada correctamente."), "success")
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
             database.session.rollback()
             flash(str(exc), "danger")
+        else:
+            flash(_("Clasificación del flujo de efectivo guardada correctamente."), "success")
         return redirect(url_for(CONTABILIDAD_CASH_FLOW_CONFIG, company=selected_company))
 
     return render_template(
@@ -5448,3 +5015,754 @@ def cash_flow_config(company):
         section_labels=SECTION_LABELS,
         valid_sections=list(VALID_SECTIONS),
     )
+
+
+def _open_item_settlement_source_module(raw_value: str | None) -> str:
+    """Validate a requested entry point without treating it as permission."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_SOURCE_MODULES
+    from cacao_accounting.modulos import validar_modulo_activo
+
+    source_module = str(raw_value or "accounting").strip().lower()
+    if source_module not in SETTLEMENT_SOURCE_MODULES:
+        abort(403)
+    if not validar_modulo_activo(source_module):
+        abort(404)
+    return source_module
+
+
+def _check_open_item_settlement_access(source_module: str, company: str, action: str) -> None:
+    """Apply the entry module's actual company-scoped permission."""
+    from cacao_accounting.decorators import exige_acceso_compania
+
+    exige_acceso_compania(source_module, company, action)
+
+
+def _open_item_settlement_party_type(source_module: str, requested: str | None) -> str | None:
+    """Lock Ventas to customers and Compras to suppliers on the server."""
+    fixed_type = {"sales": "customer", "purchases": "supplier"}.get(source_module)
+    if fixed_type:
+        if requested and requested != fixed_type:
+            abort(403)
+        return fixed_type
+    return requested if requested in {"customer", "supplier"} else None
+
+
+def _open_item_settlement_party(company: str, party_type: str, party_id: str):
+    """Require an active company-party membership and the requested party role."""
+    from cacao_accounting.database import CompanyParty, Party
+
+    role_column = Party.is_customer if party_type == "customer" else Party.is_supplier
+    party = database.session.execute(
+        database.select(Party)
+        .join(CompanyParty, CompanyParty.party_id == Party.id)
+        .where(
+            CompanyParty.company == company,
+            CompanyParty.party_id == party_id,
+            CompanyParty.is_active.is_(True),
+            Party.is_active.is_(True),
+            role_column.is_(True),
+        )
+    ).scalar_one_or_none()
+    if party is None:
+        abort(404)
+    return party
+
+
+def _open_item_settlement_candidates_payload(
+    *, company: str, party_type: str, party_id: str, currency: str, at_date: date
+) -> dict[str, list[dict[str, object]]]:
+    """Format converted candidates into the two accounting-nature lists."""
+    from cacao_accounting.contabilidad.arap_allocation import list_settlement_candidates
+    from cacao_accounting.database import Accounts
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    candidates = list_settlement_candidates(
+        company=company,
+        party_type=party_type,
+        party_id=party_id,
+        application_currency=currency,
+        at_date=at_date,
+    )
+    account_ids = {str(row.item.account_id) for row in candidates if row.item.account_id}
+    accounts = {
+        str(account.id): account
+        for account in database.session.execute(database.select(Accounts).where(Accounts.id.in_(account_ids))).scalars()
+    }
+    problem_labels = {
+        "missing_open_item": _("No existe una partida abierta identificable."),
+        "inconsistent_open_item": _("La partida abierta no coincide con su ledger."),
+        "missing_rate": _("Falta una tasa para convertir a la moneda de aplicación."),
+        "incomplete_books": _("La apertura no tiene evidencia en todos los libros activos."),
+    }
+    result: dict[str, list[dict[str, object]]] = {"debit": [], "credit": []}
+    for candidate in candidates:
+        item = candidate.item
+        spec = DOCUMENT_TYPES[normalize_doctype(item.document_type)]
+        account = accounts.get(str(item.account_id or ""))
+        result[candidate.direction].append(
+            {
+                "id": str(item.open_item_id or f"{item.document_type}:{item.document_id}:{item.economic_line_id or ''}"),
+                "open_item_id": item.open_item_id,
+                "document_type": item.document_type,
+                "document_type_label": str(spec.label or item.document_type),
+                "document_id": item.document_id,
+                "document_no": item.document_no or item.document_id,
+                "posting_date": item.posting_date.isoformat(),
+                "account_code": account.code if account else "",
+                "original_currency": item.currency,
+                "original_amount": str(candidate.original_amount or 0),
+                "outstanding_original": str(item.outstanding),
+                "initial_application_amount": str(candidate.original_in_application_currency or ""),
+                "outstanding_application_amount": str(candidate.outstanding_in_application_currency or ""),
+                "exchange_rate": str(candidate.exchange_rate or ""),
+                "application_currency": candidate.application_currency,
+                "direction": candidate.direction,
+                "problem": problem_labels.get(candidate.problem or "", ""),
+                "eligible": candidate.problem is None and item.open_item_id is not None,
+            }
+        )
+    return result
+
+
+@contabilidad.route("/open-item-settlement", methods=["GET"])
+@login_required
+def open_item_settlement():
+    """Render the shared open-item settlement form for an authorized module."""
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.database import AccountingPeriod, Currency, Entity, Party, CompanyParty
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre(source_module), usuario=current_user.id)
+    if not permissions.consultar:
+        abort(403)
+    company_codes = authorized_company_codes(source_module)
+    companies = list(
+        database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
+    )
+    requested_company = request.args.get("company")
+    selected_company = requested_company
+    if requested_company not in company_codes:
+        selected_company = companies[0].code if companies else None
+    selected_party_type = _open_item_settlement_party_type(source_module, request.args.get("party_type")) or "customer"
+    if selected_company:
+        _check_open_item_settlement_access(source_module, selected_company, "consultar")
+    parties = []
+    if selected_company and selected_party_type:
+        role_column = Party.is_customer if selected_party_type == "customer" else Party.is_supplier
+        parties = list(
+            database.session.execute(
+                database.select(Party)
+                .join(CompanyParty, CompanyParty.party_id == Party.id)
+                .where(
+                    CompanyParty.company == selected_company,
+                    CompanyParty.is_active.is_(True),
+                    Party.is_active.is_(True),
+                    role_column.is_(True),
+                )
+                .order_by(Party.name, Party.code)
+            ).scalars()
+        )
+    currencies = list(
+        database.session.execute(database.select(Currency).where(Currency.active.is_(True)).order_by(Currency.code)).scalars()
+    )
+    periods = []
+    if selected_company:
+        periods = list(
+            database.session.execute(
+                database.select(AccountingPeriod)
+                .where(
+                    AccountingPeriod.entity == selected_company,
+                    AccountingPeriod.enabled.is_(True),
+                    AccountingPeriod.is_closed.is_(False),
+                )
+                .order_by(AccountingPeriod.start)
+            ).scalars()
+        )
+    return render_template(
+        "contabilidad/open_item_settlement.html",
+        titulo=_("Conciliación de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=companies,
+        selected_company=selected_company,
+        selected_party_type=selected_party_type,
+        parties=parties,
+        currencies=currencies,
+        periods=periods,
+        today=date.today(),
+        settlement=None,
+        settlement_items=[],
+        settlement_status=None,
+        approval_status=None,
+        candidates_url=url_for("contabilidad.open_item_settlement_candidates"),
+        submit_url=url_for("contabilidad.submit_open_item_settlement"),
+        detail_url=url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier="__identifier__"),
+    )
+
+
+@contabilidad.route("/open-item-settlement/list", methods=["GET"])
+@login_required
+def open_item_settlement_list():
+    """Lista de conciliaciones de partidas abiertas con filtros y CTA nueva."""
+    from sqlalchemy import case, func
+
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        SETTLEMENT_ITEM_REFERENCE,
+        SETTLEMENT_REQUEST_REFERENCE,
+        _reconciliation_status,
+    )
+    from cacao_accounting.database import Entity, Party, Reconciliation, ReconciliationItem
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+    from cacao_accounting.list_filters import apply_list_filters
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre(source_module), usuario=current_user.id)
+    if not permissions.consultar:
+        abort(403)
+    company_codes = authorized_company_codes(source_module)
+    companies = list(
+        database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
+    )
+    selected_company = request.args.get("company") or ""
+    if selected_company and selected_company not in company_codes:
+        abort(403)
+    if selected_company:
+        _check_open_item_settlement_access(source_module, selected_company, "consultar")
+
+    derived = (
+        database.select(
+            ReconciliationItem.reconciliation_id.label("rid"),
+            func.sum(case((ReconciliationItem.status == "cancelled", 1), else_=0)).label("n_cancel"),
+            func.sum(case((ReconciliationItem.status == "reconciled", 1), else_=0)).label("n_reconciled"),
+        )
+        .where(ReconciliationItem.reference_type.in_((SETTLEMENT_REQUEST_REFERENCE, SETTLEMENT_ITEM_REFERENCE)))
+        .group_by(ReconciliationItem.reconciliation_id)
+        .subquery()
+    )
+    derived_status = case(
+        (derived.c.n_cancel > 0, "cancelled"),
+        (derived.c.n_reconciled > 0, "reconciled"),
+        else_="draft",
+    )
+    query = (
+        database.select(Reconciliation)
+        .join(derived, derived.c.rid == Reconciliation.id)
+        .join(
+            ReconciliationItem,
+            (ReconciliationItem.reconciliation_id == Reconciliation.id)
+            & (ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE),
+        )
+        .where(
+            Reconciliation.recon_type.in_(("AR", "AP")),
+            Reconciliation.company.in_(company_codes),
+            ~database.select(ReconciliationItem.id)
+            .where(
+                ReconciliationItem.reconciliation_id == Reconciliation.id,
+                ReconciliationItem.reference_type == "payment_unapplication_request",
+            )
+            .correlate(Reconciliation)
+            .exists(),
+        )
+    )
+    if source_module in {"sales", "purchases"}:
+        query = query.where(Reconciliation.recon_type == ("AR" if source_module == "sales" else "AP"))
+    if selected_company:
+        query = query.where(Reconciliation.company == selected_company)
+    party_id = request.args.get("party_id") or ""
+    if party_id:
+        query = query.where(Reconciliation.party_id == party_id)
+    estado_filtro = request.args.get("estado") or ""
+    if estado_filtro in {"draft", "reconciled", "cancelled"}:
+        query = query.where(derived_status == estado_filtro)
+    query = apply_list_filters(
+        query.order_by(Reconciliation.recon_date.desc(), Reconciliation.id.desc()),
+        Reconciliation,
+        (Reconciliation.document_no, Reconciliation.id),
+        include_status=False,
+    )
+    consulta = database.paginate(
+        query,
+        page=request.args.get("page", default=1, type=int),
+        max_per_page=10,
+        count=True,
+    )
+    page_ids = [str(row.id) for row in consulta.items] if consulta.items else []
+    markers = {}
+    if page_ids:
+        for item in database.session.execute(
+            database.select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id.in_(page_ids),
+                ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE,
+            )
+        ).scalars():
+            markers[str(item.reconciliation_id)] = item
+    parties = {}
+    party_ids = {str(row.party_id) for row in consulta.items or [] if row.party_id}
+    if party_ids:
+        party_rows = {
+            str(party.id): party
+            for party in database.session.execute(database.select(Party).where(Party.id.in_(party_ids))).scalars()
+        }
+        parties = party_rows
+    party_choices = sorted(
+        ((str(party.id), f"{party.code} · {party.name}") for party in parties.values()),
+        key=lambda row: row[1],
+    )
+    selected_party_id = party_id
+    return render_template(
+        "contabilidad/open_item_settlement_list.html",
+        titulo=_("Conciliaciones de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=companies,
+        selected_company=selected_company,
+        consulta=consulta,
+        markers=markers,
+        parties=parties,
+        party_choices=party_choices,
+        selected_party_id=selected_party_id,
+        estado_filtro=estado_filtro,
+        settlement_status=_reconciliation_status,
+        page_heading=_("Conciliaciones de partidas abiertas"),
+        new_url=url_for("contabilidad.open_item_settlement", source_module=source_module),
+        detail_url=url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier="__identifier__"),
+    )
+
+
+@contabilidad.route("/payment-unapplication", methods=["GET", "POST"])
+@login_required
+def payment_unapplication():
+    """Show and reverse invoice allocations under AR/AP company permissions."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.contabilidad.arap_settlement_service import post_open_item_settlement
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+    from cacao_accounting.contabilidad.settlement_pair_unapplication import list_settlement_payment_pairs
+    from cacao_accounting.database import DocumentRelation, Entity, Party, PaymentEntry, PaymentReference
+    from cacao_accounting.document_identifiers import parse_posting_date
+
+    source = _open_item_settlement_source_module(request.values.get("source_module"))
+    if source not in {"sales", "purchases"}:
+        abort(403)
+    party_type = "customer" if source == "sales" else "supplier"
+    authorized = authorized_company_codes(source)
+    company = str(request.values.get("company") or (authorized[0] if authorized else ""))
+    _check_open_item_settlement_access(source, company, "anular" if request.method == "POST" else "consultar")
+    if request.method == "POST":
+        try:
+            reconciliation = prepare_payment_unapplication(
+                str(request.form.get("reference_id") or ""),
+                company=company,
+                party_type=party_type,
+                effective_date=parse_posting_date(request.form.get("effective_date")),
+                actor_id=str(current_user.id),
+                reason=str(request.form.get("reason") or ""),
+                source_module=source,
+                kind=str(request.form.get("kind") or "reference"),
+            )
+            handled = ApprovalEngine.handle_submission(reconciliation, current_user, label=_("Desaplicación"))
+            if not handled:
+                post_open_item_settlement(str(reconciliation.id), actor_id=str(current_user.id))
+                database.session.commit()
+                flash(_("Pago desaplicado de la factura."), "success")
+        except (ValueError, SQLAlchemyError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        return redirect(url_for("contabilidad.payment_unapplication", source_module=source, company=company))
+
+    query = (
+        database.select(PaymentReference)
+        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
+        .join(DocumentRelation, DocumentRelation.target_item_id == PaymentReference.id)
+        .where(
+            PaymentEntry.company == company,
+            PaymentEntry.party_type == party_type,
+            PaymentEntry.docstatus == 1,
+            DocumentRelation.status == "active",
+            DocumentRelation.target_type == "payment_entry",
+            DocumentRelation.target_id == PaymentEntry.id,
+            DocumentRelation.source_type == ("sales_invoice" if source == "sales" else "purchase_invoice"),
+            DocumentRelation.source_id == PaymentReference.reference_id,
+            or_(PaymentReference.company.is_(None), PaymentReference.company == company),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+        )
+        .order_by(PaymentReference.allocation_date.desc(), PaymentReference.id.desc())
+    )
+    page = database.paginate(query, page=request.args.get("page", default=1, type=int), per_page=20, max_per_page=20)
+    payments = {
+        str(row.id): row
+        for row in database.session.execute(
+            database.select(PaymentEntry).where(PaymentEntry.id.in_([ref.payment_id for ref in page.items]))
+        ).scalars()
+    }
+    parties = {
+        str(row.id): row
+        for row in database.session.execute(
+            database.select(Party).where(Party.id.in_([row.party_id for row in payments.values()]))
+        ).scalars()
+    }
+    companies = database.session.execute(
+        database.select(Entity).where(Entity.code.in_(authorized)).order_by(Entity.code)
+    ).scalars()
+    pair_page, pair_rows = list_settlement_payment_pairs(
+        company, party_type, request.args.get("pair_page", default=1, type=int)
+    )
+    return render_template(
+        "contabilidad/payment_unapplication.html",
+        source_module=source,
+        company=company,
+        companies=companies,
+        page=page,
+        payments=payments,
+        parties=parties,
+        pair_page=pair_page,
+        pair_rows=pair_rows,
+    )
+
+
+@contabilidad.route("/open-item-settlement/candidates", methods=["POST"])
+@login_required
+def open_item_settlement_candidates():
+    """Return authorized candidate rows without changing balances."""
+    from cacao_accounting.database import Currency
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError, parse_posting_date
+
+    payload = request.get_json(silent=True) or request.form
+    source_module = _open_item_settlement_source_module(payload.get("source_module"))
+    company = str(payload.get("company") or "")
+    _check_open_item_settlement_access(source_module, company, "consultar")
+    party_type = _open_item_settlement_party_type(source_module, str(payload.get("party_type") or ""))
+    if not party_type:
+        abort(400, description=_("Seleccione el tipo de tercero."))
+    party = _open_item_settlement_party(company, party_type, str(payload.get("party_id") or ""))
+    currency = str(payload.get("application_currency") or "")
+    if not database.session.execute(
+        database.select(Currency.id).where(Currency.code == currency, Currency.active.is_(True))
+    ).scalar_one_or_none():
+        abort(400, description=_("Seleccione una moneda de aplicación válida."))
+    try:
+        at_date = parse_posting_date(payload.get("posting_date"))
+    except (TypeError, ValueError, IdentifierConfigurationError) as exc:
+        abort(400, description=str(exc))
+    rows = _open_item_settlement_candidates_payload(
+        company=company,
+        party_type=party_type,
+        party_id=str(party.id),
+        currency=currency,
+        at_date=at_date,
+    )
+    return jsonify(rows=rows)
+
+
+@contabilidad.route("/open-item-settlement/submit", methods=["POST"])
+@login_required
+def submit_open_item_settlement():
+    """Create or replay one request, then post or enter the approval workflow."""
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        OpenItemSettlementError,
+        prepare_open_item_settlement,
+    )
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError
+
+    payload = request.get_json(silent=True) or request.form
+    source_module, company, party_type, currency, party, approval_enabled = _open_item_settlement_submit_context(payload)
+    try:
+        at_date, period_id, selections = _open_item_settlement_submit_selection(payload, company)
+        reconciliation, _created = prepare_open_item_settlement(
+            company=company,
+            party_type=party_type,
+            party_id=str(party.id),
+            application_currency=currency,
+            at_date=at_date,
+            period_id=period_id,
+            selections=selections,
+            application_key=str(payload.get("application_key") or ""),
+            source_module=source_module,
+            actor_id=str(current_user.id),
+        )
+        return _open_item_settlement_submit_result(reconciliation, source_module, approval_enabled)
+    except (OpenItemSettlementError, InvalidOperation, IdentifierConfigurationError, ValueError, SQLAlchemyError) as exc:
+        database.session.rollback()
+        return jsonify(error=str(exc)), 409
+
+
+def _open_item_settlement_submit_context(payload):
+    """Validate module, party, currency, and company-scoped permissions."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.database import Currency
+
+    source_module = _open_item_settlement_source_module(payload.get("source_module"))
+    company = str(payload.get("company") or "")
+    party_type = _open_item_settlement_party_type(source_module, str(payload.get("party_type") or ""))
+    if not party_type:
+        abort(400, description=_("Seleccione el tipo de tercero."))
+    approval_enabled = ApprovalEngine.is_enabled(company)
+    _check_open_item_settlement_access(source_module, company, "crear" if approval_enabled else "autorizar")
+    currency = str(payload.get("application_currency") or "")
+    currency_id = database.session.execute(
+        database.select(Currency.id).where(Currency.code == currency, Currency.active.is_(True))
+    ).scalar_one_or_none()
+    if not currency_id:
+        abort(400, description=_("Seleccione una moneda de aplicación válida."))
+    party = _open_item_settlement_party(company, party_type, str(payload.get("party_id") or ""))
+    return source_module, company, party_type, currency, party, approval_enabled
+
+
+def _open_item_settlement_submit_selection(payload, company):
+    """Parse the settlement date and selected open-item amounts.
+
+    El período contable se infiere de la fecha de contabilización.
+    """
+    import json
+
+    from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
+    from cacao_accounting.contabilidad.arap_settlement_service import OpenItemSettlementError
+    from cacao_accounting.document_identifiers import parse_posting_date, resolve_accounting_period
+
+    at_date = parse_posting_date(payload.get("posting_date"))
+    resolved_period = resolve_accounting_period(company, at_date)
+    raw_selections = payload.get("selections") or []
+    try:
+        if isinstance(raw_selections, str):
+            raw_selections = json.loads(raw_selections)
+        selections = tuple(
+            SettlementSelection(str(row["open_item_id"]), Decimal(str(row["amount"])))
+            for row in raw_selections
+            if isinstance(row, dict)
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise OpenItemSettlementError(_("La selección de partidas no es válida.")) from exc
+    if len(selections) != len(raw_selections):
+        raise OpenItemSettlementError(_("La selección de partidas no es válida."))
+    return at_date, str(resolved_period.id), selections
+
+
+def _open_item_settlement_submit_result(reconciliation, source_module: str, approval_enabled: bool):
+    """Apply approval or direct posting and return the shared detail location."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        OpenItemSettlementError,
+        _reconciliation_status,
+        post_open_item_settlement,
+    )
+    from cacao_accounting.database import ApprovalRequest
+
+    status = _reconciliation_status(str(reconciliation.id))
+    if status == "cancelled":
+        raise OpenItemSettlementError(_("La conciliación de esta clave ya fue revertida."))
+    if status != "reconciled" and approval_enabled:
+        handled = ApprovalEngine.handle_submission(reconciliation, current_user, label=_("Conciliación"))
+        if handled:
+            database.session.flush()
+            approval = database.session.execute(
+                database.select(ApprovalRequest)
+                .where(
+                    ApprovalRequest.document_type == "arap_settlement",
+                    ApprovalRequest.document_id == reconciliation.id,
+                )
+                .order_by(ApprovalRequest.created_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            status = _reconciliation_status(str(reconciliation.id))
+            result_status = "pending_approval" if approval and approval.status == "Pending Approval" else status
+            return _open_item_settlement_response(reconciliation, source_module, result_status)
+    if status != "reconciled":
+        post_open_item_settlement(str(reconciliation.id), actor_id=str(current_user.id))
+        status = _reconciliation_status(str(reconciliation.id))
+    database.session.commit()
+    return _open_item_settlement_response(reconciliation, source_module, status)
+
+
+_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT = "contabilidad.open_item_settlement_detail"
+
+
+def _open_item_settlement_response(reconciliation, source_module: str, status: str):
+    """Return the settlement identifier, state, and authorized detail URL."""
+    return jsonify(
+        reconciliation_id=reconciliation.id,
+        status=status,
+        detail_url=url_for(
+            _OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT,
+            identifier=reconciliation.id,
+            source_module=source_module,
+        ),
+    )
+
+
+def _open_item_source_no(document_type: str, document_id: str) -> str:
+    """Identificador legible (document_no) de un documento participante."""
+    from cacao_accounting.database import PaymentEntry, PurchaseInvoice, SalesInvoice
+    from cacao_accounting.document_flow.registry import normalize_doctype
+
+    model = {"payment_entry": PaymentEntry, "sales_invoice": SalesInvoice, "purchase_invoice": PurchaseInvoice}.get(
+        normalize_doctype(document_type)
+    )
+    if model is None or not document_id:
+        return ""
+    return str(
+        database.session.execute(database.select(model.document_no).where(model.id == document_id)).scalar_one_or_none() or ""
+    )
+
+
+def _open_item_settlement_detail_row(item: Any, source_currencies: dict[str, str]) -> dict[str, Any]:
+    """Formatea una fila persistida de conciliación para el detalle."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_PAIR_REFERENCE
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    if item.reference_type == SETTLEMENT_PAIR_REFERENCE:
+        return {
+            "kind": "pair",
+            "debit_id": item.source_id,
+            "credit_id": item.target_id,
+            "amount": str(item.amount),
+            "currency": item.currency,
+        }
+    spec = DOCUMENT_TYPES.get(normalize_doctype(str(item.source_type or "")))
+    link = ""
+    if spec is not None and spec.detail_endpoint:
+        try:
+            link = url_for(spec.detail_endpoint, **{spec.detail_arg: str(item.source_id)})
+        except Exception:  # noqa: BLE001 - el enlace es cosmético
+            link = ""
+    return {
+        "kind": "selection",
+        "document_type": str(spec.label) if spec and spec.label else str(item.source_type),
+        "document_id": item.source_id,
+        "document_no": _open_item_source_no(str(item.source_type or ""), str(item.source_id or "")),
+        "link": link,
+        "amount": str(item.amount),
+        "allocated_amount": str(item.allocated_amount),
+        "original_currency": source_currencies.get(str(item.reference_id), ""),
+        "currency": item.currency,
+        "status": item.status,
+    }
+
+
+@contabilidad.route("/open-item-settlement/<identifier>", methods=["GET"])
+@login_required
+def open_item_settlement_detail(identifier: str):
+    """Show persisted pair evidence and the authorized reversal action."""
+    from cacao_accounting.approval_engine import ApprovalRequest
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        SETTLEMENT_ITEM_REFERENCE,
+        SETTLEMENT_PAIR_REFERENCE,
+        SETTLEMENT_REQUEST_REFERENCE,
+        _reconciliation_status,
+    )
+    from cacao_accounting.database import ARAPOpenItem, Reconciliation, ReconciliationItem
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    reconciliation = database.session.get(Reconciliation, identifier)
+    if reconciliation is None or reconciliation.recon_type not in {"AR", "AP"}:
+        abort(404)
+    _check_open_item_settlement_access(source_module, str(reconciliation.company), "consultar")
+    _open_item_settlement_party_type(source_module, "customer" if reconciliation.recon_type == "AR" else "supplier")
+    items = list(
+        database.session.execute(
+            database.select(ReconciliationItem)
+            .where(
+                ReconciliationItem.reconciliation_id == identifier,
+                ReconciliationItem.reference_type.in_((SETTLEMENT_ITEM_REFERENCE, SETTLEMENT_PAIR_REFERENCE)),
+            )
+            .order_by(ReconciliationItem.reference_type, ReconciliationItem.id)
+        ).scalars()
+    )
+    selected_item_ids = [str(item.reference_id) for item in items if item.reference_type == SETTLEMENT_ITEM_REFERENCE]
+    source_currencies = {
+        str(item.id): str(item.currency)
+        for item in database.session.execute(
+            database.select(ARAPOpenItem).where(ARAPOpenItem.id.in_(selected_item_ids))
+        ).scalars()
+    }
+    rows = [_open_item_settlement_detail_row(item, source_currencies) for item in items]
+    marker = database.session.execute(
+        database.select(ReconciliationItem).where(
+            ReconciliationItem.reconciliation_id == identifier,
+            ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE,
+        )
+    ).scalar_one_or_none()
+    if marker is None:
+        abort(403)
+    approval = database.session.execute(
+        database.select(ApprovalRequest)
+        .where(ApprovalRequest.document_type == "arap_settlement", ApprovalRequest.document_id == identifier)
+        .order_by(ApprovalRequest.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    status = _reconciliation_status(identifier)
+    return render_template(
+        "contabilidad/open_item_settlement.html",
+        titulo=_("Conciliación de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=[],
+        selected_company=reconciliation.company,
+        selected_party_type="customer" if reconciliation.recon_type == "AR" else "supplier",
+        parties=[],
+        currencies=[],
+        periods=[],
+        settlement=reconciliation,
+        settlement_items=rows,
+        settlement_status=status,
+        settlement_status_label={
+            "draft": _("Borrador"),
+            "reconciled": _("Conciliada"),
+            "cancelled": _("Revertida"),
+        }.get(status, _("Borrador")),
+        approval_status=approval.status if approval else None,
+        candidates_url="",
+        submit_url="",
+        detail_url="",
+        marker=marker,
+    )
+
+
+@contabilidad.route("/open-item-settlement/<identifier>/cancel", methods=["POST"])
+@login_required
+def cancel_open_item_settlement_route(identifier: str):
+    """Request approval or append a reversal for one posted settlement."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.arap_settlement_service import OpenItemSettlementError, cancel_open_item_settlement
+    from cacao_accounting.database import Reconciliation, ReconciliationItem
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError, parse_posting_date
+
+    reconciliation = database.session.get(Reconciliation, identifier)
+    if reconciliation is None or reconciliation.recon_type not in {"AR", "AP"}:
+        abort(404)
+    source_module = _open_item_settlement_source_module(request.form.get("source_module"))
+    marker = database.session.execute(
+        database.select(ReconciliationItem).where(
+            ReconciliationItem.reconciliation_id == identifier,
+            ReconciliationItem.reference_type == "arap_settlement_request",
+        )
+    ).scalar_one_or_none()
+    if marker is None:
+        abort(403)
+    _check_open_item_settlement_access(source_module, str(reconciliation.company), "anular")
+    _open_item_settlement_party_type(source_module, "customer" if reconciliation.recon_type == "AR" else "supplier")
+    reason = (request.form.get("reason") or "").strip()
+    try:
+        cancellation_date = parse_posting_date(request.form.get("cancellation_date") or reconciliation.recon_date.isoformat())
+        if ApprovalEngine.is_enabled(str(reconciliation.company)):
+            ApprovalEngine.request_cancellation_or_fail(
+                reconciliation,
+                reason=reason,
+                cancellation_date=cancellation_date,
+                actor=current_user,
+            )
+            database.session.commit()
+            flash(_("Solicitud de reversión enviada para aprobación."), "info")
+        else:
+            cancel_open_item_settlement(
+                identifier,
+                actor_id=str(current_user.id),
+                reason=reason,
+                cancellation_date=cancellation_date,
+            )
+            database.session.commit()
+            flash(_("Conciliación revertida con contrapartidas append-only."), "warning")
+    except (OpenItemSettlementError, InvalidOperation, IdentifierConfigurationError, ValueError, SQLAlchemyError) as exc:
+        database.session.rollback()
+        flash_error(exc)
+    return redirect(url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier=identifier, source_module=source_module))

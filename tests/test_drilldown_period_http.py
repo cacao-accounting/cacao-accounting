@@ -84,6 +84,7 @@ def movimientos_en_dos_periodos(app, entorno_contable):
                     credit=credit,
                     voucher_type="journal_entry",
                     voucher_id=vouchers[clave],
+                    document_no=vouchers[clave],
                 )
                 database.session.add(movimiento)
                 movimientos.append(movimiento)

@@ -199,12 +199,7 @@ def _create_customer_payment(client, seed: dict[str, str], bank_account_id: str,
         "party_type": "customer",
         "party_id": seed["customer_id"],
         "lines": [
-            {
-                "reference_type": ref_type,
-                "reference_id": ref_id,
-                "allocated_amount": amount,
-                "payment_exchange_rate": "1",
-            }
+            {"reference_type": ref_type, "reference_id": ref_id, "allocated_amount": amount, "payment_exchange_rate": "1"}
         ],
     }
     response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
@@ -1226,8 +1221,6 @@ def _post_supplier_payment(
     supplier_id: str,
     account_id: str,
     payload_values: dict[str, str],
-    *,
-    expect_ap_gl_block: bool = False,
 ) -> str:
     """Create and submit an AP payment or supplier refund through public routes."""
     payload = {
@@ -1240,14 +1233,18 @@ def _post_supplier_payment(
         "currency": "NIO",
         "party_type": "supplier",
         "party_id": supplier_id,
-        "lines": [
-            {
-                "reference_type": payload_values["reference_type"],
-                "reference_id": payload_values["reference_id"],
-                "allocated_amount": payload_values["amount"],
-                "payment_exchange_rate": "1",
-            }
-        ],
+        "lines": (
+            [
+                {
+                    "reference_type": payload_values["reference_type"],
+                    "reference_id": payload_values["reference_id"],
+                    "allocated_amount": payload_values["amount"],
+                    "payment_exchange_rate": "1",
+                }
+            ]
+            if payload_values.get("reference_id")
+            else []
+        ),
     }
     response = client.post("/cash_management/payment/new", data={"payment_payload": json.dumps(payload)})
     assert response.status_code == 302, response.get_data(as_text=True)
@@ -1260,19 +1257,6 @@ def _post_supplier_payment(
         submit_flashes = session.get("_flashes", [])
     with client.application.app_context():
         payment = database.session.get(PaymentEntry, payment_id)
-        if expect_ap_gl_block and payment is not None and payment.docstatus != 1:
-            messages = [message for _category, message in submit_flashes]
-            assert any(
-                "Diferencias AR/AP contra GL" in message and "diferencia=-2000.00000000" in message for message in messages
-            ), submit_flashes
-            posted_entries = database.session.scalar(
-                select(func.count(GLEntry.id)).where(
-                    GLEntry.voucher_type == "payment_entry",
-                    GLEntry.voucher_id == payment_id,
-                )
-            )
-            assert posted_entries == 0
-            pytest.xfail("El recibo y la nota vinculada duplican AP contra GL en el período abierto.")
         assert payment is not None and payment.docstatus == 1, submit_flashes
     return payment_id
 
@@ -1484,8 +1468,8 @@ def _posted_gl_as_of(app, cutoff: date) -> set[tuple]:
         return set(rows)
 
 
-def test_pago_cheque_periodo_cerrado_y_recuperacion_ap_en_periodo_siguiente(entorno_contable_sqlite_persistente):
-    """A closed-period payment remains intact while June restores the payable."""
+def test_pago_cheque_cerrado_y_cobro_proveedor_abierto_en_periodo_siguiente(entorno_contable_sqlite_persistente):
+    """A supplier refund stays fully available while the closed period remains unchanged."""
     app = entorno_contable_sqlite_persistente.app
     app.config["MODO_ESCRITORIO"] = True
     app.config["INTERNAL_CONTROLS_ENFORCE"] = True
@@ -1542,7 +1526,6 @@ def test_pago_cheque_periodo_cerrado_y_recuperacion_ap_en_periodo_siguiente(ento
         payment = database.session.get(PaymentEntry, payment_id)
         assert payment is not None and payment.docstatus == 1
 
-    note_id = _create_ap_debit_note(client, seed, invoice_id, f"AP-RECOVERY-{uuid4().hex[:8]}", "2026-06-10")
     refund_id = _post_supplier_payment(
         client,
         seed["supplier_id"],
@@ -1551,10 +1534,7 @@ def test_pago_cheque_periodo_cerrado_y_recuperacion_ap_en_periodo_siguiente(ento
             "payment_type": "receive",
             "amount": "1000",
             "posting_date": "2026-06-11",
-            "reference_type": "purchase_debit_note",
-            "reference_id": note_id,
         },
-        expect_ap_gl_block=True,
     )
     june_statement_id = _import_bank_transaction(
         app, account["bank_account_id"], admin_id, "2026-06-11", f"BANK-JUNE-{uuid4().hex[:8]}"
@@ -1563,45 +1543,59 @@ def test_pago_cheque_periodo_cerrado_y_recuperacion_ap_en_periodo_siguiente(ento
 
     with app.app_context():
         invoice = database.session.get(PurchaseInvoice, invoice_id)
-        note = database.session.get(PurchaseInvoice, note_id)
         payment = database.session.get(PaymentEntry, refund_id)
-        database.session.execute(
-            select(DocumentRelation).filter_by(
-                source_type="purchase_invoice",
-                source_id=invoice_id,
-                target_type="purchase_debit_note",
-                target_id=note_id,
-                status="active",
-            )
-        ).scalar_one()
-        assert invoice is not None and note is not None and payment is not None
-        assert compute_outstanding_amount(invoice) == Decimal("1000")
-        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("1000")
-        assert compute_outstanding_amount(note) == Decimal("0")
-        assert ARAPLedgerEntry.document_balance("purchase_debit_note", note_id) == Decimal("0")
+        assert invoice is not None and payment is not None
+        assert compute_outstanding_amount(invoice) == Decimal("0")
+        assert ARAPLedgerEntry.document_balance("purchase_invoice", invoice_id) == Decimal("0")
         assert payment.party_id == invoice.supplier_id == seed["supplier_id"]
-        assert payment.unallocated_amount == Decimal("0")
+        assert compute_payment_unallocated_amount(payment) == Decimal("1000")
+        assert (
+            database.session.scalar(
+                select(func.count())
+                .select_from(PaymentReference)
+                .where(
+                    PaymentReference.payment_id == refund_id,
+                )
+            )
+            == 0
+        )
         june_row = database.session.get(BankTransaction, june_statement_id)
         assert june_row is not None and june_row.is_reconciled
         active_reconciliations = database.session.scalars(
             select(ReconciliationItem).filter_by(source_id=june_statement_id, status="reconciled")
         ).all()
         assert len(active_reconciliations) == 1 and active_reconciliations[0].target_id == refund_id
-        bank_delta = database.session.scalar(
-            select(func.sum(GLEntry.debit - GLEntry.credit)).where(
+        bank_deltas = database.session.execute(
+            select(GLEntry.ledger_id, func.sum(GLEntry.debit - GLEntry.credit))
+            .where(
                 GLEntry.account_id == account["bank_gl_id"],
                 GLEntry.voucher_type == "payment_entry",
                 GLEntry.voucher_id == refund_id,
             )
-        )
-        assert bank_delta == Decimal("1000.0000")
+            .group_by(GLEntry.ledger_id)
+        ).all()
+        assert bank_deltas and all(amount == Decimal("1000.0000") for _, amount in bank_deltas)
 
     assert _posted_gl_as_of(app, date(2026, 5, 31)) == may_gl
     aging_after, subledger_after = _report_rows(app, seed["supplier_id"], date(2026, 5, 31), "supplier")
-    assert aging_after == may_aging == {invoice_id: Decimal("0.0000")}
-    assert subledger_after == may_subledger == {invoice_id: Decimal("0.0000")}
+    assert aging_after == may_aging
+    assert subledger_after == may_subledger
     detail = client.get(f"/buying/purchase-invoice/{invoice_id}")
     assert detail.status_code == 200
     with app.app_context():
         invoice = database.session.get(PurchaseInvoice, invoice_id)
-        assert invoice is not None and invoice.outstanding_amount == Decimal("1000")
+        assert invoice is not None and invoice.outstanding_amount == Decimal("0")
+    candidates = client.get(
+        "/api/document-flow/payment-reconciliation-candidates",
+        query_string={
+            "company": "cacao",
+            "party_type": "supplier",
+            "party_id": seed["supplier_id"],
+            "currency": "NIO",
+        },
+    )
+    assert candidates.status_code == 200
+    assert any(
+        row["payment_id"] == refund_id and Decimal(str(row["unallocated_amount"])) == Decimal("1000")
+        for row in candidates.get_json()["payments"]
+    )

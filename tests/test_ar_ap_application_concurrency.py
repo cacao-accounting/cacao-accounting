@@ -762,6 +762,107 @@ def test_payment_applications_cannot_consume_shared_balance_twice(arap_applicati
         assert sorted(invoice_balances) == [Decimal("0.0000"), Decimal("60.0000")]
 
 
+# pylint: disable=redefined-outer-name
+def test_concurrent_open_item_settlements_consume_shared_items_once(arap_application):
+    """Two reversed N:N selections cannot post the same open items twice."""
+    from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        prepare_open_item_settlement,
+        post_open_item_settlement,
+    )
+    from cacao_accounting.database import ReconciliationItem
+
+    application, seed = arap_application
+    seed = _seed_payment_application_business_data(application, seed, "customer")
+    _seed_payment_gl_evidence(application, seed)
+
+    with application.app_context():
+        open_item_ids = {
+            str(item.document_id): str(item.id)
+            for item in database.session.execute(
+                select(ARAPOpenItem).where(
+                    ARAPOpenItem.company == seed["company"],
+                    ARAPOpenItem.document_id.in_([*seed["invoices"], seed["payment_id"]]),
+                )
+            ).scalars()
+        }
+        period_id = str(
+            database.session.execute(
+                select(AccountingPeriod.id).where(
+                    AccountingPeriod.entity == seed["company"],
+                    AccountingPeriod.start <= seed["today"],
+                    AccountingPeriod.end >= seed["today"],
+                    AccountingPeriod.enabled.is_(True),
+                    AccountingPeriod.is_closed.is_(False),
+                )
+            ).scalar_one()
+        )
+
+    start_barrier = Barrier(2, timeout=30)
+
+    def settle(reverse: bool, index: int):
+        with application.app_context():
+            start_barrier.wait(timeout=10)
+            try:
+                invoice_ids = reversed(seed["invoices"]) if reverse else seed["invoices"]
+                selections = [SettlementSelection(open_item_ids[str(invoice_id)], Decimal("30")) for invoice_id in invoice_ids]
+                selections.append(SettlementSelection(open_item_ids[str(seed["payment_id"])], Decimal("60")))
+                reconciliation, _created = prepare_open_item_settlement(
+                    company=seed["company"],
+                    party_type="customer",
+                    party_id=seed["customer_id"],
+                    application_currency=seed["currency"],
+                    at_date=seed["today"],
+                    period_id=period_id,
+                    selections=selections,
+                    application_key=f"concurrent-settlement-{index}-{uuid4().hex}",
+                    source_module="sales",
+                    actor_id=seed["user_id"],
+                )
+                post_open_item_settlement(str(reconciliation.id), actor_id=seed["user_id"])
+                database.session.commit()
+                return "posted"
+            except ValueError:
+                database.session.rollback()
+                return "rejected"
+            finally:
+                database.session.remove()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(settle, (False, True), (1, 2)))
+
+    assert sorted(results) == ["posted", "rejected"]
+
+    with application.app_context():
+        balances = {
+            str(item.document_id): item.unallocated_amount
+            for item in database.session.execute(
+                select(ARAPOpenItem).where(
+                    ARAPOpenItem.company == seed["company"],
+                    ARAPOpenItem.document_id.in_([*seed["invoices"], seed["payment_id"]]),
+                )
+            ).scalars()
+        }
+        settlement_marker_count = database.session.execute(
+            select(func.count(ReconciliationItem.id)).where(
+                ReconciliationItem.reference_type == "arap_settlement_request",
+                ReconciliationItem.company == seed["company"],
+            )
+        ).scalar_one()
+
+        assert balances == {
+            str(seed["invoices"][0]): Decimal("30.0000"),
+            str(seed["invoices"][1]): Decimal("30.0000"),
+            str(seed["payment_id"]): Decimal("40.0000"),
+        }
+        assert [ARAPLedgerEntry.document_balance(seed["document_type"], invoice_id) for invoice_id in seed["invoices"]] == [
+            Decimal("30.0000"),
+            Decimal("30.0000"),
+        ]
+        assert ARAPLedgerEntry.document_balance("payment_entry", seed["payment_id"]) == Decimal("-40.0000")
+        assert settlement_marker_count == 1
+
+
 def test_concurrent_manual_credits_never_overapply_one_receivable(arap_application, monkeypatch):
     """Concurrent journals lock two referenced receivables in a stable order."""
     application, seed = arap_application

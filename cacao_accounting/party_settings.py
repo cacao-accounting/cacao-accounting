@@ -30,11 +30,16 @@ from cacao_accounting.party_control_accounts import validate_party_control_accou
 
 
 def _request_values(form: Mapping[str, Any], key: str) -> list[str]:
-    """Devuelve los valores de una clave repetible de formulario."""
+    """Devuelve los valores repetibles de un formulario o mapping explícito."""
     getter = getattr(form, "getlist", None)
     if callable(getter):
         return [str(value or "") for value in getter(key)]
-    return []
+    value = form.get(key)
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(item or "") for item in value]
+    return [str(value or "")]
 
 
 @dataclass(frozen=True)
@@ -417,10 +422,9 @@ def _truthy_row_value(values: list[str], index: int, *, default: bool = False) -
     return values[index].strip().lower() in {"1", "true", "yes", "on"}
 
 
-def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping[str, Any]) -> None:
-    """Crea o actualiza multiples filas de configuracion por compania para un tercero."""
-    companies = _request_values(values, "company")
-    fields = {
+def _party_company_settings_fields(values: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Extrae las listas de valores por campo de la configuración por compañía."""
+    return {
         "company_is_active": _request_values(values, "company_is_active"),
         "receivable_account_id": _request_values(values, "receivable_account_id"),
         "payable_account_id": _request_values(values, "payable_account_id"),
@@ -429,6 +433,66 @@ def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping
         "allow_purchase_invoice_without_order": _request_values(values, "allow_purchase_invoice_without_order"),
         "allow_purchase_invoice_without_receipt": _request_values(values, "allow_purchase_invoice_without_receipt"),
     }
+
+
+def _party_settings_purchase_flags(
+    role: str,
+    fields: dict[str, list[str]],
+    index: int,
+    existing: Any,
+    *,
+    partial: bool,
+) -> tuple[bool, bool]:
+    """Resuelve las banderas de factura de compra de una fila."""
+    if role == "supplier":
+        default_order = bool(existing and existing.allow_purchase_invoice_without_order) if partial else False
+        default_receipt = bool(existing and existing.allow_purchase_invoice_without_receipt) if partial else False
+        return (
+            _truthy_row_value(fields["allow_purchase_invoice_without_order"], index, default=default_order),
+            _truthy_row_value(fields["allow_purchase_invoice_without_receipt"], index, default=default_receipt),
+        )
+    # Las preferencias de factura de compra pertenecen al rol proveedor; el
+    # formulario de cliente no las envía y no debe reiniciarlas.
+    if existing is None:
+        return False, False
+    return (
+        bool(existing.allow_purchase_invoice_without_order),
+        bool(existing.allow_purchase_invoice_without_receipt),
+    )
+
+
+def _party_company_settings_row_params(
+    values: Mapping[str, Any],
+    fields: dict[str, list[str]],
+    index: int,
+    existing: Any,
+    account: Any,
+    *,
+    role: str,
+    partial: bool,
+) -> PartyCompanySettingsParams:
+    """Construye los parámetros validados de una fila de compañía."""
+    allow_without_order, allow_without_receipt = _party_settings_purchase_flags(role, fields, index, existing, partial=partial)
+    default_active = bool(existing.is_active) if partial and existing else True
+    return PartyCompanySettingsParams(
+        is_active=_truthy_row_value(fields["company_is_active"], index, default=default_active),
+        receivable_account_id=_partial_row_value(fields["receivable_account_id"], index, account, "receivable_account_id"),
+        payable_account_id=_partial_row_value(fields["payable_account_id"], index, account, "payable_account_id"),
+        tax_template_id=_submitted_row_value(values, "tax_template_id", index),
+        default_tax_rule_id=_submitted_row_value(values, "default_tax_rule_id", index),
+        default_price_list_id=_partial_row_value(
+            fields["default_price_list_id"], index, existing if partial else None, "default_price_list_id"
+        ),
+        payment_terms_id=_submitted_row_value(values, "payment_terms_id", index),
+        allow_purchase_invoice_without_order=allow_without_order,
+        allow_purchase_invoice_without_receipt=allow_without_receipt,
+    )
+
+
+def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping[str, Any], *, partial: bool = False) -> None:
+    """Guarda filas por compañía; una edición parcial conserva las omitidas."""
+    companies = _request_values(values, "company")
+    fields = _party_company_settings_fields(values)
     seen: set[str] = set()
     for index, raw_company in enumerate(companies):
         company = str(raw_company or "").strip()
@@ -438,28 +502,18 @@ def upsert_party_company_settings_rows(party_id: str, role: str, values: Mapping
             raise ValueError(_("No se puede repetir la misma compañía en la configuración."))
         seen.add(company)
         existing = _party_company_record(party_id, company)
-        if role == "supplier":
-            allow_without_order = _truthy_row_value(fields["allow_purchase_invoice_without_order"], index)
-            allow_without_receipt = _truthy_row_value(fields["allow_purchase_invoice_without_receipt"], index)
-        else:
-            # Las preferencias de factura de compra pertenecen al rol
-            # proveedor; el formulario de cliente no las envía y no debe
-            # reiniciarlas.
-            allow_without_order = bool(existing.allow_purchase_invoice_without_order) if existing else False
-            allow_without_receipt = bool(existing.allow_purchase_invoice_without_receipt) if existing else False
-        params = PartyCompanySettingsParams(
-            is_active=_truthy_row_value(fields["company_is_active"], index, default=True),
-            receivable_account_id=_row_value(fields["receivable_account_id"], index) or None,
-            payable_account_id=_row_value(fields["payable_account_id"], index) or None,
-            tax_template_id=_submitted_row_value(values, "tax_template_id", index),
-            default_tax_rule_id=_submitted_row_value(values, "default_tax_rule_id", index),
-            default_price_list_id=_row_value(fields["default_price_list_id"], index) or None,
-            payment_terms_id=_submitted_row_value(values, "payment_terms_id", index),
-            allow_purchase_invoice_without_order=allow_without_order,
-            allow_purchase_invoice_without_receipt=allow_without_receipt,
-        )
+        account = _party_account_record(party_id, company) if partial else None
+        params = _party_company_settings_row_params(values, fields, index, existing, account, role=role, partial=partial)
         upsert_party_company_settings(party_id, role, company, params)
-    _delete_removed_company_settings(party_id, role, seen)
+    if not partial:
+        _delete_removed_company_settings(party_id, role, seen)
+
+
+def _partial_row_value(values: list[str], index: int, existing: Any, attribute: str) -> str | None:
+    """Conserva un campo omitido o aplica el valor explícito, incluso vacío."""
+    if index >= len(values):
+        return getattr(existing, attribute, None)
+    return _row_value(values, index) or None
 
 
 def _delete_removed_company_settings(party_id: str, role: str, submitted_companies: set[str]) -> None:

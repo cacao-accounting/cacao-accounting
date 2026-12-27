@@ -9,25 +9,48 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
-from cacao_accounting.database import CompanyParty, Party, PaymentEntry, SalesInvoice, database
+import pytest
+
+from cacao_accounting.database import CompanyParty, Party, PaymentEntry, PurchaseInvoice, SalesInvoice, database
 
 
-def test_api_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, authenticated_client):
-    """El API rechaza un pago de salida contra una factura por cobrar."""
+@pytest.mark.parametrize(
+    "party_type,source_type,payment_type",
+    [
+        ("customer", "sales_invoice", "pay"),
+        ("supplier", "purchase_debit_note", "receive"),
+    ],
+)
+def test_api_prevalidacion_rechaza_movimientos_del_mismo_signo(
+    app, authenticated_client, party_type, source_type, payment_type
+):
+    """El API rechaza compensaciones del mismo signo para clientes y proveedores."""
     suffix = uuid4().hex[:8]
     with app.app_context():
-        cliente = Party(code=f"TIPO-{suffix}", name="Cliente tipo", is_customer=True, is_active=True)
+        customer = party_type == "customer"
+        cliente = Party(
+            code=f"TIPO-{suffix}", name="Tercero tipo", is_customer=customer, is_supplier=not customer, is_active=True
+        )
         database.session.add(cliente)
         database.session.flush()
         database.session.add(CompanyParty(company="cacao", party_id=cliente.id, is_active=True))
-        factura = SalesInvoice(
+        model = SalesInvoice if customer else PurchaseInvoice
+        party_fields = (
+            {"customer_id": cliente.id, "customer_name": cliente.name}
+            if customer
+            else {
+                "supplier_id": cliente.id,
+                "supplier_name": cliente.name,
+            }
+        )
+        factura = model(
             company="cacao",
             posting_date=date(2026, 5, 15),
             docstatus=1,
             document_no=f"TIPO-{suffix}",
-            document_type="sales_invoice",
-            customer_id=cliente.id,
-            customer_name=cliente.name,
+            document_type=source_type,
+            is_monetary_adjustment=not customer,
+            **party_fields,
             transaction_currency="NIO",
             base_currency="NIO",
             exchange_rate=Decimal("1"),
@@ -36,12 +59,12 @@ def test_api_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, authentica
         )
         pago = PaymentEntry(
             company="cacao",
-            payment_type="pay",
+            payment_type=payment_type,
             posting_date=date(2026, 5, 15),
-            paid_amount=Decimal("10"),
-            received_amount=Decimal("0"),
+            paid_amount=Decimal("10") if payment_type == "pay" else Decimal("0"),
+            received_amount=Decimal("10") if payment_type == "receive" else Decimal("0"),
             currency="NIO",
-            party_type="customer",
+            party_type=party_type,
             party_id=cliente.id,
             docstatus=1,
             document_no=f"PAY-{suffix}",
@@ -57,12 +80,12 @@ def test_api_prevalidacion_rechaza_pago_pay_contra_factura_venta(app, authentica
             "context": {
                 "company_id": "cacao",
                 "allocation_date": "2026-05-15",
-                "filters": {"party_type": "customer", "party_id": cliente_id},
+                "filters": {"party_type": party_type, "party_id": cliente_id},
             },
             "rows": [
                 {
                     "payment_id": pago_id,
-                    "reference_type": "sales_invoice",
+                    "reference_type": source_type,
                     "reference_id": factura_id,
                     "allocated_amount": "10",
                 }

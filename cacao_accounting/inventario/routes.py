@@ -77,6 +77,7 @@ from cacao_accounting.inventario.services import (
     _process_item_edit,
     _uom_choices,
     _item_uom_rows_for_template,
+    list_item_price_rows_visible,
     _company_choices,
     _account_choices,
     _cost_center_choices,
@@ -85,8 +86,6 @@ from cacao_accounting.inventario.services import (
     _currency_choices,
     _warehouse_company_rows_for_template,
     _is_duplicate_master_code_violation,
-    _validate_warehouse_company_rows,
-    _save_warehouse_company_rows,
     _infer_stock_entry_purpose,
     _stock_entry_title,
     stock_entry_purpose_label,
@@ -446,6 +445,9 @@ def inventario_articulo_nuevo():
                 database.session.commit()
                 invalidate_cache("smart-select-master-data")
                 return redirect("/inventory/item/list")
+            except PermissionError:
+                database.session.rollback()
+                abort(403)
             except InventoryServiceError as exc:
                 database.session.rollback()
                 flash_error(exc)
@@ -623,6 +625,7 @@ def inventario_articulo(item_id):
         default_supplier=_proveedor_predeterminado_visible(default_supplier),
         uom_conversions=list_item_uom_conversions(item.code),
         item_accounts=list_item_account_rows_visible(item.code),
+        item_prices=list_item_price_rows_visible(item.code),
     )
 
 
@@ -638,13 +641,16 @@ def inventario_uom_nuevo():
     titulo = _("Nueva Unidad de Medida") + " - " + APPNAME
     if formulario.validate_on_submit():
         try:
-            uom = UOM(
-                code=formulario.code.data,
-                name=formulario.name.data,
-            )
-            database.session.add(uom)
+            from cacao_accounting.inventario.master_data_service import create_uom
+
+            create_uom(formulario.code.data, formulario.name.data)
             database.session.commit()
             return redirect("/inventory/uom/list")
+        except PermissionError:
+            database.session.rollback()
+            from flask import abort
+
+            abort(403)
         except IntegrityError as exc:
             database.session.rollback()
             if not _is_duplicate_master_code_violation(exc, "uom"):
@@ -683,10 +689,16 @@ def inventario_bodega_nuevo():
         warehouse_company_rows = _warehouse_company_rows_for_template(request.form)
         company_rows = [row for row in warehouse_company_rows if row["company"]]
         try:
-            _validate_warehouse_company_rows(company_rows)
-            for row in company_rows:
-                exige_acceso_compania("inventory", row["company"], "crear")
+            from cacao_accounting.inventario.master_data_service import create_warehouse
+
+            create_warehouse(formulario.code.data, formulario.name.data, company_rows)
+            database.session.commit()
+            return redirect("/inventory/warehouse/list")
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
+            database.session.rollback()
             flash_error(exc)
             return render_template(
                 INVENTARIO_BODEGA_NUEVO_HTML,
@@ -694,17 +706,6 @@ def inventario_bodega_nuevo():
                 titulo=titulo,
                 warehouse_company_rows=warehouse_company_rows,
             )
-        try:
-            bodega = Warehouse(
-                code=request.form.get("code"),
-                name=request.form.get("name"),
-                company=company_rows[0]["company"],
-            )
-            database.session.add(bodega)
-            database.session.flush()
-            _save_warehouse_company_rows(bodega.code, company_rows)
-            database.session.commit()
-            return redirect("/inventory/warehouse/list")
         except IntegrityError as exc:
             database.session.rollback()
             if not _is_duplicate_master_code_violation(exc, "warehouse"):
@@ -810,10 +811,12 @@ def inventario_lote_nuevo():
                         is_active=formulario.is_active.data,
                     )
                 )
-                log_create(lote)
                 database.session.commit()
                 flash(_("Lote creado correctamente."), "success")
                 return redirect(url_for("inventario.inventario_lote", batch_id=lote.id))
+            except PermissionError:
+                database.session.rollback()
+                abort(403)
             except InventoryServiceError as exc:
                 database.session.rollback()
                 flash_error(exc)

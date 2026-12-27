@@ -56,6 +56,7 @@ namespaces = false
 "cacao_accounting" = [
     "translations/*/LC_MESSAGES/*.po",
     "translations/*/LC_MESSAGES/*.mo",
+    "migrations/*.mako",
 ]
 
 [build-system]

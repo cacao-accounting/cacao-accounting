@@ -121,8 +121,8 @@ def test_saldo_de_cuenta_usa_su_moneda_y_total_usa_moneda_base(bank_balance_scen
     assert kpi["currency"] == "NIO"
 
 
-def test_dashboard_muestra_saldo_de_cuenta_gl_de_efectivo(bank_balance_scene):
-    """Las cuentas GL de efectivo activas aparecen junto con las cuentas bancarias."""
+def test_dashboard_muestra_solo_efectivo_registrado_en_bancos(bank_balance_scene):
+    """Una cuenta GL aislada no aparece; una caja registrada sí aparece."""
     with bank_balance_scene.app_context():
         cash_account = Accounts(
             entity="cacao",
@@ -159,12 +159,68 @@ def test_dashboard_muestra_saldo_de_cuenta_gl_de_efectivo(bank_balance_scene):
         database.session.commit()
 
         payload = get_banks_data("cacao", "NIO", None, None)
+        assert [row["account_no"] for row in payload["tables"]["account_balances"]] == ["USD-1607"]
+        assert Decimal(str(payload["kpis"]["balance"]["value"])) == Decimal("3600")
+        database.session.add(
+            BankAccount(
+                company="cacao",
+                account_name="Caja registrada",
+                account_no="CAJA-1",
+                currency="NIO",
+                gl_account_id=cash_account.id,
+                account_kind="cash",
+                is_active=True,
+            )
+        )
+        database.session.commit()
+        payload = get_banks_data("cacao", "NIO", None, None)
 
     filas = {fila["account_no"]: fila for fila in payload["tables"]["account_balances"]}
-    assert Decimal(str(filas["1101"]["balance"])) == Decimal("500")
-    assert filas["1101"]["currency"] == "NIO"
+    assert Decimal(str(filas["CAJA-1"]["balance"])) == Decimal("500")
+    assert filas["CAJA-1"]["currency"] == "NIO"
     assert Decimal(str(payload["kpis"]["balance"]["value"])) == Decimal("4100")
     assert payload["kpis"]["accounts"]["value"] == 2
+
+
+def test_dashboard_excluye_movimientos_identificados_de_cuentas_inactivas(bank_balance_scene):
+    """El total no atribuye a una cuenta activa movimientos de otra cuenta inactiva."""
+    with bank_balance_scene.app_context():
+        account = database.session.query(BankAccount).filter_by(company="cacao").one()
+        book = database.session.query(Book).filter_by(entity="cacao").one()
+        inactive = BankAccount(
+            company="cacao",
+            account_name="Caja inactiva",
+            account_no="CERRADA-2837",
+            currency="USD",
+            gl_account_id=account.gl_account_id,
+            account_kind="cash",
+            is_active=False,
+        )
+        database.session.add(inactive)
+        database.session.flush()
+        database.session.add(
+            GLEntry(
+                posting_date=date(2026, 5, 16),
+                company="cacao",
+                account_id=account.gl_account_id,
+                bank_account_id=inactive.id,
+                ledger_id=book.id,
+                debit=Decimal("720"),
+                credit=Decimal("0"),
+                debit_in_account_currency=Decimal("20"),
+                credit_in_account_currency=Decimal("0"),
+                account_currency="USD",
+                company_currency="NIO",
+                exchange_rate=Decimal("36"),
+                voucher_type="journal_entry",
+                voucher_id="JE-INACTIVE-2837",
+                is_cancelled=False,
+            )
+        )
+        database.session.commit()
+        payload = get_banks_data("cacao", "NIO", None, None)
+        assert payload["kpis"]["accounts"]["value"] == 1
+        assert Decimal(str(payload["kpis"]["balance"]["value"])) == Decimal("3600")
 
 
 def test_segunda_cuenta_en_otra_moneda_conserva_su_propio_saldo(bank_balance_scene):
