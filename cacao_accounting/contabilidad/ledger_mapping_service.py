@@ -26,6 +26,7 @@ def create_ledger_mapping_rule(
     source_account_id: str,
     target_account_id: str,
     description: str | None = None,
+    commit: bool = True,
 ) -> LedgerMappingRule:
     """Create a deterministic, company-scoped mapping rule.
 
@@ -64,17 +65,23 @@ def create_ledger_mapping_rule(
         is_active=True,
     )
     database.session.add(rule)
-    database.session.commit()
+    if commit:
+        database.session.commit()
+    else:
+        database.session.flush()
     return rule
 
 
-def deactivate_ledger_mapping_rule(rule_id: str) -> LedgerMappingRule:
+def deactivate_ledger_mapping_rule(rule_id: str, *, commit: bool = True) -> LedgerMappingRule:
     """Deactivate a rule without deleting accounting configuration history."""
     rule = database.session.get(LedgerMappingRule, rule_id)
     if rule is None:
         raise LedgerMappingError(_("La regla de mapeo no existe."))
     rule.is_active = False
-    database.session.commit()
+    if commit:
+        database.session.commit()
+    else:
+        database.session.flush()
     return rule
 
 

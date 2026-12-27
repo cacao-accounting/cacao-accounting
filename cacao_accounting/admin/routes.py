@@ -41,7 +41,6 @@ from cacao_accounting.database import (
     ItemPrice,
     Modules,
     PartyGroup,
-    Party,
     PaymentTerms,
     PriceList,
     PurchaseMatchingConfig,
@@ -158,17 +157,18 @@ from cacao_accounting.price_management import (
 
 from cacao_accounting.tax_rule_service import (
     TaxRuleServiceError,
-    create_tax_rule,
-    deactivate_tax_rule,
     get_tax_rule,
     list_tax_rules,
-    update_tax_rule,
+)
+
+from cacao_accounting.admin.catalog_master_service import (
+    deactivate_ledger_mapping_rule_authorized as deactivate_ledger_mapping_rule,
+    save_ledger_mapping_rule,
+    save_tax_rule,
 )
 
 from cacao_accounting.contabilidad.ledger_mapping_service import (
     LedgerMappingError,
-    create_ledger_mapping_rule,
-    deactivate_ledger_mapping_rule,
     list_ledger_mapping_rules,
 )
 
@@ -191,21 +191,6 @@ def _require_price_list_editor() -> None:
     """Allow catalog maintenance to admins and active sales/purchasing managers."""
     if not current_user.is_authenticated or not user_can_manage_price_lists():
         abort(403)
-
-
-def _price_list_reference_error(company: str | None, currency: str | None) -> str | None:
-    """Valida que compañía y moneda existan antes de crear una lista."""
-    if company:
-        company_id = database.session.execute(database.select(Entity.id).filter_by(code=company)).scalar_one_or_none()
-        if company_id is None:
-            return _("La compañía seleccionada no existe.")
-    if currency:
-        currency_id = database.session.execute(
-            database.select(Currency.id).filter_by(code=currency, active=True)
-        ).scalar_one_or_none()
-        if currency_id is None:
-            return _("La moneda seleccionada no existe o no está activa.")
-    return None
 
 
 def _can_access_price_list_company(price_list: PriceList) -> bool:
@@ -532,39 +517,20 @@ def _tax_account_labels(taxes: list[Tax]) -> dict[str, str]:
 @modulo_activo("admin")
 def lista_impuestos():
     """Administra impuestos y cargos de compra/venta."""
+    from cacao_accounting.admin.catalog_master_service import create_tax
+
     _require_system_admin()
     if request.method == "POST":
         try:
-            rate = _decimal_form("rate", max_fractional_digits=MAX_CURRENCY_DECIMALS)
+            create_tax(request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
+            database.session.rollback()
             flash(_(str(exc)), "danger")
             return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
-        if not rate.is_finite():
-            flash(_("La tasa debe ser finita."), "danger")
-            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
-        tax_type = request.form.get("tax_type") or "percentage"
-        if tax_type not in TAX_TYPES:
-            flash(_("El tipo de impuesto seleccionado no es válido."), "danger")
-            return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
-        account_id = (request.form.get("account_id") or "").strip() or None
-        if account_id:
-            account = database.session.get(Accounts, account_id)
-            if not account or not account.active:
-                flash(_("La cuenta contable seleccionada no es válida."), "danger")
-                return redirect(url_for(ADMIN_LISTA_IMPUESTOS))
-        tax = Tax(
-            name=request.form.get("name") or "",
-            rate=rate,
-            tax_type=tax_type,
-            applies_to=request.form.get("applies_to") or "both",
-            account_id=account_id,
-            is_charge=bool(request.form.get("is_charge")),
-            is_capitalizable=bool(request.form.get("is_capitalizable")),
-            is_active=request.form.get("is_active") is not None,
-        )
-        database.session.add(tax)
-        try:
-            database.session.commit()
         except IntegrityError:
             database.session.rollback()
             flash(_("No se pudo guardar el impuesto. Verifique las referencias seleccionadas."), "danger")
@@ -585,32 +551,20 @@ def lista_impuestos():
 @modulo_activo("admin")
 def lista_plantillas_impuesto():
     """Administra plantillas de impuestos."""
+    from cacao_accounting.admin.catalog_master_service import create_tax_template
+
     _require_system_admin()
     if request.method == "POST":
-        company = (request.form.get("company") or "").strip() or None
-        currency = (request.form.get("currency") or "").strip() or None
-        if company:
-            entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-            if not entity or not bool(getattr(entity, "enabled", False)):
-                flash(_("La compañía seleccionada no es válida."), "danger")
-                return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
-        if currency:
-            currency_ok = database.session.execute(
-                database.select(Currency.id).filter_by(code=currency, active=True)
-            ).scalar_one_or_none()
-            if currency_ok is None:
-                flash(_("La moneda seleccionada no es válida."), "danger")
-                return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
-        template = TaxTemplate(
-            name=request.form.get("name") or "",
-            company=company,
-            template_type=request.form.get("template_type") or "selling",
-            currency=currency,
-            is_active=request.form.get("is_active") is not None,
-        )
-        database.session.add(template)
         try:
+            create_tax_template(request.form)
             database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
+        except ValueError as exc:
+            database.session.rollback()
+            flash(_(str(exc)), "danger")
+            return redirect(url_for(ADMIN_LISTA_PLANTILLAS_IMPUESTO))
         except IntegrityError:
             database.session.rollback()
             flash(_("No se pudo guardar la plantilla de impuestos. Verifique las referencias seleccionadas."), "danger")
@@ -623,38 +577,18 @@ def lista_plantillas_impuesto():
 
 def _create_tax_template_item_from_post(template: TaxTemplate):
     """Valida y persiste una línea de plantilla de impuestos desde el formulario."""
+    from cacao_accounting.admin.catalog_master_service import create_tax_template_item
+
     try:
-        sequence = int(request.form.get("sequence") or 10)
-    except (TypeError, ValueError):
-        flash(_("La secuencia debe ser un número entero."), "danger")
-        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
-    tax_id = (request.form.get("tax_id") or "").strip()
-    tax = database.session.get(Tax, tax_id) if tax_id else None
-    if not tax or not tax.is_active:
-        flash(_("Selecciona un impuesto activo."), "danger")
-        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
-    try:
-        validate_tax_template_applicability(template.template_type, tax.applies_to)
-    except TaxPricingError as exc:
+        create_tax_template_item(template.id, request.form)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except ValueError as exc:
+        database.session.rollback()
         flash(str(exc), "danger")
         return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
-    item = TaxTemplateItem(
-        tax_template_id=template.id,
-        tax_id=tax.id,
-        sequence=sequence,
-        calculation_base=request.form.get("calculation_base") or "net_document",
-        behavior=request.form.get("behavior") or "additive",
-        is_inclusive=bool(request.form.get("is_inclusive")),
-    )
-    if item.calculation_base not in {"net_document", "previous_total"}:
-        flash(_("La base de cálculo del impuesto no es válida."), "danger")
-        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
-    if item.behavior not in {"additive", "deductive"}:
-        flash(_("El comportamiento del impuesto no es válido."), "danger")
-        return redirect(url_for(ADMIN_ITEMS_PLANTILLA_IMPUESTO, template_id=template.id))
-    database.session.add(item)
-    try:
-        database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_("No se pudo agregar la línea de impuesto. Verifique las referencias seleccionadas."), "danger")
@@ -765,8 +699,11 @@ def lista_reglas_fiscales():
     editing_rule = get_tax_rule(editing_rule_id) if editing_rule_id else None
     if request.method == "POST":
         try:
-            create_tax_rule(request.form)
+            save_tax_rule(request.form)
             database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except TaxRuleServiceError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
@@ -802,20 +739,6 @@ def lista_reglas_fiscales():
     )
 
 
-def _party_group_type_change_blocked(group: PartyGroup, submitted_type: str) -> bool:
-    """Indica si el cambio de tipo dejaría terceros incompatibles con el grupo."""
-    if submitted_type == group.group_type:
-        return False
-    if submitted_type == "customer":
-        incompatible = database.or_(Party.is_customer.is_(False), Party.is_supplier.is_(True))
-    else:
-        incompatible = database.or_(Party.is_supplier.is_(False), Party.is_customer.is_(True))
-    dependiente = database.session.execute(
-        database.select(Party.id).where(Party.party_group_id == group.id, incompatible)
-    ).first()
-    return dependiente is not None
-
-
 @admin.route("/settings/party-groups", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")
@@ -830,15 +753,14 @@ def lista_grupos_terceros():
         if submitted_type not in _PARTY_GROUP_TYPES:
             flash(_("El tipo de grupo de terceros debe ser cliente o proveedor."), "danger")
         else:
-            group = PartyGroup(
-                group_type=submitted_type,
-                name=request.form.get("name") or "",
-                description=request.form.get("description") or None,
-                is_active=request.form.get("is_active") is not None,
-            )
-            database.session.add(group)
+            from cacao_accounting.admin.party_group_service import create_party_group
+
             try:
+                group = create_party_group(request.form)
                 database.session.commit()
+            except PermissionError:
+                database.session.rollback()
+                abort(403)
             except IntegrityError:
                 database.session.rollback()
                 flash(_("Ya existe un tipo de tercero con ese nombre."), "danger")
@@ -852,57 +774,29 @@ def lista_grupos_terceros():
     return render_template("admin/party_groups.html", groups=groups, group_type=group_type)
 
 
-def _party_group_update_error(group: PartyGroup, submitted_type: str) -> str | None:
-    """Valida el tipo solicitado para un grupo de terceros."""
-    if submitted_type not in _PARTY_GROUP_TYPES:
-        return _("El tipo de grupo de terceros debe ser cliente o proveedor.")
-    if _party_group_type_change_blocked(group, submitted_type):
-        # #1724: el FK conservar? el grupo y dejar? terceros con un rol
-        # incompatible; se exige reasignarlos antes de cambiar el tipo.
-        return _(
-            "No se puede cambiar el tipo del grupo mientras existan terceros asignados "
-            "incompatibles con el nuevo tipo. Reasigne esas relaciones primero."
-        )
-    return None
-
-
-def _apply_party_group_form(group: PartyGroup, submitted_type: str) -> None:
-    """Aplica los campos editables del formulario al grupo de terceros."""
-    group.group_type = submitted_type
-    group.name = request.form.get("name") or ""
-    group.description = request.form.get("description") or None
-    group.is_active = request.form.get("is_active") is not None
-
-
 def _update_party_group_from_post(group: PartyGroup) -> str | None:
     """Procesa el POST de edición y devuelve el tipo al que redirigir, si aplica."""
-    from cacao_accounting.party_management import locked_party_group
+    from cacao_accounting.admin.party_group_service import update_party_group
 
     try:
-        locked_group = locked_party_group(group.id)
-        if not locked_group:
-            abort(404)
+        updated = update_party_group(group.id, request.form)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        abort(404)
     except ValueError as exc:
         database.session.rollback()
         flash(str(exc), "danger")
         return None
-
-    submitted_type = request.form.get("group_type") or locked_group.group_type
-    if not submitted_type:
-        return None
-    error = _party_group_update_error(locked_group, submitted_type)
-    if error:
-        flash(error, "danger")
-        return None
-    _apply_party_group_form(locked_group, submitted_type)
-    try:
-        database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_("Ya existe un tipo de tercero con ese nombre."), "danger")
         return None
     flash(_("Tipo de tercero actualizado correctamente."), "success")
-    return locked_group.group_type
+    return updated.group_type
 
 
 @admin.route("/settings/party-groups/<group_id>/edit", methods=["GET", "POST"])
@@ -935,7 +829,13 @@ def alternar_grupo_tercero(group_id: str):
     group = database.session.get(PartyGroup, group_id)
     if not group:
         abort(404)
-    group.is_active = not group.is_active
+    from cacao_accounting.admin.party_group_service import toggle_party_group
+
+    try:
+        toggle_party_group(group)
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Estado del tipo de tercero actualizado correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_GRUPOS_TERCEROS, group_type=group.group_type))
@@ -946,14 +846,17 @@ ADMIN_LISTA_DIMENSIONES = "admin.lista_dimensiones"
 
 def _create_dimension_type_from_request() -> Any:
     """Crea un tipo de dimensión y devuelve la redirección de resultado."""
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        flash(_("El nombre del tipo de dimensión es obligatorio."), "danger")
-        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
-    dimension_type = DimensionType(name=name, is_active=request.form.get("is_active") is not None)
-    database.session.add(dimension_type)
+    from cacao_accounting.admin.dimension_master_service import create_dimension_type
+
     try:
+        create_dimension_type(request.form.get("name") or "", is_active=request.form.get("is_active") is not None)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except ValueError as exc:
+        database.session.rollback()
+        flash(str(exc), "danger")
     except IntegrityError:
         database.session.rollback()
         flash(_("Ya existe un tipo de dimensión con ese nombre."), "danger")
@@ -964,42 +867,24 @@ def _create_dimension_type_from_request() -> Any:
 
 def _add_dimension_value_from_request() -> Any:
     """Agrega un valor dimensional único y devuelve la redirección de resultado."""
+    from cacao_accounting.admin.dimension_master_service import create_dimension_value
+
     dimension_type_id = (request.form.get("dimension_type_id") or "").strip()
     value = (request.form.get("value") or "").strip()
     company = (request.form.get("company") or "").strip() or None
-    if not dimension_type_id or not value:
-        flash(_("Seleccione un tipo de dimensión y proporcione un valor."), "danger")
-        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
     try:
-        normalized_value = normalize_dimension_value(value)
-    except ValueError:
-        flash(_("Seleccione un tipo de dimensión y proporcione un valor."), "danger")
-        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
-    dimension_type = database.session.get(DimensionType, dimension_type_id)
-    if not dimension_type or not dimension_type.is_active:
-        flash(_("El tipo de dimensión seleccionado no es válido."), "danger")
-        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
-    if company:
-        entity = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-        if not entity or not bool(getattr(entity, "enabled", False)):
-            flash(_("La compañía seleccionada no es válida."), "danger")
-            return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
-    if dimension_value_exists(dimension_type_id, normalized_value, company):
-        flash(_("Ya existe un valor de dimensión con ese nombre en este ámbito."), "danger")
-        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
-    database.session.add(
-        DimensionValue(
-            dimension_type_id=dimension_type_id,
-            value=value,
-            normalized_value=normalized_value,
-            company=company,
-            is_active=True,
-        )
-    )
-    try:
+        create_dimension_value(dimension_type_id, value, company, exists=dimension_value_exists)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except ValueError as exc:
+        database.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
     except IntegrityError:
         database.session.rollback()
+        normalized_value = normalize_dimension_value(value)
         if dimension_value_exists(dimension_type_id, normalized_value, company):
             flash(_("Ya existe un valor de dimensión con ese nombre en este ámbito."), "danger")
         else:
@@ -1053,7 +938,13 @@ def alternar_valor_dimension(value_id: str):
     dimension_value = database.session.get(DimensionValue, value_id)
     if not dimension_value:
         abort(404)
-    dimension_value.is_active = not dimension_value.is_active
+    from cacao_accounting.admin.dimension_master_service import toggle_dimension
+
+    try:
+        toggle_dimension(dimension_value)
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Estado del valor de dimensión actualizado correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
@@ -1068,7 +959,13 @@ def alternar_tipo_dimension(dimension_type_id: str):
     dimension_type = database.session.get(DimensionType, dimension_type_id)
     if not dimension_type:
         abort(404)
-    dimension_type.is_active = not dimension_type.is_active
+    from cacao_accounting.admin.dimension_master_service import toggle_dimension
+
+    try:
+        toggle_dimension(dimension_type)
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Estado del tipo de dimensión actualizado correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_DIMENSIONES))
@@ -1087,8 +984,11 @@ def editar_regla_fiscal(rule_id: str):
     form_state = None
     if request.method == "POST":
         try:
-            update_tax_rule(rule, request.form)
+            save_tax_rule(request.form, rule=rule)
             database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except TaxRuleServiceError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
@@ -1120,7 +1020,13 @@ def desactivar_regla_fiscal(rule_id: str):
     if rule is None:
         abort(404)
     assert rule is not None
-    deactivate_tax_rule(rule)
+    from cacao_accounting.admin.catalog_master_service import deactivate_tax_rule_authorized
+
+    try:
+        deactivate_tax_rule_authorized(rule)
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Regla fiscal desactivada correctamente."), "success")
     return redirect(url_for("admin.lista_reglas_fiscales"))
@@ -1134,13 +1040,11 @@ def lista_reglas_mapeo_libros():
     _require_system_admin()
     if request.method == "POST":
         try:
-            create_ledger_mapping_rule(
-                source_book=request.form.get("source_book") or "",
-                target_book=request.form.get("target_book") or "",
-                source_account_id=request.form.get("source_account_id") or "",
-                target_account_id=request.form.get("target_account_id") or "",
-                description=request.form.get("description") or None,
-            )
+            save_ledger_mapping_rule(request.form)
+            database.session.commit()
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except LedgerMappingError as exc:
             database.session.rollback()
             flash(_(str(exc)), "danger")
@@ -1169,6 +1073,10 @@ def desactivar_regla_mapeo_libros(rule_id: str):
     _require_system_admin()
     try:
         deactivate_ledger_mapping_rule(rule_id)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except LedgerMappingError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")
@@ -1179,62 +1087,20 @@ def desactivar_regla_mapeo_libros(rule_id: str):
 
 def _crear_lista_precio_desde_form():
     """Crea una lista de precios desde el modal y responde con redirección."""
-    company = request.form.get("company") or None
-    currency = request.form.get("currency") or None
-    if error := _price_list_reference_error(company, currency):
-        flash(error, "danger")
-        return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    price_list = PriceList(
-        name=request.form.get("name") or "",
-        currency=currency,
-        company=company,
-        is_buying=bool(request.form.get("is_buying")),
-        is_selling=request.form.get("is_selling") is not None,
-        is_default=bool(request.form.get("is_default")),
-        is_active=request.form.get("is_active") is not None,
-    )
-    _require_price_list_company_access(price_list)
-    if price_list.is_default and not price_list.is_active:
-        flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
-        return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    if price_list.is_default and price_list.is_selling:
-        from cacao_accounting.default_scope import lock_default_scope
+    from cacao_accounting.admin.price_list_service import create_price_list
 
-        # Serializa la sustitución de la lista predeterminada por compañía.
-        lock_default_scope("price_list_default", company, "selling")
-    database.session.add(price_list)
-    database.session.flush()
-    if price_list.is_default and price_list.is_selling:
-        _aplicar_lista_predeterminada_venta(price_list)
-    database.session.commit()
+    try:
+        create_price_list(request.form)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except ValueError as exc:
+        database.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
     flash(_("Lista de precios creada correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_PRECIOS))
-
-
-def _aplicar_lista_predeterminada_venta(price_list: PriceList) -> None:
-    """Desmarca otras predeterminadas y propaga tarifas estándar positivas."""
-    database.session.execute(
-        database.update(PriceList)
-        .where(PriceList.id != price_list.id, PriceList.company == price_list.company, PriceList.is_selling.is_(True))
-        .values(is_default=False)
-    )
-    for item in database.session.execute(
-        database.select(Item).where(
-            Item.is_active.is_(True),
-            Item.is_sale_item.is_(True),
-            Item.standard_rate.is_not(None),
-            # Una tarifa legacy negativa no puede convertirse en precio utilizable (#1741).
-            Item.standard_rate >= 0,
-        )
-    ).scalars():
-        database.session.add(
-            ItemPrice(
-                item_code=item.code,
-                price_list_id=price_list.id,
-                uom=item.sale_uom or item.default_uom,
-                price=item.standard_rate,
-            )
-        )
 
 
 def _listado_listas_precio() -> tuple[list[PriceList], int, int, int]:
@@ -1286,115 +1152,24 @@ def lista_precios():
 @modulo_activo("admin")
 def actualizar_lista_precio(price_list_id: str):
     """Actualiza una lista de precios existente desde el modal estándar."""
-    _require_price_list_editor()
-    price_list = database.session.get(PriceList, price_list_id)
-    if price_list is None:
-        abort(404)
-    _require_price_list_company_access(price_list)
-    _lock_item_price_list(price_list.id)
-    database.session.expire(price_list)
-    price_list = database.session.get(PriceList, price_list_id)
-    if price_list is None:
-        abort(404)
-    _require_price_list_company_access(price_list)
-    company = (request.form.get("company") or "").strip() or None
-    currency = (request.form.get("currency") or "").strip() or None
-    if error := _price_list_reference_error(company, currency):
-        flash(error, "danger")
-        return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    name = (request.form.get("edit_name") or request.form.get("name") or price_list.name or "").strip()
-    if not name:
-        flash(_("El nombre de la lista de precios es obligatorio."), "danger")
-        return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    candidate = SimpleNamespace(
-        company=company,
-        is_buying=request.form.get("is_buying") is not None,
-        is_selling=request.form.get("is_selling") is not None,
-        is_default=request.form.get("is_default") is not None,
-        is_active=request.form.get("is_active") is not None,
-    )
-    if not user_can_edit_price_list(candidate):
-        abort(403)
-    if candidate.is_default and not candidate.is_active:
-        flash(_("Una lista inactiva no puede ser predeterminada."), "danger")
-        return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    if company != price_list.company or currency != price_list.currency:
-        has_prices = database.session.execute(
-            database.select(ItemPrice.id).filter_by(price_list_id=price_list.id).limit(1)
-        ).scalar_one_or_none()
-        if has_prices:
-            flash(_("No se puede cambiar la compañía o moneda de una lista que ya tiene precios."), "danger")
-            return redirect(url_for(ADMIN_LISTA_PRECIOS))
-    if candidate.is_default and candidate.is_selling:
-        from cacao_accounting.default_scope import lock_default_scope
+    from cacao_accounting.admin.price_list_service import update_price_list
 
-        lock_default_scope("price_list_default", company, "selling")
-    price_list.name = name
-    price_list.company = company
-    price_list.currency = currency
-    price_list.is_buying = candidate.is_buying
-    price_list.is_selling = candidate.is_selling
-    price_list.is_default = candidate.is_default
-    price_list.is_active = candidate.is_active
-    if candidate.is_default and candidate.is_selling:
-        database.session.execute(
-            database.update(PriceList)
-            .where(PriceList.id != price_list.id, PriceList.company == company, PriceList.is_selling.is_(True))
-            .values(is_default=False)
-        )
-    database.session.commit()
+    _require_price_list_editor()
+    try:
+        update_price_list(price_list_id, request.form)
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        abort(404)
+    except ValueError as exc:
+        database.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for(ADMIN_LISTA_PRECIOS))
     flash(_("Lista de precios actualizada correctamente."), "success")
     return redirect(url_for(ADMIN_LISTA_PRECIOS))
-
-
-def _optional_non_negative_int(raw: str, label: str) -> int | None:
-    """Convierte un entero opcional no negativo o explica el rechazo."""
-    value = (raw or "").strip()
-    if not value:
-        return None
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ValueError(_("%(label)s debe ser un número entero.") % {"label": label}) from exc
-    if parsed < 0:
-        raise ValueError(_("%(label)s no puede ser negativo.") % {"label": label})
-    return parsed
-
-
-def _payment_terms_form_payload() -> dict[str, object]:
-    """Valida los campos editables del catálogo de condiciones de pago."""
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        raise ValueError(_("El nombre de la condición de pago es obligatorio."))
-    due_days = _optional_non_negative_int(request.form.get("due_days") or "0", _("El plazo en días")) or 0
-    discount_days = _optional_non_negative_int(request.form.get("discount_days") or "", _("Los días de descuento"))
-    discount_raw = (request.form.get("discount_percent") or "").strip()
-    discount_percent = None
-    if discount_raw:
-        try:
-            discount_percent = Decimal(discount_raw).quantize(Decimal("0.01"))
-        except InvalidOperation as exc:
-            raise ValueError(_("El porcentaje de descuento no es válido.")) from exc
-        if discount_percent < 0 or discount_percent > 100:
-            raise ValueError(_("El porcentaje de descuento debe estar entre 0 y 100."))
-    if (discount_days is None) != (discount_percent is None):
-        raise ValueError(_("Los días y el porcentaje de descuento deben configurarse juntos."))
-    return {
-        "name": name,
-        "description": (request.form.get("description") or "").strip() or None,
-        "due_days": due_days,
-        "discount_days": discount_days,
-        "discount_percent": discount_percent,
-        "is_active": request.form.get("is_active") is not None,
-    }
-
-
-def _payment_terms_name_taken(name: str, exclude_id: str | None) -> bool:
-    """Comprueba la unicidad del nombre del catálogo."""
-    query = database.select(PaymentTerms.id).where(PaymentTerms.name == name)
-    if exclude_id:
-        query = query.where(PaymentTerms.id != exclude_id)
-    return database.session.execute(query.limit(1)).scalar_one_or_none() is not None
 
 
 def _payment_terms_target(terms_id: str | None) -> PaymentTerms | None:
@@ -1409,16 +1184,14 @@ def _payment_terms_target(terms_id: str | None) -> PaymentTerms | None:
 
 def _save_payment_terms(terms: PaymentTerms | None, terms_id: str | None) -> str | None:
     """Guarda el formulario y devuelve la URL a la que redirigir."""
+    from cacao_accounting.admin.payment_terms_service import save_payment_terms
+
     try:
-        values = _payment_terms_form_payload()
-        if _payment_terms_name_taken(str(values["name"]), terms.id if terms else None):
-            raise ValueError(_("Ya existe una condición de pago con ese nombre."))
-        if terms is None:
-            terms = PaymentTerms()
-            database.session.add(terms)
-        for field, value in values.items():
-            setattr(terms, field, value)
+        save_payment_terms(request.form, terms=terms)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash(str(exc), "danger")
@@ -1432,7 +1205,13 @@ def _toggle_payment_terms(terms: PaymentTerms | None) -> None:
     if terms is None:
         flash(_("La condición de pago seleccionada no existe."), "danger")
         return
-    terms.is_active = not terms.is_active
+    from cacao_accounting.admin.payment_terms_service import toggle_payment_terms
+
+    try:
+        toggle_payment_terms(terms)
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     database.session.commit()
     flash(_("Estado de la condición de pago actualizado."), "success")
 
@@ -1463,24 +1242,16 @@ def condiciones_pago():
 
 def _validated_item_price_references(item_code: str, uom: str | None) -> str | None:
     """Devuelve un mensaje si el artículo o la unidad de medida no están disponibles."""
-    item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
-    if item is None:
-        return _("El artículo seleccionado no existe.")
-    if not item.is_active:
-        return _("El artículo seleccionado no está activo.")
-    if not uom:
-        return None
-    unidad = database.session.execute(database.select(UOM).filter_by(code=uom)).scalar_one_or_none()
-    if unidad is None:
-        return _("La unidad de medida seleccionada no existe.")
-    if not unidad.is_active:
-        return _("La unidad de medida seleccionada no está activa.")
-    return None
+    from cacao_accounting.admin.item_price_service import validate_item_price_references
+
+    return validate_item_price_references(item_code, uom)
 
 
 def _item_price_criteria_match(candidate: Any, min_qty: Any, valid_from: Any, valid_upto: Any) -> bool:
     """Compara criterios efectivos con igualdad exacta para valores NULL."""
-    return candidate.min_qty == min_qty and candidate.valid_from == valid_from and candidate.valid_upto == valid_upto
+    from cacao_accounting.admin.item_price_service import _criteria_match
+
+    return _criteria_match(candidate, min_qty, valid_from, valid_upto)
 
 
 def _lock_item_price_list(price_list_id: str) -> None:
@@ -1499,63 +1270,44 @@ def _duplicate_item_price_error(
     exclude_id: str | None = None,
 ) -> str | None:
     """Rechaza tarifas contradictorias con criterios idénticos."""
-    query = database.select(ItemPrice).filter_by(price_list_id=price_list_id, item_code=item_code).with_for_update()
-    if uom is None:
-        query = query.where(ItemPrice.uom.is_(None))
-    else:
-        query = query.filter_by(uom=uom)
-    if exclude_id:
-        query = query.where(ItemPrice.id != exclude_id)
-    for candidate in database.session.execute(query).scalars().all():
-        if _item_price_criteria_match(candidate, min_qty, valid_from, valid_upto):
-            return _(MENSAJE_TARIFA_DUPLICADA)
-    return None
+    from cacao_accounting.admin.item_price_service import duplicate_item_price_error
+
+    return duplicate_item_price_error(
+        price_list_id,
+        item_code,
+        uom,
+        min_qty,
+        valid_from,
+        valid_upto,
+        exclude_id=exclude_id,
+    )
 
 
 def _crear_precio_item_desde_form():
     """Crea una tarifa de catálogo desde el modal estándar."""
+    from cacao_accounting.admin.item_price_service import create_item_price
+
     price_list = database.session.get(PriceList, request.form.get("price_list_id") or "")
     if not price_list:
         abort(404)
     _require_price_list_company_access(price_list)
     try:
-        price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
-        min_qty = _decimal_form("min_qty", "0", max_fractional_digits=9)
-        valid_from = _date_form("valid_from")
-        valid_upto = _date_form("valid_upto")
+        create_item_price(
+            request.form,
+            lock_fn=_lock_item_price_list,
+            duplicate_fn=_duplicate_item_price_error,
+        )
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        abort(404)
     except ValueError as exc:
+        database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(url_for(ADMIN_PRECIOS_ITEM))
-    if not price_value.is_finite():
-        flash(_("El precio debe ser finito."), "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
-    item_code = request.form.get("item_code") or ""
-    uom = request.form.get("uom") or None
-    reference_error = _validated_item_price_references(item_code, uom)
-    if reference_error:
-        flash(reference_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
-    # SQLite reserva el turno de escritura; PostgreSQL bloquea la lista.
-    _lock_item_price_list(price_list.id)
-    duplicate_error = _duplicate_item_price_error(
-        request.form.get("price_list_id") or "", item_code, uom, min_qty, valid_from, valid_upto
-    )
-    if duplicate_error:
-        database.session.rollback()
-        flash(duplicate_error, "danger")
-        return redirect(url_for(ADMIN_PRECIOS_ITEM))
-    item_price = ItemPrice(
-        item_code=item_code,
-        price_list_id=request.form.get("price_list_id") or "",
-        uom=uom,
-        price=price_value,
-        min_qty=min_qty,
-        valid_from=valid_from,
-        valid_upto=valid_upto,
-    )
-    database.session.add(item_price)
-    try:
-        database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
@@ -1760,6 +1512,8 @@ def _item_price_redirect_target(item_code: str) -> str:
 @modulo_activo("admin")
 def actualizar_precio_item(item_price_id: str):
     """Actualiza un precio de catálogo sin crear una segunda tarifa."""
+    from cacao_accounting.admin.item_price_service import update_item_price
+
     _require_price_list_editor()
     item_price = database.session.get(ItemPrice, item_price_id)
     if not item_price:
@@ -1769,71 +1523,24 @@ def actualizar_precio_item(item_price_id: str):
     if not price_list:
         abort(404)
     _require_price_list_company_access(price_list)
-    # #2370: la lista se bloquea antes de comparar la versión esperada. Si otra
-    # solicitud cambió el precio mientras esta esperaba, la relectura bajo lock
-    # debe detectar el conflicto incluso en la rama no-op (mismo valor enviado).
-    _lock_item_price_list(price_list.id)
-    # La fila se recarga bajo lock: los formularios abiertos antes de otro cambio
-    # no deben reescribir precio ni criterios con valores desfasados.
-    database.session.expire(item_price)
-    item_price = database.session.execute(
-        database.select(ItemPrice).filter_by(id=item_price_id).with_for_update()
-    ).scalar_one_or_none()
-    if item_price is None:
-        abort(404)
-    reference_error = _validated_item_price_references(item_price.item_code, item_price.uom)
-    if reference_error:
-        flash(reference_error, "danger")
-        return redirect(return_target)
     try:
-        price_value = _decimal_form("price", non_negative=True, max_fractional_digits=MAX_CURRENCY_DECIMALS)
+        update_item_price(
+            item_price_id,
+            request.form,
+            lock_fn=_lock_item_price_list,
+            duplicate_fn=_duplicate_item_price_error,
+        )
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except LookupError:
+        database.session.rollback()
+        abort(404)
     except ValueError as exc:
+        database.session.rollback()
         flash(_(str(exc)), "danger")
         return redirect(return_target)
-    if not price_value.is_finite():
-        flash(_("El precio debe ser finito."), "danger")
-        return redirect(return_target)
-    expected_price = request.form.get("expected_price")
-    if not expected_price or not expected_price.strip():
-        flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(return_target)
-    try:
-        expected = Decimal(expected_price)
-    except (InvalidOperation, ValueError):
-        flash(_("La versión del precio enviada no es válida."), "danger")
-        return redirect(return_target)
-    if not expected.is_finite() or expected != item_price.price:
-        flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-        return redirect(return_target)
-    duplicate_error = _duplicate_item_price_error(
-        item_price.price_list_id,
-        item_price.item_code,
-        item_price.uom,
-        item_price.min_qty,
-        item_price.valid_from,
-        item_price.valid_upto,
-        exclude_id=item_price.id,
-    )
-    if duplicate_error:
-        database.session.rollback()
-        flash(duplicate_error, "danger")
-        return redirect(return_target)
-    # Transición atómica por versión: en SQLite FOR UPDATE no bloquea la fila y
-    # dos POST con el mismo expected_price podrían perder una actualización.
-    # El motor puede no informar filas encontradas cuando el UPDATE no cambia
-    # el valor, así que guardar el mismo precio no debe interpretarse como conflicto.
-    if price_value != expected:
-        updated = database.session.execute(
-            database.update(ItemPrice)
-            .where(ItemPrice.id == item_price.id, ItemPrice.price == expected)
-            .values(price=price_value)
-        )
-        if getattr(updated, "rowcount", 0) != 1:
-            database.session.rollback()
-            flash(_("El precio cambió mientras editaba. Recargue la lista antes de guardar."), "danger")
-            return redirect(return_target)
-    try:
-        database.session.commit()
     except IntegrityError:
         database.session.rollback()
         flash(_(MENSAJE_TARIFA_DUPLICADA), "danger")
