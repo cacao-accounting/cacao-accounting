@@ -11,7 +11,7 @@ from typing import Any
 from flask import abort
 from flask_login import current_user
 
-from cacao_accounting.audit_trail_service import log_task_event
+from cacao_accounting.audit_trail_service import log_task_event, mcp_operation_scope
 from cacao_accounting.config_values import get_or_create_config_value, set_config_value
 from cacao_accounting.database import database
 from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, get_document_type, normalize_doctype
@@ -101,7 +101,7 @@ def _request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, 
     if request.status != PENDING_APPROVAL_STATUS:
         raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
 
-    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)):
+    with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)), mcp_operation_scope():
         log_task_event(
             document,
             "commented",
@@ -226,7 +226,7 @@ def _create_and_audit_flow_draft(
     """Create through Cacao, log the MCP channel and commit one transaction."""
     config_key = f"mcp_flow_{key_digest}"
     actor_name = str(getattr(current_user, "name", None) or user_id)
-    with audit_actor(user_id, actor_name):
+    with audit_actor(user_id, actor_name), mcp_operation_scope():
         result = create_target_document(payload, commit=False)
         document_id = str(result["target_id"])
         document = database.session.get(get_document_type(target_type).header_model, document_id)

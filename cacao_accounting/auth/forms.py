@@ -68,6 +68,13 @@ class ProfileForm(FlaskForm):
     guardar_perfil = SubmitField(_l("Guardar cambios"))
 
 
+class McpConsentForm(FlaskForm):
+    """Preferencia personal de autoaprobaciones MCP del administrador titular."""
+
+    mcp_autoapproval_consent = BooleanField(_l("Permitir autoaprobaciones vía MCP"))
+    guardar_consentimiento = SubmitField(_l("Guardar consentimiento"))
+
+
 class PasswordChangeForm(FlaskForm):
     """Formulario para cambiar la contraseña del usuario."""
 

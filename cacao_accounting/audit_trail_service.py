@@ -8,10 +8,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any, Iterator, cast
 
 from flask import has_request_context, request
 from flask_login import current_user
@@ -68,6 +70,51 @@ ALLOWED_ACTIONS = {
 
 class AuditTrailServiceError(ValueError):
     """Error de validación para bitácora de auditoría."""
+
+
+_MCP_CHANNEL: ContextVar[tuple[bool, bool]] = ContextVar("audit_mcp_channel", default=(False, False))
+
+
+def current_mcp_flags() -> tuple[bool, bool]:
+    """Devuelve los indicadores confiables ``(transacción_mcp, autoaprobación)``.
+
+    Se derivan únicamente del contexto de ejecución que fija el boundary MCP
+    mediante los gestores de alcance; nunca del contenido enviado por el
+    cliente. Fuera de un alcance MCP (petición web o aprobación humana de un
+    borrador originado en MCP) el resultado es ``(False, False)``. La
+    combinación ``(False, True)`` es imposible: una autoaprobación efectiva
+    implica siempre una transacción MCP.
+    """
+    transaction, autoapprove = _MCP_CHANNEL.get()
+    if autoapprove and not transaction:
+        return True, True
+    return bool(transaction), bool(autoapprove)
+
+
+@contextmanager
+def mcp_operation_scope() -> Iterator[None]:
+    """Marca como transacción MCP un alta, edición, borrador o solicitud de revisión."""
+    token = _MCP_CHANNEL.set((True, False))
+    try:
+        yield
+    finally:
+        _MCP_CHANNEL.reset(token)
+
+
+@contextmanager
+def mcp_autoapproval_scope() -> Iterator[None]:
+    """Marca una aprobación automática efectivamente ejecutada por MCP (True, True).
+
+    Debe rodear únicamente el evento de aprobación confirmado. Si la operación
+    falla o hace rollback, la fila de auditoría de aprobación no se confirma y
+    no queda evidencia de aprobación exitosa; el alcance se restaura incluso
+    ante excepciones.
+    """
+    token = _MCP_CHANNEL.set((True, True))
+    try:
+        yield
+    finally:
+        _MCP_CHANNEL.reset(token)
 
 
 def _json_default(value: Any) -> Any:
@@ -167,6 +214,7 @@ def _log(
     from cacao_accounting.internal_control_service import current_audit_actor
 
     actor_user_id, actor_name = current_audit_actor()
+    mcp_transaction, mcp_autoapprove = current_mcp_flags()
     before_map = _normalize_document(before, exclude_fields=exclude_fields) if before is not None else None
     after_map = _normalize_document(after, exclude_fields=exclude_fields) if after is not None else None
     changes = _compute_changes(before_map, after_map) if before_map is not None and after_map is not None else None
@@ -186,6 +234,8 @@ def _log(
         source_module=getattr(document, "__module__", None),
         ip_address=request.remote_addr if has_request_context() else None,
         user_agent=request.user_agent.string if has_request_context() and request.user_agent else None,
+        mcp_transaction=mcp_transaction,
+        mcp_autoapprove=mcp_autoapprove,
     )
     database.session.add(entry)
     return entry
@@ -478,3 +528,21 @@ def log_account_unlocked(user_id: str, username: str, unlocked_by: str | None = 
     fake_doc = User(id=user_id, user=username)
     comment = f"desbloqueado_por:{unlocked_by}" if unlocked_by else "desbloqueo_automatico"
     return _log("login_unlocked", fake_doc, comment=comment)
+
+
+def log_consent_change(user: Any, *, previous: bool, current: bool) -> AuditTrail:
+    """Audita el cambio de consentimiento de autoaprobación MCP del titular.
+
+    La fila conserva el titular (``document_id`` y ``company`` del usuario), el
+    actor resuelto por el contexto de auditoría (en la autogestión es el mismo
+    titular), la fecha (``timestamp``) y los valores anterior y nuevo. El
+    evento se escribe mediante el servicio central en todas las modalidades
+    (Desktop y Cloud) y queda cubierto por la inmutabilidad de ``audit_trail``.
+    """
+    return _log(
+        "updated",
+        user,
+        before={"mcp_autoapproval_consent": bool(previous)},
+        after={"mcp_autoapproval_consent": bool(current)},
+        comment="mcp_consent_change",
+    )

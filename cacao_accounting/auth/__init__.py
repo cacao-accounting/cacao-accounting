@@ -536,16 +536,66 @@ def _current_password_is_valid(password_form: Any) -> bool:
 
 
 def _render_profile(profile_form: Any, password_form: Any) -> str:
-    """Render the profile template with both forms."""
+    """Render the profile template with profile, password and MCP consent forms."""
+    from cacao_accounting.approval_policy import is_admin
+    from cacao_accounting.auth.forms import McpConsentForm
     from cacao_accounting.runtime_mode import is_desktop_mode
 
+    consent_form = McpConsentForm(obj=current_user)
+    mcp_consent_available = bool(
+        getattr(current_user, "is_authenticated", False) and getattr(current_user, "active", False) and is_admin(current_user)
+    )
     return render_template(
         PROFILE_HTML,
         profile_form=profile_form,
         password_form=password_form,
+        consent_form=consent_form,
+        mcp_consent_available=mcp_consent_available,
         api_credential_available=not is_desktop_mode(),
         titulo=_("Mi Perfil - Cacao Accounting"),
     )
+
+
+@login.route("/auth/profile/mcp-consent", methods=["POST"])
+@login_required
+def mcp_consent():
+    """Actualiza únicamente el consentimiento MCP del administrador titular.
+
+    La preferencia solo la puede cambiar el propio usuario administrador desde
+    su perfil; no hay edición para otros usuarios ni edición masiva. El campo se
+    toma exclusivamente del formulario de autogestión (nunca de un payload MCP)
+    y el cambio queda auditado con titular, actor, fecha y valor anterior/nuevo.
+    """
+    from cacao_accounting.approval_policy import is_admin
+    from cacao_accounting.audit_trail_service import log_consent_change
+    from cacao_accounting.auth.forms import McpConsentForm
+
+    if not getattr(current_user, "active", False) or not is_admin(current_user):
+        abort(403)
+
+    # El endpoint actúa solo sobre el titular autenticado; un identificador ajeno
+    # manipulado en el payload se rechaza para impedir cambios por otro usuario.
+    foreign_target = (request.form.get("user_id") or request.form.get("target_user_id") or "").strip()
+    if foreign_target and foreign_target != str(current_user.id):
+        abort(403)
+
+    form = McpConsentForm()
+    if not form.validate_on_submit():
+        flash(_("La solicitud de consentimiento no es válida."), "danger")
+        return redirect(url_for("login.profile"))
+
+    new_value = form.mcp_autoapproval_consent.data is True
+    previous_value = getattr(current_user, "mcp_autoapproval_consent", False) is True
+    if new_value != previous_value:
+        current_user.mcp_autoapproval_consent = new_value
+        log_consent_change(current_user, previous=previous_value, current=new_value)
+        try:
+            database.session.commit()
+        except Exception:
+            database.session.rollback()
+            raise
+    flash(_("Preferencia de autoaprobación MCP actualizada."), "success")
+    return redirect(url_for("login.profile"))
 
 
 # <---------------------------------------------------------------------------------------------> #

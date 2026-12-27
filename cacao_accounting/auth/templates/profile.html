@@ -133,6 +133,29 @@
     </div>
   </div>
 
+  {% if mcp_consent_available %}
+  <div class="col-12 col-lg-6">
+    <div class="ca-card p-4">
+      <h5 class="mb-3">{{ _("Autoaprobaciones vía MCP") }}</h5>
+      <p class="text-muted">
+        {{ _("Preferencia personal y revocable del administrador titular. El consentimiento por sí solo no otorga permisos: se requiere una cuenta activa con acceso a la compañía y que la aprobación de cuatro ojos esté expresamente desactivada.") }}
+      </p>
+      <form method="post" action="{{ url_for('login.mcp_consent') }}">
+        {{ consent_form.hidden_tag() }}
+        <div class="form-check mb-3">
+          {{ consent_form.mcp_autoapproval_consent(class="form-check-input") }}
+          <label class="form-check-label" for="{{ consent_form.mcp_autoapproval_consent.id }}">
+            {{ _("Permitir autoaprobaciones vía MCP") }}
+          </label>
+        </div>
+        <div class="mt-2">
+          {{ consent_form.guardar_consentimiento(class="btn btn-primary btn-sm") }}
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
   {% if api_credential_available %}
   <div class="col-12">
     <div class="ca-card p-4">

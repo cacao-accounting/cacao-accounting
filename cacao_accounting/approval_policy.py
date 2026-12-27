@@ -158,3 +158,85 @@ def permits_independent_approval(
     if not preparer_ranks:
         return False
     return rank >= max(preparer_ranks)
+
+
+MCP_APPROVAL_ENGINE_KEY = "approval_engine_enabled_{company}"
+_CONFIG_TRUTHY = frozenset({"1", "true", "yes", "on", "enabled"})
+
+
+def approval_engine_explicit_state(company: str | None) -> bool | None:
+    """Estado persistido de la configuración general de aprobación/cuatro ojos.
+
+    Devuelve ``True`` si el motor de aprobación está expresamente activado para
+    la compañía, ``False`` si la fila existe y lo desactiva expresamente, y
+    ``None`` cuando la clave no está configurada (estado implícito no
+    verificable). Reutiliza la única configuración general de cuatro ojos
+    (``approval_engine_enabled_<compañía>`` que escribe la matriz de aprobación);
+    no crea una configuración paralela ni infiere el estado de la ausencia de
+    reglas o de solicitudes pendientes.
+    """
+    if not company:
+        return None
+    from cacao_accounting.database import CacaoConfig
+
+    stored = database.session.execute(
+        select(CacaoConfig.value).filter_by(key=MCP_APPROVAL_ENGINE_KEY.format(company=company))
+    ).scalar_one_or_none()
+    if stored is None:
+        return None
+    return str(stored).strip().lower() in _CONFIG_TRUTHY
+
+
+def four_eyes_explicitly_disabled(company: str | None) -> bool:
+    """Indica si cuatro ojos está expresamente desactivado para la compañía.
+
+    Solo una configuración persistida y explícitamente falsa lo confirma; la
+    ausencia de la clave o el motor activado devuelven ``False`` para que la
+    elegibilidad falle cerrado.
+    """
+    return approval_engine_explicit_state(company) is False
+
+
+def _effective_company_access(user: Any, company: str) -> bool:
+    """Replica el control ordinario de acceso efectivo a una compañía activa."""
+    entity = database.session.execute(select(Entity).where(Entity.code == company, Entity.enabled.is_(True))).first()
+    if entity is None:
+        return False
+    scoped = database.session.execute(
+        select(UserCompanyAccess.id).where(
+            UserCompanyAccess.user_id == getattr(user, "id", None),
+            UserCompanyAccess.company_code == company,
+        )
+    ).first()
+    if is_admin(user):
+        # Desktop conserva el bypass administrativo de un solo usuario; en Cloud
+        # el administrador requiere la concesión explícita de la compañía (#2059).
+        from cacao_accounting.runtime_mode import is_desktop_mode
+
+        return is_desktop_mode() or scoped is not None
+    return scoped is not None
+
+
+def mcp_autoapproval_eligibility(user: Any, company: str | None) -> bool:
+    """Consulta interna fail-closed de elegibilidad para autoaprobación MCP.
+
+    Exige cuenta activa, rol de administrador, acceso efectivo a la compañía,
+    cuatro ojos expresamente desactivado y consentimiento personal vigente.
+    Si alguna condición no puede verificarse, deniega; el consentimiento por sí
+    solo nunca otorga permisos. Se reevalúa contra la base en cada llamada, sin
+    caché de sesión: la revocación del consentimiento, la baja del usuario, la
+    pérdida de rol o de acceso o la reactivación de cuatro ojos invalidan la
+    elegibilidad de inmediato, incluso con la sesión ya abierta.
+    """
+    if not company or not getattr(user, "id", None):
+        return False
+    actor = database.session.get(User, str(user.id))
+    if actor is None or getattr(actor, "active", None) is not True:
+        return False
+    if not is_admin(actor):
+        return False
+    if not _effective_company_access(actor, company):
+        return False
+    if not four_eyes_explicitly_disabled(company):
+        return False
+    return getattr(actor, "mcp_autoapproval_consent", False) is True

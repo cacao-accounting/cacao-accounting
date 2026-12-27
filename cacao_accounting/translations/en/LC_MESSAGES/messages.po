@@ -31646,3 +31646,21 @@ msgstr "Add debit items."
 
 msgid "Agregue partidas acreedoras."
 msgstr "Add credit items."
+
+msgid "Permitir autoaprobaciones vía MCP"
+msgstr "Allow MCP auto-approvals"
+
+msgid "Guardar consentimiento"
+msgstr "Save consent"
+
+msgid "Autoaprobaciones vía MCP"
+msgstr "MCP auto-approvals"
+
+msgid "Preferencia personal y revocable del administrador titular. El consentimiento por sí solo no otorga permisos: se requiere una cuenta activa con acceso a la compañía y que la aprobación de cuatro ojos esté expresamente desactivada."
+msgstr "Personal, revocable preference of the titular administrator. Consent alone never grants permissions: an active account with company access and four-eyes approval explicitly disabled are also required."
+
+msgid "La solicitud de consentimiento no es válida."
+msgstr "The consent request is not valid."
+
+msgid "Preferencia de autoaprobación MCP actualizada."
+msgstr "MCP auto-approval preference updated."

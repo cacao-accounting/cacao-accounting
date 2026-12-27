@@ -402,6 +402,13 @@ class User(UserMixin, database.Model, BaseTabla):  # type: ignore[name-defined]
     company = database.Column(
         database.String(10), database.ForeignKey(ENTITY_CODE, ondelete=FK_SET_NULL, onupdate=FK_CASCADE), nullable=True
     )
+    # Preferencia personal del administrador titular para autoaprobaciones MCP.
+    # Es no nula y nace desactivada para usuarios actuales y nuevos; por si sola
+    # no autoriza nada: la elegibilidad exige ademas rol admin, acceso efectivo a
+    # la compania y cuatro ojos expresamente desactivado (#2842).
+    mcp_autoapproval_consent = database.Column(
+        database.Boolean(), nullable=False, default=False, server_default=database.false()
+    )
 
     @validates("e_mail")
     def _normalize_email(self, _key: str, value: str | None) -> str | None:
@@ -6108,6 +6115,14 @@ class AuditTrail(database.Model):  # type: ignore[name-defined]
     prev_hash = database.Column(database.String(64), nullable=True)
     payload_hash = database.Column(database.String(64), nullable=True)
     hash_version = database.Column(database.Integer(), nullable=True)
+    # Banderas de canal derivadas del contexto confiable de ejecucion, nunca del
+    # payload del cliente. Toda accion web o aprobacion humana de un borrador MCP
+    # es (False, False); alta/edicion/borrador/solicitud via MCP es (True, False);
+    # solo una autoaprobacion efectivamente ejecutada por MCP es (True, True).
+    # Las filas historicas heredan False por el default aditivo y su hash v1/v2
+    # no incluye estas columnas, por lo que la verificacion de cadena no cambia.
+    mcp_transaction = database.Column(database.Boolean(), nullable=False, default=False, server_default=database.false())
+    mcp_autoapprove = database.Column(database.Boolean(), nullable=False, default=False, server_default=database.false())
 
 
 class AuditChainState(database.Model):  # type: ignore[name-defined]
