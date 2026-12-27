@@ -156,18 +156,23 @@ def test_solicitud_aprobacion_mcp_marca_contexto_durante_request_approval(app, m
     observed = {}
 
     class FakeApprovalEngine:
+        """Keep this test focused on the channel context around approval."""
+
         @staticmethod
         def is_enabled(_company):
+            """Allow the test to reach the MCP request path."""
             return True
 
         @staticmethod
-        def request_approval(document, *, actor=None):
+        def request_approval(_document, **_kwargs):
+            """Capture the flags present when approval is requested."""
             observed["request_approval_flags"] = current_mcp_flags()
             return SimpleNamespace(id="APR-CTX", status="Pending Approval")
 
     user = SimpleNamespace(id="USER-1", is_authenticated=True, name="Requester")
     document = SimpleNamespace(id="DOC-1", company="cacao", docstatus=0)
 
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     with app.app_context():
         monkeypatch.setattr(mcp_flow, "current_user", user)
         monkeypatch.setattr(
