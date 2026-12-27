@@ -246,6 +246,7 @@ def ensure_default_naming_series_for_company(company: str, entity_types: list[st
             "petty_cash_expense",
             "petty_cash_reconciliation",
             "petty_cash_replenishment",
+            "arap_settlement",
         ]
     for entity_type in entity_types:
         lock_default_scope("naming_series", entity_type, company)
@@ -411,6 +412,7 @@ def _default_entity_code(entity_type: str) -> str:
         "petty_cash_expense": "PCEXP",
         "petty_cash_reconciliation": "PCREC",
         "petty_cash_replenishment": "PCREP",
+        "arap_settlement": "ARAPSET",
     }
     return map_codes.get(entity_type, entity_type[:3].upper())
 

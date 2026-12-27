@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "smart_select_field.html" import smart_select_field %}
 {% block contenido %}
 <div class="container-fluid py-3" x-data="{{ 'openItemSettlement()' if not settlement else '{}' }}">
   <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
@@ -15,10 +16,13 @@
   <section class="ca-card">
     <div class="ca-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
-        <h2 class="h5 mb-1">{{ settlement.id }}</h2>
+        <h2 class="h5 mb-1">{{ settlement.document_no or settlement.id }}</h2>
         <div class="text-muted">{{ settlement.company }} · {{ settlement.recon_date }} · {{ _("Cliente") if selected_party_type == "customer" else _("Proveedor") }}</div>
       </div>
-      <span class="badge text-bg-secondary">{{ settlement_status_label }}</span>
+      <div class="d-flex gap-2 align-items-center">
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('contabilidad.open_item_settlement_list', source_module=source_module, company=settlement.company) }}">{{ _("Conciliaciones realizadas") }}</a>
+        <span class="badge text-bg-secondary">{{ settlement_status_label }}</span>
+      </div>
     </div>
     {% if approval_status %}
     <p class="px-3 pt-2 mb-0">{{ _("Aprobación") }}: {{ _(approval_status) }}</p>
@@ -28,7 +32,7 @@
         <thead><tr><th>{{ _("Tipo") }}</th><th>{{ _("Documento") }}</th><th>{{ _("Monto de origen") }}</th><th>{{ _("Aplicado") }}</th><th>{{ _("Moneda de aplicación") }}</th></tr></thead>
         <tbody>
         {% for row in settlement_items if row.kind == "selection" %}
-          <tr><td>{{ row.document_type }}</td><td>{{ row.document_id }}</td><td>{{ row.amount }} {{ row.original_currency }}</td><td>{{ row.allocated_amount }}</td><td>{{ row.currency }}</td></tr>
+          <tr><td>{{ row.document_type }}</td><td>{% if row.link %}<a href="{{ row.link }}">{{ row.document_no or row.document_id }}</a>{% else %}{{ row.document_no or row.document_id }}{% endif %}</td><td class="text-end">{{ "{:,.2f}".format(row.amount|float) }} {{ row.original_currency }}</td><td class="text-end">{{ "{:,.2f}".format(row.allocated_amount|float) }} {{ row.currency }}</td><td>{{ row.currency }}</td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -69,10 +73,9 @@
           </select>
         </div>
         <div class="col-lg-2 col-md-6">
-          <label class="form-label" for="application_currency">{{ _("Moneda de aplicación") }}</label>
-          <select id="application_currency" class="form-select" x-model="currency" @change="clearCandidates()" :disabled="busy">
-            {% for row in currencies %}<option value="{{ row.code }}" {% if loop.first %}selected{% endif %}>{{ row.code }} · {{ row.name }}</option>{% endfor %}
-          </select>
+          {% set initial_currency = currencies[0].code if currencies else '' %}
+          {% set currency_label = (currencies[0].code ~ ' · ' ~ currencies[0].name) if currencies else '' %}
+          {{ smart_select_field(_("Moneda de aplicación"), "application_currency", "currency", initial_currency, "application_currency", 1, None, [], [], initial_label=currency_label, model_binding="currency", change_handler='@change="clearCandidates()"', search_disabled="busy") }}
         </div>
         <div class="col-lg-2 col-md-6">
           <label class="form-label" for="posting_date">{{ _("Fecha de contabilización") }}</label>
@@ -165,7 +168,7 @@ function openItemSettlement() {
     sourceModule: {{ source_module|tojson }}, company: {{ (selected_company or '')|tojson }}, applicationKey: crypto.randomUUID(),
     partyType: {{ (selected_party_type or 'customer')|tojson }}, partyId: '',
     currency: {{ (currencies[0].code if currencies else '')|tojson }},
-    postingDate: {{ (periods[0].start.isoformat() if periods else '')|tojson }},
+    postingDate: {{ today.isoformat()|tojson }},
     candidatesUrl: {{ candidates_url|tojson }}, submitUrl: {{ submit_url|tojson }},
     detailUrl: {{ detail_url|tojson }}, csrf: {{ csrf_token()|tojson }},
     rows: { debit: [], credit: [] }, selected: { debit: [], credit: [] }, amounts: {}, loaded: false, busy: false, error: '', notice: '', loadSeq: 0,

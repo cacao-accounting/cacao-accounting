@@ -244,6 +244,19 @@ def prepare_open_item_settlement(
             )
         )
     database.session.flush()
+    from cacao_accounting.document_identifiers import IdentifierConfigurationError, assign_document_identifier
+
+    try:
+        assign_document_identifier(
+            document=recon,
+            entity_type="arap_settlement",
+            posting_date_raw=at_date,
+            naming_series_id=None,
+        )
+    except IdentifierConfigurationError:
+        # Sin serie activa el identificador humano queda NULL y la interfaz
+        # muestra el ULID interno; no bloquea la conciliación.
+        recon.document_no = None
     log_create(recon, comment="Open-item settlement draft")
     return recon, True
 

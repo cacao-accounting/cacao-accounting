@@ -5516,6 +5516,11 @@ class Reconciliation(database.Model, BaseTabla):  # type: ignore[name-defined]
     recon_date = database.Column(database.Date(), nullable=False)
     # bank, AR, AP
     recon_type = database.Column(database.String(20), nullable=False)
+    # Identificador legible por el usuario (series por compania/doctype
+    # arap_settlement). Nullable: conciliaciones historicas conservan solo el
+    # ULID interno y la interfaz hace fallback a el. La numeracion se asigna
+    # manualmente por despliegue segun la politica vigente de la base de datos.
+    document_no = database.Column(database.String(100), nullable=True, index=True)
 
 
 class ReconciliationItem(database.Model, BaseTabla):  # type: ignore[name-defined]
