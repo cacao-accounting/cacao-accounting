@@ -246,6 +246,11 @@ def log_create(document: Any, comment: str | None = None) -> AuditTrail:
     return _log("created", document, after=document, comment=comment)
 
 
+def log_create_snapshot(document: Any, snapshot: Mapping[str, Any]) -> AuditTrail:
+    """Log a creation with its associated data in the same audit event."""
+    return _log("created", document, after=snapshot)
+
+
 def log_update(document: Any, before: Any, after: Any, comment: str | None = None) -> AuditTrail:
     """Log that a document was updated with before and after snapshots."""
     return _log("updated", document, before=before, after=after, comment=comment)

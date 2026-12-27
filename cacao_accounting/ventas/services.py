@@ -101,12 +101,14 @@ from cacao_accounting.runtime_mode import is_desktop_mode
 from cacao_accounting.tax_pricing_service import resolve_item_price_record
 
 from cacao_accounting.party_settings import (
+    _request_values,
     upsert_party_company_settings_rows,
 )
 
 from cacao_accounting.party_management import (  # noqa: F401
     apply_party_group,
     apply_party_profile,
+    authorize_party_write,
     build_party_detail_context,
     companias_autorizadas_por_accion,
     create_party_address,
@@ -114,6 +116,8 @@ from cacao_accounting.party_management import (  # noqa: F401
     deactivate_party_address,
     deactivate_party_contact,
     generate_party_code,
+    partial_party_update_values,
+    party_audit_snapshot,
     toggle_party_customer_role as toggle_party_customer_role,  # noqa: F401
     toggle_party_supplier_role,
     validated_party_name,
@@ -125,7 +129,7 @@ from cacao_accounting.party_management import (  # noqa: F401
 from cacao_accounting.database.utc import utcnow
 
 
-from cacao_accounting.audit_trail_service import log_cancel, log_submit, log_update
+from cacao_accounting.audit_trail_service import log_cancel, log_create_snapshot, log_submit, log_update
 
 from cacao_accounting.logistics import copy_logistics, logistics_values
 
@@ -947,9 +951,10 @@ def create_customer(
 ) -> Party:
     """Create a customer master record from explicit data.
 
-    The caller is responsible for authorization, transaction boundaries, cache
-    invalidation, and user-facing responses.
+    Authorization uses the current trusted actor; the caller controls the
+    transaction, cache invalidation, and user-facing responses.
     """
+    authorize_party_write("sales", "crear", _request_values(form, "company"), selected_company=selected_company)
     cliente = Party(
         code=str(ULID()),
         is_customer=True,
@@ -965,26 +970,40 @@ def create_customer(
     database.session.flush()
     cliente.code = generate_party_code(cliente.id, selected_company or form.get("company"), "customer")
     upsert_party_company_settings_rows(cliente.id, "customer", form)
+    log_create_snapshot(cliente, party_audit_snapshot(cliente))
     return cliente
 
 
 def update_customer(
     cliente: Party,
     form: Mapping[str, Any],
+    *,
+    partial: bool = False,
 ) -> Party:
     """Update an existing customer master record from explicit data.
 
-    The caller is responsible for authorization, transaction boundaries, cache
-    invalidation, and user-facing responses.
+    Authorization uses the current trusted actor; the caller controls the
+    transaction, cache invalidation, and user-facing responses.
     """
+    if not cliente.is_customer:
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+    company_values = form
+    update_companies = not partial or "company" in form
+    authorize_party_write("sales", "editar", _request_values(form, "company"), party=cliente, replace_companies=not partial)
+    before = party_audit_snapshot(cliente)
+    if partial:
+        form = partial_party_update_values(cliente, form)
     cliente.name = validated_party_name(form)
     cliente.comercial_name = form.get("comercial_name") or None
     cliente.tax_id = validated_party_tax_id(form, exclude_party_id=cliente.id)
     cliente.fiscal_name = form.get("fiscal_name")
     cliente.is_active = form.get("is_active") is not None
-    apply_party_group(cliente, form.get("party_group_id") or None, role="customer")
+    if not partial or "party_group_id" in company_values:
+        apply_party_group(cliente, form.get("party_group_id") or None, role="customer")
     apply_party_profile(cliente, form)
-    upsert_party_company_settings_rows(cliente.id, "customer", form)
+    if update_companies:
+        upsert_party_company_settings_rows(cliente.id, "customer", company_values, partial=partial)
+    log_update(cliente, before=before, after=party_audit_snapshot(cliente))
     return cliente
 
 

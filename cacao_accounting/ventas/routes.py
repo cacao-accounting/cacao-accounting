@@ -1123,6 +1123,9 @@ def ventas_cliente_nuevo():
             database.session.commit()
             invalidate_cache("smart-select-master-data")
             return redirect("/sales/customer/list")
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
             database.session.rollback()
             company_settings_rows = draft_party_company_settings_rows("customer", request.form)
@@ -1197,11 +1200,16 @@ def ventas_cliente_configuracion_compania(customer_id: str):
     # #1280: el POST procesa compañías presentes y elimina las omitidas;
     # ambas listas exigen permiso de edición por compañía antes de mutar.
     exigir_companias_tercero(registro.id, "sales", request.form.getlist("company"))
+    from cacao_accounting.party_master_service import save_party_company_settings
+
     try:
-        upsert_party_company_settings_rows(customer_id, "customer", request.form)
+        save_party_company_settings(customer_id, "customer", request.form)
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Configuración por compañía del cliente guardada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1246,6 +1254,9 @@ def ventas_cliente_editar(customer_id: str):
             invalidate_cache("smart-select-master-data")
             flash(_("Cliente actualizado correctamente."), "success")
             return redirect(url_for("ventas.ventas_cliente", customer_id=cliente.id))
+        except PermissionError:
+            database.session.rollback()
+            abort(403)
         except ValueError as exc:
             database.session.rollback()
             company_settings_rows = draft_party_company_settings_rows("customer", request.form)
@@ -1295,10 +1306,15 @@ def ventas_cliente_contacto_crear(customer_id: str):
     """Crea un contacto para un cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        create_party_contact(customer_id, request.form)
+        save_party_contact(customer_id, "sales", request.form)
         database.session.commit()
         flash(_("Contacto agregado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1312,10 +1328,15 @@ def ventas_cliente_contacto_editar(customer_id: str, link_id: str):
     """Edita un contacto de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_contact
+
     try:
-        update_party_contact(customer_id, link_id, request.form)
+        save_party_contact(customer_id, "sales", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Contacto actualizado correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1329,9 +1350,14 @@ def ventas_cliente_contacto_desactivar(customer_id: str, link_id: str):
     """Desactiva un contacto de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import deactivate_party_contact_authorized
+
     try:
-        deactivate_party_contact(customer_id, link_id)
+        deactivate_party_contact_authorized(customer_id, link_id, "sales")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -1346,10 +1372,15 @@ def ventas_cliente_direccion_crear(customer_id: str):
     """Crea una direccion para un cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        create_party_address(customer_id, request.form)
+        save_party_address(customer_id, "sales", request.form)
         database.session.commit()
         flash(_("Dirección agregada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1363,10 +1394,15 @@ def ventas_cliente_direccion_editar(customer_id: str, link_id: str):
     """Edita una direccion de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import save_party_address
+
     try:
-        update_party_address(customer_id, link_id, request.form)
+        save_party_address(customer_id, "sales", request.form, link_id=link_id)
         database.session.commit()
         flash(_("Dirección actualizada correctamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -1380,9 +1416,14 @@ def ventas_cliente_direccion_desactivar(customer_id: str, link_id: str):
     """Desactiva una direccion de cliente."""
     _party_or_404(customer_id, "customer")
     requiere_edicion_tercero(customer_id, "sales")
+    from cacao_accounting.party_master_service import deactivate_party_address_authorized
+
     try:
-        deactivate_party_address(customer_id, link_id)
+        deactivate_party_address_authorized(customer_id, link_id, "sales")
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError:
         database.session.rollback()
         abort(404)
@@ -3260,11 +3301,16 @@ def ventas_cliente_habilitar_proveedor(customer_id: str):
     # #1282: el rol concedido pertenece a Compras; la transición exige
     # edición del módulo destino, no solo del módulo de origen.
     requiere_edicion_tercero(customer_id, "purchases")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_supplier_role(customer_id, enable=True, user_id=current_user.id)
+        toggle_party_role(customer_id, "supplier", True, "purchases")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Cliente habilitado como proveedor exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")
@@ -3279,11 +3325,16 @@ def ventas_cliente_deshabilitar_proveedor(customer_id: str):
     # #1282: el rol concedido pertenece a Compras; la transición exige
     # edición del módulo destino, no solo del módulo de origen.
     requiere_edicion_tercero(customer_id, "purchases")
+    from cacao_accounting.party_master_service import toggle_party_role
+
     try:
-        toggle_party_supplier_role(customer_id, enable=False, user_id=current_user.id)
+        toggle_party_role(customer_id, "supplier", False, "purchases")
         database.session.commit()
         invalidate_cache("smart-select-master-data")
         flash(_("Rol de proveedor deshabilitado exitosamente."), "success")
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except PartyRoleToggleError as exc:
         database.session.rollback()
         flash(_(str(exc)), "danger")

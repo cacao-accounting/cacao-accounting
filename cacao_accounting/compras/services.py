@@ -74,7 +74,7 @@ from cacao_accounting.database import (
 
 from ulid import ULID
 
-from cacao_accounting.audit_trail_service import log_create, log_update
+from cacao_accounting.audit_trail_service import log_create, log_create_snapshot, log_update
 
 from cacao_accounting.contabilidad.posting import PostingError
 
@@ -138,12 +138,15 @@ from cacao_accounting.list_filters import apply_list_filters
 from cacao_accounting.party_management import (  # noqa: F401
     apply_party_group,
     apply_party_profile,
+    authorize_party_write,
     build_party_detail_context,
     create_party_address,
     create_party_contact,
     deactivate_party_address,
     deactivate_party_contact,
     generate_party_code,
+    partial_party_update_values,
+    party_audit_snapshot,
     toggle_party_customer_role,
     toggle_party_supplier_role as toggle_party_supplier_role,  # noqa: F401
     validated_party_name,
@@ -154,6 +157,7 @@ from cacao_accounting.party_management import (  # noqa: F401
 )
 
 from cacao_accounting.party_settings import (
+    _request_values,
     upsert_party_company_settings_rows,
 )
 
@@ -905,9 +909,10 @@ def create_supplier(
 ) -> Party:
     """Create a supplier master record from explicit data.
 
-    The caller is responsible for authorization, transaction boundaries, cache
-    invalidation, and user-facing responses.
+    Authorization uses the current trusted actor; the caller controls the
+    transaction, cache invalidation, and user-facing responses.
     """
+    authorize_party_write("purchases", "crear", _request_values(form, "company"), selected_company=selected_company)
     proveedor = Party(
         code=str(ULID()),
         is_supplier=True,
@@ -922,25 +927,41 @@ def create_supplier(
     database.session.flush()
     proveedor.code = generate_party_code(proveedor.id, selected_company, "supplier")
     upsert_party_company_settings_rows(proveedor.id, "supplier", form)
+    log_create_snapshot(proveedor, party_audit_snapshot(proveedor))
     return proveedor
 
 
 def update_supplier(
     proveedor: Party,
     form: Mapping[str, Any],
+    *,
+    partial: bool = False,
 ) -> Party:
     """Update an existing supplier master record from explicit data.
 
-    The caller is responsible for authorization, transaction boundaries, cache
-    invalidation, and user-facing responses.
+    Authorization uses the current trusted actor; the caller controls the
+    transaction, cache invalidation, and user-facing responses.
     """
+    if not proveedor.is_supplier:
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+    company_values = form
+    update_companies = not partial or "company" in form
+    authorize_party_write(
+        "purchases", "editar", _request_values(form, "company"), party=proveedor, replace_companies=not partial
+    )
+    before = party_audit_snapshot(proveedor)
+    if partial:
+        form = partial_party_update_values(proveedor, form)
     proveedor.name = validated_party_name(form)
     proveedor.comercial_name = form.get("comercial_name") or None
     proveedor.tax_id = validated_party_tax_id(form, exclude_party_id=proveedor.id)
     proveedor.is_active = form.get("is_active") is not None
-    apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
+    if not partial or "party_group_id" in company_values:
+        apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
     apply_party_profile(proveedor, form)
-    upsert_party_company_settings_rows(proveedor.id, "supplier", form)
+    if update_companies:
+        upsert_party_company_settings_rows(proveedor.id, "supplier", company_values, partial=partial)
+    log_update(proveedor, before=before, after=party_audit_snapshot(proveedor))
     return proveedor
 
 

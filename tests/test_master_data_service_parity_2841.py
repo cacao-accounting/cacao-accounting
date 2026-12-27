@@ -7,11 +7,22 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from cacao_accounting.compras.services import create_supplier, update_supplier
-from cacao_accounting.database import Party, database
+from cacao_accounting.database import Party, User, database
+from cacao_accounting.internal_control_service import audit_actor
 from cacao_accounting.ventas.services import create_customer, update_customer
+
+
+@pytest.fixture(autouse=True)
+def authenticated_actor(app):
+    """Ejecuta cada operación con una identidad real autorizada."""
+    with app.app_context():
+        user = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(str(user.id), user.name):
+            yield
 
 
 def test_create_supplier_service_without_http(app):
