@@ -155,6 +155,10 @@ def test_currency_service_requires_actor_and_rejects_invalid_values(app, admin_a
 
 def test_entity_service_create_edit_toggle_partial_and_audit(app, admin_actor):
     """Compañía: alta con configuración y accesos, edición parcial y activación."""
+    from cacao_accounting.runtime_mode import force_single_entity
+
+    if force_single_entity():
+        pytest.skip("La creación de una segunda compañía no aplica en modo escritorio.")
     code = f"E{_suffix()}"
     tax_id = f"T{_suffix()}"
     with app.app_context():
@@ -212,8 +216,16 @@ def test_entity_service_authorization_and_desktop_single_entity(app, admin_actor
         with audit_actor(*denied_actor), pytest.raises(PermissionError):
             masters.editar_entidad("cacao", {"nombre_comercial": "Sin permiso"}, partial=True)
         with audit_actor(*admin_actor):
-            with pytest.raises(ValueError, match="son incompletos"):
-                masters.nueva_entidad({"id": f"E{_suffix()}"}, catalogo_tipo="en_cero", idioma="es")
+            from cacao_accounting.runtime_mode import force_single_entity
+
+            if force_single_entity():
+                # En escritorio la guarda de una sola compañía se evalúa antes
+                # de la validación de datos incompletos.
+                with pytest.raises(ValueError, match="solo se permite una compa"):
+                    masters.nueva_entidad({"id": f"E{_suffix()}"}, catalogo_tipo="en_cero", idioma="es")
+            else:
+                with pytest.raises(ValueError, match="son incompletos"):
+                    masters.nueva_entidad({"id": f"E{_suffix()}"}, catalogo_tipo="en_cero", idioma="es")
             original = database.session.execute(database.select(Entity.id).filter_by(code="cacao")).scalar_one()
             updated = masters.predeterminar_entidad(original)
             database.session.commit()
@@ -281,8 +293,11 @@ def test_unit_service_create_edit_partial_hierarchy_and_rollback(app, admin_acto
                 )
             with pytest.raises(ValueError, match="código .* ya existe"):
                 masters.nueva_unidad({"id": parent_code, "nombre": "Duplicada", "entidad": "cacao"})
-            with pytest.raises(PermissionError):
-                masters.nueva_unidad({"id": f"UE{_suffix()}"[:10], "nombre": "Ajena", "entidad": "alpha"})
+            from cacao_accounting.runtime_mode import force_single_entity
+
+            if not force_single_entity():
+                with pytest.raises(PermissionError):
+                    masters.nueva_unidad({"id": f"UE{_suffix()}"[:10], "nombre": "Ajena", "entidad": "alpha"})
 
     response = authenticated_client("admin").post(
         "/accounting/unit/new",
@@ -803,16 +818,19 @@ def test_external_counter_service_create_edit_partial_mapping_and_audit(app, adm
             database.session.commit()
             assert toggled.is_active is False
             assert len(_audits("external_counter", counter.id, "updated")) == 2
-            with pytest.raises(PermissionError):
-                masters.external_counter_new(
-                    {
-                        "company": "alpha",
-                        "name": "Ajeno",
-                        "counter_type": "checkbook",
-                        "padding": 5,
-                        "is_active": True,
-                    }
-                )
+            from cacao_accounting.runtime_mode import force_single_entity
+
+            if not force_single_entity():
+                with pytest.raises(PermissionError):
+                    masters.external_counter_new(
+                        {
+                            "company": "alpha",
+                            "name": "Ajeno",
+                            "counter_type": "checkbook",
+                            "padding": 5,
+                            "is_active": True,
+                        }
+                    )
 
 
 def test_cash_flow_configuration_service_validates_scope_and_permissions(app, admin_actor, denied_actor):

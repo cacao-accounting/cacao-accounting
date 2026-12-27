@@ -679,9 +679,10 @@ def test_collection_rejects_invalid_bridge_account_without_posting(entorno_conta
     with app.app_context():
         admin = _admin()
         account = _bank_account()
+        other_entity_code = f"A{uuid4().hex[:7].upper()}"
         database.session.add(
             Entity(
-                code="alpha",
+                code=other_entity_code,
                 name="Alpha",
                 company_name=f"Alpha Company {uuid4().hex[:8]}",
                 tax_id=f"J-{uuid4().hex[:8]}",
@@ -691,7 +692,7 @@ def test_collection_rejects_invalid_bridge_account_without_posting(entorno_conta
         )
         database.session.flush()
         other_company_bridge = Accounts(
-            entity="alpha",
+            entity=other_entity_code,
             code=f"TARJ-{uuid4().hex[:8]}",
             name="Tarjetas Alpha",
             classification="asset",

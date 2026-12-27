@@ -173,6 +173,7 @@ def test_solicitud_aprobacion_mcp_marca_contexto_durante_request_approval(app, m
     document = SimpleNamespace(id="DOC-1", company="cacao", docstatus=0)
 
     monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
+    monkeypatch.setattr("cacao_accounting.runtime_mode.is_desktop_mode", lambda: False)
     with app.app_context():
         monkeypatch.setattr(mcp_flow, "current_user", user)
         monkeypatch.setattr(

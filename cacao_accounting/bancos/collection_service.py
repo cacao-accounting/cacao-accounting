@@ -166,8 +166,8 @@ def _reserve_idempotency(
         return None, None
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 128:
         raise CollectionError(_("La clave de idempotencia debe contener entre 1 y 128 caracteres."))
-    digest = hashlib.sha256(f"{actor_id}\0{company}\0{idempotency_key.strip()}".encode()).hexdigest()[:40]
-    config_key = f"bank_collection_idempotency_{digest}"
+    digest = hashlib.sha256(f"{actor_id}\0{company}\0{idempotency_key.strip()}".encode()).hexdigest()[:35]
+    config_key = f"bank_coll_idem_{digest}"
     stored = get_or_create_config_value(config_key, lambda: f"pending|{fingerprint}")
     if stored.startswith("created|"):
         parts = stored.split("|", 2)
