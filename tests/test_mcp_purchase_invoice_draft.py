@@ -19,6 +19,15 @@ from cacao_accounting.approval_engine import ApprovalEngine
 from cacao_accounting.database import AuditTrail, CacaoConfig, PurchaseInvoice, PurchaseReceipt, User, database
 
 
+@pytest.fixture(autouse=True)
+def _mcp_cloud_mode(request, monkeypatch):
+    """Ejecuta en modo Cloud las pruebas del boundary MCP, exclusivo de Cloud."""
+    if "app" in request.fixturenames:
+        monkeypatch.setitem(request.getfixturevalue("app").config, "MODO_ESCRITORIO", False)
+    if "entorno_contable_aislado" in request.fixturenames:
+        monkeypatch.setitem(request.getfixturevalue("entorno_contable_aislado").app.config, "MODO_ESCRITORIO", False)
+
+
 def test_mcp_linked_draft_uses_document_flow_and_is_audited(app, monkeypatch):
     from cacao_accounting.document_flow import mcp as mcp_flow
 

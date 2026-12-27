@@ -152,10 +152,13 @@ def test_dos_admins_preferencias_distintas_y_consentimiento_no_basta(entorno_con
         assert approval_policy.mcp_autoapproval_eligibility(reader, company) is False
 
 
-def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(app, authenticated_client, reference_users):
+def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(
+    app, authenticated_client, reference_users, monkeypatch
+):
     """El titular admin se otorga/revoca; un id ajeno se rechaza con 403 y audita el cambio."""
     from cacao_accounting.database import AuditTrail, User, database
 
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     admin_id = str(reference_users["admin"].id)
     reader_id = str(reference_users["reader"].id)
 
@@ -212,10 +215,11 @@ def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(app, authentic
         assert database.session.get(User, reader_id).mcp_autoapproval_consent is False
 
 
-def test_perfil_consentimiento_rechaza_usuario_no_admin(app, authenticated_client, reference_users):
+def test_perfil_consentimiento_rechaza_usuario_no_admin(app, authenticated_client, reference_users, monkeypatch):
     """Un usuario autenticado no administrador recibe 403 al gestionar el consentimiento."""
     from cacao_accounting.database import User, database
 
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
     reader_id = str(reference_users["reader"].id)
     with app.app_context():
         database.session.get(User, reader_id).mcp_autoapproval_consent = False
@@ -233,6 +237,7 @@ def test_mcp_boundary_rechaza_campos_de_canal_y_consentimiento(app, monkeypatch)
     from cacao_accounting.document_flow import mcp as mcp_flow
 
     with app.app_context():
+        monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
         monkeypatch.setattr(
             mcp_flow,
             "current_user",
@@ -273,6 +278,7 @@ def test_elegibilidad_denegada_en_modo_desktop(entorno_contable_aislado, monkeyp
 
         # En Cloud, con cuatro ojos expresamente desactivado y consentimiento, la
         # elegibilidad es viable: el punto de comparación para el gate de Desktop.
+        monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
         assert approval_policy.mcp_autoapproval_eligibility(admin, company) is True
 
         # El mismo actor y configuración, en modo Desktop, se deniega.
