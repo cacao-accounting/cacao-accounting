@@ -142,13 +142,14 @@ def test_party_contacts_and_addresses_service_crud_and_audit(app):
             )
             database.session.commit()
             contact_id = contact.id
+            contact_link = database.session.execute(
+                database.select(PartyContact.id).filter_by(party_id=party_id, contact_id=contact_id)
+            ).scalar_one()
             save_party_contact(
                 party_id,
                 "purchases",
                 {"first_name": "Ana María", "email": "ana@example.com"},
-                link_id=database.session.execute(
-                    database.select(PartyContact.id).filter_by(party_id=party_id, contact_id=contact_id)
-                ).scalar_one(),
+                link_id=contact_link,
                 company="cacao",
             )
             database.session.commit()
@@ -169,16 +170,31 @@ def test_party_contacts_and_addresses_service_crud_and_audit(app):
                 link_id=address_link_id,
             )
             database.session.commit()
-            contact_link = database.session.execute(
-                database.select(PartyContact.id).filter_by(party_id=party_id, contact_id=contact_id)
-            ).scalar_one()
+            save_party_contact(
+                party_id,
+                "purchases",
+                {"phone": "555-0100"},
+                link_id=contact_link,
+                company="cacao",
+                partial=True,
+            )
+            save_party_address(
+                party_id,
+                "purchases",
+                {"city": "Granada"},
+                link_id=address_link_id,
+                partial=True,
+            )
+            database.session.commit()
             deactivate_party_contact_authorized(party_id, contact_link, "purchases")
             deactivate_party_address_authorized(party_id, address_link_id, "purchases")
             database.session.commit()
         saved_contact = database.session.get(Contact, contact_id)
         saved_address = database.session.get(Address, address_id)
         assert saved_contact is not None and saved_contact.first_name == "Ana María"
+        assert saved_contact.phone == "555-0100"
         assert saved_address is not None and saved_address.address_line1 == "Calle 2"
+        assert saved_address.city == "Granada"
         assert database.session.execute(database.select(PartyContact).filter_by(party_id=party_id)).first() is None
         assert database.session.execute(database.select(PartyAddress).filter_by(party_id=party_id)).first() is None
         contact_events = (
@@ -204,6 +220,8 @@ def test_party_role_toggle_service_requires_permission_and_audits(app):
         with audit_actor(str(denied.id), denied.name), pytest.raises(PermissionError):
             toggle_party_role(party_id, "customer", True, "sales")
         with _actor_context():
+            with pytest.raises(PermissionError):
+                toggle_party_role(party_id, "customer", True, "purchases")
             toggle_party_role(party_id, "customer", True, "sales")
             database.session.commit()
         saved = database.session.get(Party, party_id)

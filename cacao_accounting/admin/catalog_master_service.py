@@ -149,16 +149,80 @@ def create_tax_template_item(template_id: str, values: Mapping[str, Any]) -> Tax
     return item
 
 
-def save_tax_rule(values: Mapping[str, Any], *, rule: Any | None = None) -> Any:
+_TAX_RULE_BOOLEAN_FIELDS = (
+    "affects_inventory",
+    "affects_cost",
+    "affects_document_total",
+    "affects_settlement",
+    "participates_in_next_base",
+    "is_active",
+)
+
+
+def _tax_rule_payload(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Normaliza booleanos explícitos del API a la convención de checkbox."""
+    payload = dict(values)
+    for field in _TAX_RULE_BOOLEAN_FIELDS:
+        if field in payload and isinstance(payload[field], bool):
+            if payload[field]:
+                payload[field] = "on"
+            else:
+                payload.pop(field)
+    return payload
+
+
+def _tax_rule_current_values(rule: Any) -> dict[str, Any]:
+    """Reconstruye los valores editables actuales para una edición parcial."""
+    fields = (
+        "name",
+        "concept",
+        "company",
+        "account_id",
+        "currency",
+        "applies_to",
+        "level",
+        "merge_strategy",
+        "tax_type",
+        "calculation_method",
+        "base_mode",
+        "accounting_treatment",
+        "recognition_event",
+        "rate",
+        "amount",
+        "include_concepts",
+        "exclude_concepts",
+        "allowed_item_categories",
+        "sequence",
+        "allocation_method",
+        "country",
+        "valid_from",
+        "valid_to",
+    )
+    payload = {field: getattr(rule, field) for field in fields}
+    for field in ("valid_from", "valid_to"):
+        value = payload[field]
+        payload[field] = value.isoformat() if value is not None else None
+    for field in _TAX_RULE_BOOLEAN_FIELDS:
+        if bool(getattr(rule, field)):
+            payload[field] = "on"
+    return payload
+
+
+def save_tax_rule(values: Mapping[str, Any], *, rule: Any | None = None, partial: bool = False) -> Any:
     """Crea o actualiza una regla fiscal con autorización y auditoría."""
     _require_admin_master()
     before = _snapshot(rule) if rule is not None else None
+    payload = _tax_rule_payload(values)
     if rule is None:
-        result = _create_tax_rule(values)
+        result = _create_tax_rule(payload)
         database.session.flush()
         log_create(result)
         return result
-    result = _update_tax_rule(rule, values)
+    if partial:
+        merged = _tax_rule_current_values(rule)
+        merged.update(payload)
+        payload = merged
+    result = _update_tax_rule(rule, payload)
     database.session.flush()
     log_update(result, before=before, after=_snapshot(result))
     return result

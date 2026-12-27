@@ -53,6 +53,14 @@ def _authorize_party_edit(module: str, party: Party, *, replace_companies: bool 
     authorize_party_write(module, "editar", [], party=party, replace_companies=replace_companies)
 
 
+def _address_values(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Normaliza ``is_primary`` booleano del API a la convención del formulario."""
+    payload = dict(values)
+    if "is_primary" in payload and isinstance(payload["is_primary"], bool):
+        payload["is_primary"] = "on" if payload["is_primary"] else None
+    return payload
+
+
 def save_party_company_settings(
     party_id: str,
     role: str,
@@ -91,6 +99,7 @@ def save_party_contact(
     *,
     link_id: str | None = None,
     company: str | None = None,
+    partial: bool = False,
 ) -> Contact:
     """Crea o edita un contacto de tercero con autorización y auditoría."""
     party = _party_for_module(party_id, module)
@@ -105,7 +114,13 @@ def save_party_contact(
     link = _party_contact_link(party_id, link_id)
     existing_contact = database.session.get(Contact, link.contact_id)
     before = _snapshot(existing_contact) if existing_contact is not None else None
-    updated = update_party_contact(party_id, link_id, values, company)
+    payload: Mapping[str, Any] = values
+    if partial and existing_contact is not None:
+        merged = {field: getattr(existing_contact, field) for field in ("first_name", "last_name", "email", "phone", "mobile")}
+        merged["role"] = link.role
+        merged.update(values)
+        payload = merged
+    updated = update_party_contact(party_id, link_id, payload, company)
     database.session.flush()
     if before is not None:
         log_update(updated, before=before, after=_snapshot(updated))
@@ -133,12 +148,14 @@ def save_party_address(
     values: Mapping[str, Any],
     *,
     link_id: str | None = None,
+    partial: bool = False,
 ) -> Address:
     """Crea o edita una dirección de tercero con autorización y auditoría."""
     party = _party_for_module(party_id, module)
     _authorize_party_edit(module, party)
+    normalized = _address_values(values)
     if link_id is None:
-        address = create_party_address(party_id, values)
+        address = create_party_address(party_id, normalized)
         database.session.flush()
         log_create(address)
         return address
@@ -147,7 +164,17 @@ def save_party_address(
     link = _party_address_link(party_id, link_id)
     existing_address = database.session.get(Address, link.address_id)
     before = _snapshot(existing_address) if existing_address is not None else None
-    updated = update_party_address(party_id, link_id, values)
+    payload: Mapping[str, Any] = normalized
+    if partial and existing_address is not None:
+        merged = {
+            field: getattr(existing_address, field)
+            for field in ("address_line1", "address_line2", "city", "state", "country", "postal_code")
+        }
+        merged["address_type"] = link.address_type
+        merged["is_primary"] = "on" if link.is_primary else None
+        merged.update(normalized)
+        payload = merged
+    updated = update_party_address(party_id, link_id, payload)
     database.session.flush()
     if before is not None:
         log_update(updated, before=before, after=_snapshot(updated))
@@ -173,6 +200,8 @@ def toggle_party_role(party_id: str, role: str, enable: bool, module: str) -> Pa
     """Habilita o deshabilita un rol de tercero usando identidad y permisos reales."""
     if role not in _ROLE_MODULES:
         raise ValueError(_("El rol debe ser 'customer' o 'supplier'."))
+    if _ROLE_MODULES[role] != module:
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
     party = _party_for_module(party_id, module)
     _authorize_party_edit(module, party)
     actor_id, _actor_name = current_audit_actor()

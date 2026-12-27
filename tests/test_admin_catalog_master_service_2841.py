@@ -226,11 +226,14 @@ def test_tax_rule_service_requires_auth_and_audits_create_update_deactivate(app)
             rule_id = rule.id
             catalog.save_tax_rule({**values, "rate": "10"}, rule=rule)
             database.session.commit()
+            catalog.save_tax_rule({"rate": "12"}, rule=rule, partial=True)
+            database.session.commit()
             catalog.deactivate_tax_rule_authorized(rule)
             database.session.commit()
         saved = database.session.get(TaxRule, rule_id)
         assert saved is not None
-        assert saved.rate == Decimal("10")
+        assert saved.rate == Decimal("12")
+        assert saved.concept == "iva"
         assert saved.is_active is False
         actions = (
             database.session.execute(
@@ -241,7 +244,7 @@ def test_tax_rule_service_requires_auth_and_audits_create_update_deactivate(app)
             .scalars()
             .all()
         )
-        assert actions == ["created", "updated", "updated"]
+        assert actions == ["created", "updated", "updated", "updated"]
 
 
 def test_ledger_mapping_service_is_headless_audited_and_transactional(app):
