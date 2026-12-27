@@ -411,3 +411,64 @@ def test_item_price_service_rejects_anonymous_version_conflicts_and_duplicates(a
         saved = database.session.get(ItemPrice, created.id)
         assert saved is not None
         assert saved.price == Decimal("10.00000000")
+
+
+def test_catalog_service_extra_reference_and_authorization_validations(app):
+    """Cubre referencias opcionales, errores de autorización y búsquedas inexistentes."""
+    suffix = uuid4().hex[:8]
+    with app.app_context():
+        account = Accounts(
+            entity="cacao", code=f"TAX-{suffix}", name="Impuesto", account_type="tax", active=True, enabled=True
+        )
+        database.session.add(account)
+        database.session.commit()
+        with _actor_context():
+            tax = catalog.create_tax(
+                {
+                    "name": f"IVA con cuenta {suffix}",
+                    "rate": "15",
+                    "tax_type": "percentage",
+                    "applies_to": "both",
+                    "account_id": str(account.id),
+                    "is_active": "on",
+                    "is_charge": "on",
+                    "is_capitalizable": "on",
+                }
+            )
+            assert tax.account_id == account.id
+            assert tax.is_charge is True
+            assert tax.is_capitalizable is True
+            with pytest.raises(ValueError, match="compa..a"):
+                catalog.create_tax_template({"name": "Mala", "company": "NOEXISTE", "template_type": "selling"})
+            with pytest.raises(ValueError, match="moneda"):
+                catalog.create_tax_template({"name": "Mala", "company": "", "currency": "ZZZ", "template_type": "selling"})
+            template = catalog.create_tax_template(
+                {"name": f"Plantilla {suffix}", "company": "cacao", "template_type": "selling", "is_active": True}
+            )
+            database.session.commit()
+            with pytest.raises(LookupError):
+                catalog.create_tax_template_item("missing-template", {"sequence": "10", "tax_id": tax.id})
+            inactive = catalog.create_tax(
+                {"name": f"IVA inactivo {suffix}", "rate": "10", "tax_type": "percentage", "applies_to": "both"}
+            )
+            with pytest.raises(ValueError, match="impuesto activo"):
+                catalog.create_tax_template_item(template.id, {"sequence": "10", "tax_id": inactive.id})
+            with pytest.raises(ValueError, match="base de c.lculo"):
+                catalog.create_tax_template_item(
+                    template.id, {"sequence": "10", "tax_id": tax.id, "calculation_base": "inventada"}
+                )
+            with pytest.raises(LookupError):
+                catalog.deactivate_ledger_mapping_rule_authorized("missing-rule")
+        with audit_actor(None, "sin identidad"):
+            with pytest.raises(PermissionError):
+                catalog.create_tax({"name": "Sin actor", "rate": "1", "tax_type": "percentage"})
+            with pytest.raises(PermissionError):
+                catalog.create_tax_template({"name": "Sin actor", "template_type": "selling"})
+            with pytest.raises(PermissionError):
+                catalog.create_tax_template_item("missing", {})
+            with pytest.raises(PermissionError):
+                catalog.deactivate_tax_rule_authorized(object())
+            with pytest.raises(PermissionError):
+                catalog.save_ledger_mapping_rule({})
+            with pytest.raises(PermissionError):
+                catalog.deactivate_ledger_mapping_rule_authorized("missing")

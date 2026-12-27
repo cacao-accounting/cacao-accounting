@@ -231,3 +231,24 @@ def test_party_role_toggle_service_requires_permission_and_audits(app):
         ).scalar_one()
         assert event.actor_user_id is not None
         assert "is_customer" in (event.changes_json or "")
+
+
+def test_party_master_service_rejects_invalid_role_module_and_missing_records(app):
+    """Los servicios de terceros fallan cerrado ante roles, módulos o IDs inválidos."""
+    with app.app_context():
+        party = _party("supplier")
+        with _actor_context():
+            with pytest.raises(ValueError):
+                save_party_company_settings(party.id, "other", {})
+            with pytest.raises(LookupError):
+                save_party_company_settings("missing-party", "supplier", {})
+            with pytest.raises(LookupError):
+                save_party_company_settings(party.id, "customer", {})
+            with pytest.raises(ValueError):
+                save_party_contact(party.id, "other", {"first_name": "X"})
+            with pytest.raises(LookupError):
+                save_party_contact("missing-party", "purchases", {"first_name": "X"})
+            with pytest.raises(ValueError):
+                toggle_party_role(party.id, "other", True, "purchases")
+            with pytest.raises(PermissionError):
+                toggle_party_role(party.id, "customer", True, "purchases")
