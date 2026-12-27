@@ -12,7 +12,11 @@ cobros fuera de una petición HTTP. También se reexporta desde
 
 `create_customer_collection` recibe compañía, actor, una `BankAccount` activa y
 autorizada (`bank` o `cash`), moneda, importe, referencia y la factura de venta
-aplicada. Valida la factura aprobada de la compañía y su cliente, bloquea la
+aplicada. Opcionalmente acepta `destination_account_id` para una cuenta contable
+explícita validada (por ejemplo el puente de tarjetas del POS) y
+`mode_of_payment_code` para conservar el código del medio POS en el documento,
+manteniendo siempre la identidad de la `BankAccount` para validaciones y
+posting. Valida la factura aprobada de la compañía y su cliente, bloquea la
 cuenta y la factura con `FOR UPDATE`, y delega en las mismas validaciones,
 numeración, creación de `PaymentReference`/`DocumentRelation`, huella fiscal,
 auditoría (`log_create`/`log_submit`) y posting (`submit_document`) de Bancos.
@@ -38,8 +42,9 @@ reserva de idempotencia se confirman o revierten juntos.
 
 - `idempotency_key` opcional se reserva con un upsert atómico en
   `CacaoConfig` (clave derivada de actor, compañía y clave; huella SHA-256 del
-  payload normalizado). Un reintento con la misma clave y huella devuelve el
-  pago existente; una huella distinta produce `CollectionConflictError`.
+  payload normalizado, incluidas la cuenta de destino y el código de medio
+  explícitos). Un reintento con la misma clave y huella devuelve el pago
+  existente; una huella distinta produce `CollectionConflictError`.
 - Si el llamador revierte, la reserva se revierte con el pago y el reintento
   posterior puede ejecutarse.
 - Las facturas y cuentas se bloquean con `SELECT ... FOR UPDATE` en PostgreSQL

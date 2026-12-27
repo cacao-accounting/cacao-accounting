@@ -31787,3 +31787,9 @@ msgstr "The invoice to collect has no customer."
 
 msgid "Debe indicar la factura a cobrar."
 msgstr "You must specify the invoice to collect."
+
+msgid "La cuenta contable de destino no es válida para la compañía."
+msgstr "The destination accounting account is not valid for the company."
+
+msgid "El medio de pago seleccionado no es válido."
+msgstr "The selected payment method is not valid."

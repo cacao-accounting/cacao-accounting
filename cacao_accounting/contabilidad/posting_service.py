@@ -1992,43 +1992,42 @@ def _validate_payment_bank_account_ownership(company: str, document: PaymentEntr
             raise PostingError(_("La cuenta bancaria debe pertenecer a la compañía del pago."))
 
 
-def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
-    """Revalidate the selected cash/bank account and its GL before payment posting."""
-    payment_type = str(document.payment_type or "").lower()
-    if payment_type not in {"pay", "receive"}:
-        return
-    currency = str(document.currency or "")
-    mode_of_payment = str(document.mode_of_payment or "").strip().lower()
-    expected_kind = "cash" if mode_of_payment == "cash" else "bank"
-    expected_gl_type = "cash" if expected_kind == "cash" else "bank"
+def _expected_payment_account_kind(mode_of_payment: str) -> str | None:
+    """Resuelve el tipo esperado de cuenta según el modo de pago."""
+    match mode_of_payment:
+        case "cash":
+            return "cash"
+        case "check" | "transfer":
+            return "bank"
+        case _:
+            return None
 
-    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
-    if bank_account is not None:
-        bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
-        account_kind = str(getattr(bank_account, "account_kind", "bank") or "bank").strip().lower()
-        if (
-            not bank_account.is_active
-            or bank_account.company != company
-            or account_kind != expected_kind
-            or not bank_account.currency
-            or bank_account.currency != currency
-            or bank_gl is None
-            or bank_gl.entity != company
-            or bank_gl.account_type != expected_gl_type
-            or not bank_gl.active
-            or not bank_gl.enabled
-            or bank_gl.group
-            or not bank_gl.currency
-            or bank_gl.currency != currency
-        ):
-            raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
-        return
 
-    # Los documentos generados por el motor documental pueden llegar con la
-    # pata GL ya resuelta (cuenta bancaria predeterminada) sin dimensión de
-    # cuenta. Se revalida la cuenta y se exige moneda explícita, sin inferirla.
-    account_id = _resolve_bank_gl_account_id(document, payment_type == "receive")
-    account = database.session.get(Accounts, account_id) if account_id else None
+def _validate_bank_account_treasury(company: str, currency: str, bank_account: BankAccount, expected_kind: str | None) -> None:
+    """Revalidate a bank/cash account dimension and its linked GL account."""
+    bank_gl = database.session.get(Accounts, bank_account.gl_account_id) if bank_account.gl_account_id else None
+    account_kind = str(getattr(bank_account, "account_kind", "bank") or "bank").strip().lower()
+    expected_gl_type = "cash" if (expected_kind or account_kind) == "cash" else "bank"
+    if (
+        not bank_account.is_active
+        or bank_account.company != company
+        or (expected_kind is not None and account_kind != expected_kind)
+        or not bank_account.currency
+        or bank_account.currency != currency
+        or bank_gl is None
+        or bank_gl.entity != company
+        or bank_gl.account_type != expected_gl_type
+        or not bank_gl.active
+        or not bank_gl.enabled
+        or bank_gl.group
+        or not bank_gl.currency
+        or bank_gl.currency != currency
+    ):
+        raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
+
+
+def _validate_gl_account_treasury(company: str, currency: str, account: Accounts | None, expected_gl_type: str) -> None:
+    """Revalidate an explicit bank/cash GL leg resolved for a document."""
     if (
         account is None
         or account.entity != company
@@ -2040,6 +2039,29 @@ def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> 
         or account.currency != currency
     ):
         raise PostingError(_("La cuenta seleccionada del pago ya no es válida para la compañía y moneda."))
+
+
+def _validate_payment_treasury_account(company: str, document: PaymentEntry) -> None:
+    """Revalidate the selected cash/bank account and its GL before payment posting."""
+    payment_type = str(document.payment_type or "").lower()
+    if payment_type not in {"pay", "receive"}:
+        return
+    currency = str(document.currency or "")
+    mode_of_payment = str(document.mode_of_payment or "").strip().lower()
+    expected_kind = _expected_payment_account_kind(mode_of_payment)
+    expected_gl_type = "cash" if expected_kind == "cash" else "bank"
+
+    bank_account = database.session.get(BankAccount, document.bank_account_id) if document.bank_account_id else None
+    if bank_account is not None:
+        _validate_bank_account_treasury(company, currency, bank_account, expected_kind)
+        return
+
+    # Los documentos generados por el motor documental pueden llegar con la
+    # pata GL ya resuelta (cuenta bancaria predeterminada) sin dimensión de
+    # cuenta. Se revalida la cuenta y se exige moneda explícita, sin inferirla.
+    account_id = _resolve_bank_gl_account_id(document, payment_type == "receive")
+    account = database.session.get(Accounts, account_id) if account_id else None
+    _validate_gl_account_treasury(company, currency, account, expected_gl_type)
 
 
 def _stock_item_for(line: Any) -> Item:

@@ -26,6 +26,7 @@ from cacao_accounting.database import (
     AuditTrail,
     BankAccount,
     DocumentRelation,
+    Entity,
     ExchangeRate,
     GLEntry,
     Item,
@@ -91,6 +92,57 @@ def _cash_account(company: str = "cacao", *, currency: str = "NIO") -> BankAccou
     database.session.add(bank_account)
     database.session.commit()
     return bank_account
+
+
+def _bank_account(company: str = "cacao") -> BankAccount:
+    """Crea una cuenta bancaria activa con su cuenta GL de tipo banco."""
+    suffix = uuid4().hex[:8]
+    gl_account = database.session.execute(select(Accounts).filter_by(entity=company, code="1102")).scalar_one_or_none()
+    if gl_account is None:
+        gl_account = Accounts(
+            entity=company,
+            code=f"1102-{suffix}",
+            name=f"Banco {suffix}",
+            classification="asset",
+            account_type="bank",
+            currency="NIO",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(gl_account)
+        database.session.flush()
+    bank_account = BankAccount(
+        company=company,
+        account_kind="bank",
+        account_name=f"Cuenta POS {suffix}",
+        account_no=f"BANK-{suffix}",
+        currency="NIO",
+        gl_account_id=gl_account.id,
+        is_active=True,
+    )
+    database.session.add(bank_account)
+    database.session.commit()
+    return bank_account
+
+
+def _bridge_account(company: str = "cacao") -> Accounts:
+    """Crea una cuenta puente de tarjetas activa y hoja."""
+    suffix = uuid4().hex[:8]
+    account = Accounts(
+        entity=company,
+        code=f"TARJ-{suffix}",
+        name=f"Tarjetas por liquidar {suffix}",
+        classification="asset",
+        account_type="asset",
+        currency="NIO",
+        active=True,
+        enabled=True,
+        group=False,
+    )
+    database.session.add(account)
+    database.session.commit()
+    return account
 
 
 def _posted_invoice(
@@ -449,7 +501,7 @@ def test_collection_idempotency_reuses_payment_and_rejects_changed_payload(entor
 
 
 def test_collection_validates_active_authorized_account_and_invoice(entorno_contable_aislado_o_postgresql):
-    """Rechaza cuenta inactiva, ajena, moneda incompatible y factura inv?lida."""
+    """Rechaza cuenta inactiva, ajena, moneda incompatible y factura inválida."""
     env = entorno_contable_aislado_o_postgresql
     app = env.app
     with app.app_context():
@@ -529,6 +581,141 @@ def test_collection_validates_active_authorized_account_and_invoice(entorno_cont
                 invoice_id=str(draft.id),
                 posting_date=FECHA,
             )
+        assert (
+            database.session.execute(
+                select(func.count(PaymentEntry.id)).where(PaymentEntry.payment_type == "receive")
+            ).scalar_one()
+            == 0
+        )
+
+
+def test_collection_supports_explicit_bridge_account_and_payment_code(entorno_contable_aislado_o_postgresql):
+    """Un cobro POS de tarjeta conserva la cuenta Banco/Efectivo y debita el puente explícito."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _bank_account()
+        bridge = _bridge_account()
+        invoice = _posted_invoice(total="50")
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(admin.id),
+            bank_account_id=str(account.id),
+            currency="NIO",
+            amount="50",
+            invoice_id=str(invoice.id),
+            posting_date=FECHA,
+            mode_of_payment_code="card_terminal",
+            destination_account_id=str(bridge.id),
+            reference_no="AUTH-55",
+            idempotency_key="pos-card-1",
+        )
+        database.session.commit()
+        payment_id = payment.id
+        account_id = account.id
+        bridge_id = bridge.id
+        invoice_id = invoice.id
+    with app.app_context():
+        saved = database.session.get(PaymentEntry, payment_id)
+        assert saved is not None
+        assert saved.docstatus == 1
+        assert saved.bank_account_id == account_id
+        assert saved.paid_to_account_id == bridge_id
+        assert saved.mode_of_payment == "card_terminal"
+        assert compute_outstanding_amount(database.session.get(SalesInvoice, invoice_id)) == Decimal("0")
+        bridge_rows = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_entry",
+                    GLEntry.voucher_id == payment_id,
+                    GLEntry.account_id == bridge_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert bridge_rows
+        assert all(row.debit == Decimal("50") and row.credit == Decimal("0") for row in bridge_rows)
+        reconcile_arap_to_gl(company="cacao", party_type="customer", party_id=saved.party_id, as_of_date=FECHA)
+
+
+def test_collection_idempotency_conflicts_with_changed_bridge_options(entorno_contable_aislado_o_postgresql):
+    """La misma clave con otra cuenta puente o medio de pago es un conflicto."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _bank_account()
+        bridge = _bridge_account()
+        other_bridge = _bridge_account()
+        invoice = _posted_invoice(total="40")
+        kwargs = {
+            "company": "cacao",
+            "actor_id": str(admin.id),
+            "bank_account_id": str(account.id),
+            "currency": "NIO",
+            "amount": "40",
+            "invoice_id": str(invoice.id),
+            "posting_date": FECHA,
+            "destination_account_id": str(bridge.id),
+            "mode_of_payment_code": "card_terminal",
+            "idempotency_key": "pos-card-idem",
+        }
+        first = create_customer_collection(**kwargs)
+        database.session.commit()
+        with pytest.raises(CollectionConflictError):
+            create_customer_collection(**{**kwargs, "destination_account_id": str(other_bridge.id)})
+        with pytest.raises(CollectionConflictError):
+            create_customer_collection(**{**kwargs, "mode_of_payment_code": "card_other"})
+        database.session.rollback()
+        assert database.session.get(PaymentEntry, first.id) is not None
+
+
+def test_collection_rejects_invalid_bridge_account_without_posting(entorno_contable_aislado_o_postgresql):
+    """Una cuenta puente de otra compañía se rechaza antes de contabilizar el cobro."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _bank_account()
+        database.session.add(
+            Entity(
+                code="alpha",
+                name="Alpha",
+                company_name=f"Alpha Company {uuid4().hex[:8]}",
+                tax_id=f"J-{uuid4().hex[:8]}",
+                currency="NIO",
+                enabled=True,
+            )
+        )
+        database.session.flush()
+        other_company_bridge = Accounts(
+            entity="alpha",
+            code=f"TARJ-{uuid4().hex[:8]}",
+            name="Tarjetas Alpha",
+            classification="asset",
+            account_type="asset",
+            currency="NIO",
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(other_company_bridge)
+        database.session.commit()
+        invoice = _posted_invoice(total="25")
+        with pytest.raises(ValueError, match="cuenta contable de destino"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id=str(account.id),
+                currency="NIO",
+                amount="25",
+                invoice_id=str(invoice.id),
+                posting_date=FECHA,
+                destination_account_id=str(other_company_bridge.id),
+            )
+        database.session.rollback()
         assert (
             database.session.execute(
                 select(func.count(PaymentEntry.id)).where(PaymentEntry.payment_type == "receive")

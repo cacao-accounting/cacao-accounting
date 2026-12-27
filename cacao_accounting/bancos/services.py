@@ -6258,8 +6258,10 @@ def create_payment(
     authorization: str = "cash",
     post: bool = False,
     idempotency_key: str | None = None,
+    destination_account_id: str | None = None,
+    mode_of_payment_code: str | None = None,
 ):
-    """Publica el servicio de creaci?n de pagos sin dependencia HTTP."""
+    """Publica el servicio de creación de pagos sin dependencia HTTP."""
     from cacao_accounting.bancos.collection_service import create_payment as _create_payment
 
     return _create_payment(
@@ -6269,6 +6271,8 @@ def create_payment(
         authorization=authorization,
         post=post,
         idempotency_key=idempotency_key,
+        destination_account_id=destination_account_id,
+        mode_of_payment_code=mode_of_payment_code,
     )
 
 
@@ -6303,6 +6307,8 @@ def create_customer_collection(
     external_reference: str | None = None,
     posting_date=None,
     mode_of_payment: str | None = None,
+    mode_of_payment_code: str | None = None,
+    destination_account_id: str | None = None,
     remarks: str | None = None,
     actor_name: str | None = None,
     authorization: str = "cash",
@@ -6324,6 +6330,8 @@ def create_customer_collection(
         external_reference=external_reference,
         posting_date=posting_date,
         mode_of_payment=mode_of_payment,
+        mode_of_payment_code=mode_of_payment_code,
+        destination_account_id=destination_account_id,
         remarks=remarks,
         actor_name=actor_name,
         authorization=authorization,

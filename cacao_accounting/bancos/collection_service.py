@@ -132,10 +132,21 @@ def _authorize_collection(
         raise CollectionAuthorizationError(_("No se encuentra autorizado para ejecutar esta acción."))
 
 
-def _payload_fingerprint(payload: Mapping[str, Any], *, post: bool) -> str:
-    """Huella estable del contenido normalizado del cobro."""
+def _payload_fingerprint(
+    payload: Mapping[str, Any],
+    *,
+    post: bool,
+    destination_account_id: str | None = None,
+    mode_of_payment_code: str | None = None,
+) -> str:
+    """Huella estable del contenido normalizado y las opciones explícitas del cobro."""
     canonical = json.dumps(
-        {"payload": payload, "post": bool(post)},
+        {
+            "payload": payload,
+            "post": bool(post),
+            "destination_account_id": destination_account_id,
+            "mode_of_payment_code": mode_of_payment_code,
+        },
         sort_keys=True,
         separators=(",", ":"),
         default=str,
@@ -212,6 +223,27 @@ def _finalize_payment(
     log_create(payment)
 
 
+def _override_destination_account(payment: PaymentEntry, account_id: str | None) -> None:
+    """Aplicar una cuenta contable explícita de destino/puente validada."""
+    if not account_id:
+        return
+    from cacao_accounting.database import Accounts
+
+    account = database.session.get(Accounts, str(account_id))
+    if (
+        account is None
+        or str(account.entity or "") != str(payment.company or "")
+        or not account.active
+        or not account.enabled
+        or account.group
+    ):
+        raise CollectionError(_("La cuenta contable de destino no es válida para la compañía."))
+    if payment.payment_type == "pay":
+        payment.paid_from_account_id = str(account.id)
+    elif payment.payment_type == "receive":
+        payment.paid_to_account_id = str(account.id)
+
+
 def create_payment(
     payload: Mapping[str, Any],
     *,
@@ -220,6 +252,8 @@ def create_payment(
     authorization: str = "cash",
     post: bool = False,
     idempotency_key: str | None = None,
+    destination_account_id: str | None = None,
+    mode_of_payment_code: str | None = None,
 ) -> PaymentEntry:
     """Crea un pago de Bancos sin confirmar la transacción del llamador.
 
@@ -227,7 +261,9 @@ def create_payment(
     permite la autorización POS explícita (módulo ``pos`` con creación y acceso
     a la compañía en Ventas) sin conceder roles generales de Bancos. Con
     ``post=True`` el pago se contabiliza mediante ``submit_document`` dentro de
-    la misma transacción.
+    la misma transacción. ``destination_account_id`` permite una cuenta
+    contable explícita validada (por ejemplo el puente de tarjetas del POS) y
+    ``mode_of_payment_code`` conserva el código de medio POS en el documento.
     """
     from werkzeug.exceptions import HTTPException
 
@@ -241,7 +277,12 @@ def create_payment(
         raise CollectionError(_("La compañía es obligatoria."))
     actor, resolved_actor_name = _load_actor(actor_id, actor_name)
     _authorize_collection(company, actor, authorization=authorization, post=post)
-    fingerprint = _payload_fingerprint(data, post=post)
+    fingerprint = _payload_fingerprint(
+        data,
+        post=post,
+        destination_account_id=str(destination_account_id or "").strip() or None,
+        mode_of_payment_code=str(mode_of_payment_code or "").strip() or None,
+    )
     config_key, existing = _reserve_idempotency(
         company=company,
         actor_id=str(actor.id),
@@ -254,6 +295,12 @@ def create_payment(
         try:
             payment, amount, mode_of_payment = _build_payment_from_payload(data)
             payment.payment_type = payment.payment_type or data.get("payment_type") or "pay"
+            _override_destination_account(payment, destination_account_id)
+            if mode_of_payment_code:
+                code = str(mode_of_payment_code).strip()
+                if not code or len(code) > 50:
+                    raise CollectionError(_("El medio de pago seleccionado no es válido."))
+                payment.mode_of_payment = code
             entity_type = _payment_type_to_entity_type(payment.payment_type)
             naming_series_id, external_counter_id = _resolve_payment_numbering(data, payment, mode_of_payment)
             assign_document_identifier(
@@ -350,7 +397,7 @@ def _load_collection_invoice(company: str, invoice_id: str) -> SalesInvoice:
     if invoice is None:
         raise CollectionError(_("La factura a cobrar no existe."))
     if str(invoice.company or "") != company:
-        raise CollectionError(_("La factura a cobrar no pertenece a la compa??a del cobro."))
+        raise CollectionError(_("La factura a cobrar no pertenece a la compañía del cobro."))
     if invoice.docstatus != 1:
         raise CollectionError(_("El documento referenciado debe estar aprobado."))
     document_type = str(getattr(invoice, "document_type", "") or "sales_invoice").strip().lower()
@@ -362,29 +409,29 @@ def _load_collection_invoice(company: str, invoice_id: str) -> SalesInvoice:
 
 
 def _load_collection_account(company: str, bank_account_id: str) -> BankAccount:
-    """Cargar y validar la cuenta Banco/Efectivo activa de la compa??a."""
+    """Cargar y validar la cuenta Banco/Efectivo activa de la compañía."""
     bank_account = database.session.execute(
         database.select(BankAccount).where(BankAccount.id == bank_account_id.strip()).with_for_update()
     ).scalar_one_or_none()
     if bank_account is None:
         raise CollectionError(_("La cuenta seleccionada no existe."))
     if str(bank_account.company or "") != company:
-        raise CollectionError(_("La cuenta seleccionada no pertenece a la misma compa??a del pago."))
+        raise CollectionError(_("La cuenta seleccionada no pertenece a la misma compañía del pago."))
     if not bank_account.is_active:
-        raise CollectionError(_("La cuenta seleccionada est? inactiva."))
+        raise CollectionError(_("La cuenta seleccionada está inactiva."))
     return bank_account
 
 
 def _validate_collection_currency(currency: str | None) -> str:
-    """Validar que la moneda del cobro exista y est? activa."""
+    """Validar que la moneda del cobro exista y está activa."""
     from cacao_accounting.database import Currency
 
     code = str(currency or "").strip()
     if not code:
-        raise CollectionError(_("La moneda seleccionada no existe o est? inactiva."))
+        raise CollectionError(_("La moneda seleccionada no existe o está inactiva."))
     exists = database.session.execute(database.select(Currency.id).filter_by(code=code, active=True)).scalar_one_or_none()
     if exists is None:
-        raise CollectionError(_("La moneda seleccionada no existe o est? inactiva."))
+        raise CollectionError(_("La moneda seleccionada no existe o está inactiva."))
     return code
 
 
@@ -403,7 +450,7 @@ def _collection_payload(
     external_reference: str | None,
     remarks: str | None,
 ) -> dict[str, Any]:
-    """Construir el payload compatible con la creaci?n est?ndar de Bancos."""
+    """Construir el payload compatible con la creación estándar de Bancos."""
     posting_date_raw = posting_date
     if posting_date_raw is None:
         posting_date_raw = invoice.posting_date
@@ -448,6 +495,8 @@ def create_customer_collection(
     external_reference: str | None = None,
     posting_date: date | str | None = None,
     mode_of_payment: str | None = None,
+    mode_of_payment_code: str | None = None,
+    destination_account_id: str | None = None,
     remarks: str | None = None,
     actor_name: str | None = None,
     authorization: str = "cash",
@@ -456,11 +505,11 @@ def create_customer_collection(
 ) -> PaymentEntry:
     """Crear y contabilizar un cobro de factura sobre una cuenta Banco/Efectivo.
 
-    Acepta una ``BankAccount`` activa de la compa??a y valida su identidad,
+    Acepta una ``BankAccount`` activa de la compañía y valida su identidad,
     tipo, moneda y cuenta GL mediante el mismo contrato de Bancos. La factura
     debe existir, estar contabilizada y corresponder al cliente. No confirma la
-    transacci?n: la factura, el cobro, la referencia, el asiento y el subledger
-    quedan en la transacci?n del llamador.
+    transacción: la factura, el cobro, la referencia, el asiento y el subledger
+    quedan en la transacción del llamador.
     """
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise CollectionError(_("Debe indicar la factura a cobrar."))
@@ -496,4 +545,6 @@ def create_customer_collection(
         authorization=authorization,
         post=True,
         idempotency_key=idempotency_key,
+        destination_account_id=destination_account_id,
+        mode_of_payment_code=mode_of_payment_code,
     )
