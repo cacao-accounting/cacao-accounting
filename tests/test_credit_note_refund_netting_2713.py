@@ -13,7 +13,11 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
+    ARAPLedgerEntry,
+    ARAPOpenItem,
     AccountingPeriod,
     Accounts,
     Book,
@@ -137,6 +141,58 @@ def _sales_credit_refund() -> tuple[SalesInvoice, PaymentEntry, str, str]:
                     accounting_period_id=period.id,
                 )
             )
+    # Aperturas AR/AP con evidencia de libro para la conciliacion.
+    for document_type, document_id, document_no, amount in [
+        ("sales_credit_note", str(note.id), note.document_no, Decimal("-100")),
+        ("payment_entry", str(payment.id), payment.document_no, Decimal("100")),
+    ]:
+        ledger = ARAPLedgerEntry(
+            company="cacao",
+            ledger_type="AR",
+            party_type="customer",
+            party_id=customer.id,
+            document_type=document_type,
+            document_id=document_id,
+            document_no=document_no,
+            economic_line_id=document_id,
+            posting_date=FECHA,
+            event_type="opening",
+            currency="NIO",
+            document_amount=amount,
+            voucher_type=document_type,
+            voucher_id=document_id,
+        )
+        database.session.add(ledger)
+        database.session.flush()
+        for book in books:
+            target_account = receivable.id if document_type == "sales_credit_note" else advance.id
+            gl = database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.ledger_id == book.id,
+                    GLEntry.voucher_type == document_type,
+                    GLEntry.voucher_id == document_id,
+                    GLEntry.account_id == target_account,
+                )
+            ).scalar_one_or_none()
+            _add_book_entry(ledger, book=book, amount=amount, gl_entry=gl)
+        database.session.add(
+            ARAPOpenItem(
+                company="cacao",
+                ledger_type="AR",
+                party_type="customer",
+                party_id=customer.id,
+                account_id=receivable.id if document_type == "sales_credit_note" else advance.id,
+                document_type=document_type,
+                document_id=document_id,
+                economic_line_id=document_id,
+                posting_date=FECHA,
+                currency="NIO",
+                original_amount=abs(amount),
+                unallocated_amount=abs(amount),
+                direction="debit" if amount > 0 else "credit",
+                status="open",
+            )
+        )
     database.session.commit()
     return note, payment, advance.id, receivable.id
 

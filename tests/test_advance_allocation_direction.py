@@ -16,7 +16,11 @@ import pytest
 from sqlalchemy import select
 
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
+    ARAPOpenItem,
+    Accounts,
+    Book,
     DocumentRelation,
     Entity,
     GLEntry,
@@ -27,10 +31,70 @@ from cacao_accounting.database import (
     SalesInvoice,
     database,
 )
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.document_flow.payment import apply_advance_to_invoice
 from cacao_accounting.document_flow.service import DocumentFlowError
 
 FECHA = date(2026, 5, 15)
+
+
+def _seed_opening(company, party_type, party_id, ledger_type, document_type, document_id, document_no, amount):
+    account_code = "1105" if ledger_type == "AR" else "2101"
+    account_id = str(database.session.execute(select(Accounts.id).filter_by(entity=company, code=account_code)).scalar_one())
+    book = database.session.execute(select(Book).filter_by(entity=company, status="activo")).scalars().first()
+    ledger = ARAPLedgerEntry(
+        company=company,
+        ledger_type=ledger_type,
+        party_type=party_type,
+        party_id=party_id,
+        document_type=document_type,
+        document_id=document_id,
+        document_no=document_no,
+        economic_line_id=document_id,
+        posting_date=FECHA,
+        event_type="opening",
+        currency="NIO",
+        document_amount=amount,
+        voucher_type=document_type,
+        voucher_id=document_id,
+    )
+    database.session.add(ledger)
+    database.session.flush()
+    accounting_sign = amount if ledger_type == "AR" else -amount
+    gl_entry = GLEntry(
+        company=company,
+        ledger_id=book.id,
+        account_id=account_id,
+        party_type=party_type,
+        party_id=party_id,
+        posting_date=FECHA,
+        voucher_type=document_type,
+        voucher_id=document_id,
+        debit=max(accounting_sign, Decimal("0")),
+        credit=max(-accounting_sign, Decimal("0")),
+    )
+    database.session.add(gl_entry)
+    database.session.flush()
+    _add_book_entry(ledger, book=book, amount=amount, gl_entry=gl_entry)
+    database.session.add(
+        ARAPOpenItem(
+            company=company,
+            ledger_type=ledger_type,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            document_type=document_type,
+            document_id=document_id,
+            economic_line_id=document_id,
+            posting_date=FECHA,
+            currency="NIO",
+            original_amount=abs(amount),
+            unallocated_amount=abs(amount),
+            direction="debit" if amount > 0 else "credit",
+            status="open",
+        )
+    )
+    database.session.flush()
 
 
 def _parties() -> tuple[str, str]:
@@ -222,6 +286,14 @@ def test_direcciones_validas_conservan_el_flujo(entorno_contable_aislado, paymen
             invoice = _purchase_invoice(supplier_id)
             party_id = supplier_id
         payment = _payment(payment_type, party_type, party_id)
+        inv_type = "sales_invoice" if invoice_kind == "sales" else "purchase_invoice"
+        ledger_type = "AR" if invoice_kind == "sales" else "AP"
+        inv_amount = Decimal("100") if ledger_type == "AR" else Decimal("100")
+        pay_amount = Decimal("-100") if ledger_type == "AR" else Decimal("-100")
+        _seed_opening("cacao", party_type, party_id, ledger_type, inv_type, str(invoice.id), invoice.document_no, inv_amount)
+        _seed_opening(
+            "cacao", party_type, party_id, ledger_type, "payment_entry", str(payment.id), payment.document_no, pay_amount
+        )
 
         reference = apply_advance_to_invoice(payment.id, invoice.id, Decimal("25"), FECHA)
 
@@ -259,6 +331,22 @@ def test_anticipo_ignora_referencia_huérfana_al_medir_remanente(entorno_contabl
         orphan_invoice = _sales_invoice(customer_id)
         invoice = _sales_invoice(customer_id)
         payment = _payment("receive", "customer", customer_id)
+        _seed_opening(
+            "cacao",
+            "customer",
+            customer_id,
+            "AR",
+            "sales_invoice",
+            str(orphan_invoice.id),
+            orphan_invoice.document_no,
+            Decimal("100"),
+        )
+        _seed_opening(
+            "cacao", "customer", customer_id, "AR", "sales_invoice", str(invoice.id), invoice.document_no, Decimal("100")
+        )
+        _seed_opening(
+            "cacao", "customer", customer_id, "AR", "payment_entry", str(payment.id), payment.document_no, Decimal("-100")
+        )
         database.session.add(
             PaymentReference(
                 payment_id=payment.id,

@@ -17,8 +17,11 @@ from sqlalchemy import select
 
 from cacao_accounting.accounting_engine.gl_posting_builder import _payment_open_balance_in_ledger
 from cacao_accounting.contabilidad.arap_allocation import list_open_items
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.database import (
+    ARAPLedgerBookEntry,
     ARAPLedgerEntry,
+    ARAPOpenItem,
     Accounts,
     Book,
     DocumentRelation,
@@ -33,6 +36,65 @@ from cacao_accounting.database import (
 from cacao_accounting.document_flow.payment import compute_payment_unallocated_amount
 
 FECHA = date(2026, 5, 15)
+
+
+def _seed_opening(company, party_type, party_id, ledger_type, document_type, document_id, document_no, amount):
+    account_code = "1105" if ledger_type == "AR" else "2101"
+    account_id = str(database.session.execute(select(Accounts.id).filter_by(entity=company, code=account_code)).scalar_one())
+    book = database.session.execute(select(Book).filter_by(entity=company, status="activo")).scalars().first()
+    ledger = ARAPLedgerEntry(
+        company=company,
+        ledger_type=ledger_type,
+        party_type=party_type,
+        party_id=party_id,
+        document_type=document_type,
+        document_id=document_id,
+        document_no=document_no,
+        economic_line_id=document_id,
+        posting_date=FECHA,
+        event_type="opening",
+        currency="NIO",
+        document_amount=amount,
+        voucher_type=document_type,
+        voucher_id=document_id,
+    )
+    database.session.add(ledger)
+    database.session.flush()
+    accounting_sign = amount if ledger_type == "AR" else -amount
+    gl_entry = GLEntry(
+        company=company,
+        ledger_id=book.id,
+        account_id=account_id,
+        party_type=party_type,
+        party_id=party_id,
+        posting_date=FECHA,
+        voucher_type=document_type,
+        voucher_id=document_id,
+        debit=max(accounting_sign, Decimal("0")),
+        credit=max(-accounting_sign, Decimal("0")),
+    )
+    database.session.add(gl_entry)
+    database.session.flush()
+    _add_book_entry(ledger, book=book, amount=amount, gl_entry=gl_entry)
+    database.session.add(
+        ARAPOpenItem(
+            company=company,
+            ledger_type=ledger_type,
+            party_type=party_type,
+            party_id=party_id,
+            account_id=account_id,
+            document_type=document_type,
+            document_id=document_id,
+            economic_line_id=document_id,
+            posting_date=FECHA,
+            currency="NIO",
+            original_amount=abs(amount),
+            unallocated_amount=abs(amount),
+            direction="debit" if amount > 0 else "credit",
+            status="open",
+        )
+    )
+    database.session.flush()
 
 
 def _party_id(code: str) -> str:
@@ -62,22 +124,8 @@ def _payment(payment_type: str, party_type: str, amount: Decimal) -> PaymentEntr
     database.session.flush()
     normal = (payment_type == "receive") == (party_type == "customer")
     sign = Decimal("-1") if normal else Decimal("1")
-    database.session.add(
-        ARAPLedgerEntry(
-            company="cacao",
-            ledger_type="AR" if party_type == "customer" else "AP",
-            party_type=party_type,
-            party_id=party_id,
-            document_type="payment_entry",
-            document_id=str(payment.id),
-            document_no=payment.document_no,
-            posting_date=FECHA,
-            event_type="opening",
-            currency="NIO",
-            document_amount=sign * amount,
-        )
-    )
-    database.session.flush()
+    lt = "AR" if party_type == "customer" else "AP"
+    _seed_opening("cacao", party_type, party_id, lt, "payment_entry", str(payment.id), payment.document_no, sign * amount)
     return payment
 
 
@@ -102,22 +150,9 @@ def _purchase_credit_note(payment: PaymentEntry, document_no: str) -> PurchaseIn
     )
     database.session.add(note)
     database.session.flush()
-    database.session.add(
-        ARAPLedgerEntry(
-            company="cacao",
-            ledger_type="AP",
-            party_type="supplier",
-            party_id=payment.party_id,
-            document_type="purchase_credit_note",
-            document_id=str(note.id),
-            document_no=document_no,
-            posting_date=FECHA,
-            event_type="opening",
-            currency="NIO",
-            document_amount=Decimal("-100"),
-        )
+    _seed_opening(
+        "cacao", "supplier", payment.party_id, "AP", "purchase_credit_note", str(note.id), document_no, Decimal("-100")
     )
-    database.session.flush()
     return note
 
 
@@ -141,22 +176,7 @@ def _sales_credit_note(payment: PaymentEntry, document_no: str) -> SalesInvoice:
     )
     database.session.add(note)
     database.session.flush()
-    database.session.add(
-        ARAPLedgerEntry(
-            company="cacao",
-            ledger_type="AR",
-            party_type="customer",
-            party_id=payment.party_id,
-            document_type="sales_credit_note",
-            document_id=str(note.id),
-            document_no=document_no,
-            posting_date=FECHA,
-            event_type="opening",
-            currency="NIO",
-            document_amount=Decimal("-100"),
-        )
-    )
-    database.session.flush()
+    _seed_opening("cacao", "customer", payment.party_id, "AR", "sales_credit_note", str(note.id), document_no, Decimal("-100"))
     return note
 
 
@@ -351,6 +371,8 @@ def test_reembolso_nota_credito_ap_usa_magnitud_positiva_en_libro_usd(entorno_co
         database.session.flush()
 
         assert _payment_open_balance_in_ledger(payment, "USD", str(usd_book.id)) == Decimal("2.70")
+
+
 def test_reembolso_a_cliente_se_aplica_a_nota_de_credito(entorno_contable_aislado):
     """El reembolso a cliente consume la nota de crédito de venta abierta."""
     from cacao_accounting.document_flow.payment import apply_payment_reconciliation
