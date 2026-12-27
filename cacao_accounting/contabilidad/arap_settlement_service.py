@@ -12,13 +12,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from cacao_accounting.contabilidad.arap_allocation import (
     AllocationError,
     SettlementPlan,
     SettlementSelection,
-    list_open_items,
     lock_open_item_settlement_plan,
 )
 from cacao_accounting.database import (
@@ -296,16 +295,88 @@ def _lock_items(plan: SettlementPlan) -> dict[str, ARAPOpenItem]:
     return locked
 
 
+def _revaluation_component_consumed_by_allocations(item: Any, book: Book, at_date: date) -> Decimal:
+    """Sum the revaluation component already discharged by prior allocations.
+
+    Prior applications were booked at carrying value, which includes part of the
+    revaluation component. Subtracting them from the original base consumes that
+    component; adding it back (with its sign) prevents double counting the
+    revaluation when valuing the remaining open balance (OPA-45):
+
+        consumo = Σ (book_amount − document_amount × tasa de apertura)
+
+    Una reversión de apertura se registró a la tasa de apertura y aporta cero;
+    la reversión de una aplicación cancela exactamente el consumo de aquella.
+    """
+    line_id = item.economic_line_id or item.document_id
+    identity = (
+        ARAPLedgerEntry.company == item.company,
+        ARAPLedgerEntry.document_type == item.document_type,
+        ARAPLedgerEntry.document_id == item.document_id,
+        func.coalesce(ARAPLedgerEntry.economic_line_id, ARAPLedgerEntry.document_id) == line_id,
+        ARAPLedgerEntry.posting_date <= at_date,
+        ARAPLedgerBookEntry.ledger_id == book.id,
+    )
+    rows = database.session.execute(
+        select(ARAPLedgerBookEntry.document_amount, ARAPLedgerBookEntry.book_amount)
+        .join(ARAPLedgerEntry, ARAPLedgerEntry.id == ARAPLedgerBookEntry.ledger_entry_id)
+        .where(
+            *identity,
+            or_(ARAPLedgerEntry.event_type == "allocation", ARAPLedgerEntry.is_reversal.is_(True)),
+        )
+        .order_by(ARAPLedgerEntry.posting_date, ARAPLedgerEntry.id)
+    ).all()
+    if not rows:
+        return Decimal("0")
+    opening = database.session.execute(
+        select(ARAPLedgerBookEntry.document_amount, ARAPLedgerBookEntry.book_amount)
+        .join(ARAPLedgerEntry, ARAPLedgerEntry.id == ARAPLedgerBookEntry.ledger_entry_id)
+        .where(*identity, ARAPLedgerEntry.event_type == "opening")
+        .order_by(ARAPLedgerEntry.posting_date, ARAPLedgerEntry.id)
+        .limit(1)
+    ).first()
+    if opening is None or not _decimal(opening.document_amount):
+        return Decimal("0")
+    birth_rate = _decimal(opening.book_amount) / _decimal(opening.document_amount)
+    return sum(
+        (_decimal(book_amount) - _decimal(document_amount) * birth_rate for document_amount, book_amount in rows),
+        Decimal("0"),
+    )
+
+
+def _account_open_nominal(item: Any, book: Book, at_date: date) -> Decimal:
+    """Open nominal of one document within a control account and book, at a date.
+
+    Las revaluaciones se registran por documento y cuenta; el prorrateo entre
+    líneas económicas usa el saldo abierto del documento en esa cuenta. Se
+    consulta el ledger con la cuenta de cada valoración por libro porque las
+    partidas reconstruidas del ledger no conservan la cuenta.
+    """
+    account_open = database.session.execute(
+        select(func.coalesce(func.sum(ARAPLedgerEntry.document_amount), 0))
+        .join(ARAPLedgerBookEntry, ARAPLedgerBookEntry.ledger_entry_id == ARAPLedgerEntry.id)
+        .where(
+            ARAPLedgerEntry.company == item.company,
+            ARAPLedgerEntry.document_type == item.document_type,
+            ARAPLedgerEntry.document_id == item.document_id,
+            ARAPLedgerEntry.posting_date <= at_date,
+            ARAPLedgerBookEntry.ledger_id == book.id,
+            ARAPLedgerBookEntry.account_id == item.account_id,
+        )
+    ).scalar_one()
+    return abs(_decimal(account_open))
+
+
 def _historical_book_value(
     planned: Any,
     book: Book,
-    open_items: list[Any],
 ) -> Decimal:
     """Calculate the selected carrying value from AR/AP and dated revaluation evidence."""
     from cacao_accounting.currency_precision import quantize_currency_amount
 
     item = planned.candidate.item
     line_id = item.economic_line_id or item.document_id
+    at_date = planned.candidate.at_date
     base_value = database.session.execute(
         select(func.coalesce(func.sum(ARAPLedgerBookEntry.book_amount), 0))
         .join(ARAPLedgerEntry, ARAPLedgerEntry.id == ARAPLedgerBookEntry.ledger_entry_id)
@@ -314,21 +385,15 @@ def _historical_book_value(
             ARAPLedgerEntry.document_type == item.document_type,
             ARAPLedgerEntry.document_id == item.document_id,
             func.coalesce(ARAPLedgerEntry.economic_line_id, ARAPLedgerEntry.document_id) == line_id,
-            ARAPLedgerEntry.posting_date <= planned.candidate.at_date,
+            ARAPLedgerEntry.posting_date <= at_date,
             ARAPLedgerBookEntry.ledger_id == book.id,
         )
     ).scalar_one()
-    same_account = [
-        open_item
-        for open_item in open_items
-        if open_item.document_type == item.document_type
-        and open_item.document_id == item.document_id
-        and open_item.account_id == item.account_id
-    ]
-    account_open = sum((_decimal(open_item.outstanding) for open_item in same_account), Decimal("0"))
-    revaluation = _historical_revaluation_value(item, book, account_open, planned.candidate.at_date)
+    account_open = _account_open_nominal(item, book, at_date)
+    revaluation = _historical_revaluation_value(item, book, account_open, at_date)
     share = _decimal(item.outstanding) / account_open if account_open else Decimal("0")
-    remaining_carrying = _decimal(base_value) + revaluation * share
+    consumed = _revaluation_component_consumed_by_allocations(item, book, at_date)
+    remaining_carrying = _decimal(base_value) + revaluation * share - consumed
     fraction = planned.original_amount / _decimal(item.outstanding)
     return quantize_currency_amount(abs(remaining_carrying * fraction), str(book.currency or ""))
 
@@ -369,20 +434,13 @@ def _settlement_book_legs(
     """Prepare per-book account netting and each item’s signed subledger value."""
     from cacao_accounting.accounting_engine.settlement.engine import OpenItemBookLeg, SettlementEngine
 
-    first = plan.items[0].candidate.item
-    open_items = list_open_items(
-        company=first.company,
-        party_type=first.party_type,
-        party_id=first.party_id,
-        as_of_date=plan.items[0].candidate.at_date,
-    )
     by_book: dict[str, list[Any]] = {}
     item_values: dict[tuple[str, str], Decimal] = {}
     engine = SettlementEngine()
     for book in books:
         legs = []
         for planned in plan.items:
-            value = _historical_book_value(planned, book, open_items)
+            value = _historical_book_value(planned, book)
             open_item = planned.candidate.item
             key = (str(open_item.open_item_id), str(book.id))
             item_values[key] = value
