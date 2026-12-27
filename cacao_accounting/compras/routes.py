@@ -167,6 +167,7 @@ from cacao_accounting.party_management import (  # noqa: F401
 )
 
 from cacao_accounting.party_settings import (
+    draft_party_company_settings_rows,
     party_company_settings_rows,
     upsert_party_company_settings_rows,
 )
@@ -198,8 +199,8 @@ from cacao_accounting.compras.services import (
     _supplier_quotation_initial_source_type,
     _supplier_quotation_sources,
     _handle_supplier_quotation_update,
-    _handle_supplier_create,
-    _handle_supplier_update,
+    create_supplier,
+    update_supplier,
     _create_purchase_orders_from_award,
     _save_purchase_request_items,
     _build_purchase_order_transaction_config,
@@ -1864,7 +1865,26 @@ def compras_proveedor_nuevo():
     if request.method == "POST":
         if any(company not in allowed_companies for company in request.form.getlist("company") if company):
             abort(403)
-        return _handle_supplier_create(request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            create_supplier(request.form, selected_company=selected_company)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            return redirect("/buying/supplier/list")
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("supplier", request.form)
+            flash_error(exc)
+            return render_template(
+                COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="purchases",
+                company_scope_action="crear",
+                group_label=party_group_label(request.form.get("party_group_id") or None),
+            )
     return render_template(
         COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
         form=formulario,
@@ -1962,7 +1982,29 @@ def compras_proveedor_editar(supplier_id: str):
     )
     if request.method == "POST":
         exigir_companias_tercero(proveedor.id, "purchases", request.form.getlist("company"))
-        return _handle_supplier_update(proveedor, request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            update_supplier(proveedor, request.form)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            flash(_("Proveedor actualizado correctamente."), "success")
+            return redirect(url_for(ROUTE_COMPRAS_PROVEEDOR, supplier_id=proveedor.id))
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("supplier", request.form)
+            flash_error(exc)
+            return render_template(
+                COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                edit=True,
+                registro=proveedor,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="purchases",
+                company_scope_action="editar",
+                group_label=party_group_label(proveedor.party_group_id),
+            )
     from cacao_accounting.database import PaymentTerms
 
     payment_terms = (

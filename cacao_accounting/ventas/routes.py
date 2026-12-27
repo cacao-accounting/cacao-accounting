@@ -75,6 +75,7 @@ from cacao_accounting.decorators import (  # noqa: F401
 
 
 from cacao_accounting.party_settings import (
+    draft_party_company_settings_rows,
     party_company_settings_rows,
     upsert_party_company_settings_rows,
 )
@@ -120,8 +121,8 @@ from cacao_accounting.ventas.services import (
     _require_delivery_note_access,
     _can_manage_delivery_notes,
     _require_sales_document_access,
-    _handle_cliente_create,
-    _handle_cliente_update,
+    create_customer,
+    update_customer,
     _handle_sales_request_update,
     _handle_sales_order_update,
     _save_sales_request_items,
@@ -1117,7 +1118,26 @@ def ventas_cliente_nuevo():
     if request.method == "POST":
         if any(company not in allowed_companies for company in request.form.getlist("company") if company):
             abort(403)
-        return _handle_cliente_create(request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            create_customer(request.form, selected_company=selected_company)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            return redirect("/sales/customer/list")
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("customer", request.form)
+            flash_error(exc)
+            return render_template(
+                VENTAS_CLIENTE_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="sales",
+                company_scope_action="crear",
+                group_label=party_group_label(request.form.get("party_group_id") or None),
+            )
     return render_template(
         VENTAS_CLIENTE_NUEVO_TEMPLATE,
         form=formulario,
@@ -1220,7 +1240,29 @@ def ventas_cliente_editar(customer_id: str):
     )
     if request.method == "POST":
         exigir_companias_tercero(cliente.id, "sales", request.form.getlist("company"))
-        return _handle_cliente_update(cliente, request.form, selected_company, company_choices, formulario, titulo)
+        try:
+            update_customer(cliente, request.form)
+            database.session.commit()
+            invalidate_cache("smart-select-master-data")
+            flash(_("Cliente actualizado correctamente."), "success")
+            return redirect(url_for("ventas.ventas_cliente", customer_id=cliente.id))
+        except ValueError as exc:
+            database.session.rollback()
+            company_settings_rows = draft_party_company_settings_rows("customer", request.form)
+            flash_error(exc)
+            return render_template(
+                VENTAS_CLIENTE_NUEVO_TEMPLATE,
+                form=formulario,
+                titulo=titulo,
+                edit=True,
+                registro=cliente,
+                company_choices=company_choices,
+                selected_company=selected_company,
+                company_settings_rows=company_settings_rows,
+                company_scope_module="sales",
+                company_scope_action="editar",
+                group_label=party_group_label(cliente.party_group_id),
+            )
     from cacao_accounting.database import PaymentTerms
 
     payment_terms = (

@@ -21,10 +21,9 @@ from cacao_accounting.exceptions import flash_error
 from cacao_accounting.accounting_engine.common.fiscal import affects_inventory_from_treatment
 from cacao_accounting.numbers import coerce_decimal, quantize_base_rate, quantize_exchange_rate, quantize_scale
 from cacao_accounting.currency_precision import quantize_currency_amount
-from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.form_lines import form_line_items
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, request, url_for
 
 
 from flask_login import current_user
@@ -145,7 +144,6 @@ from cacao_accounting.party_management import (  # noqa: F401
     deactivate_party_address,
     deactivate_party_contact,
     generate_party_code,
-    party_group_label,
     toggle_party_customer_role,
     toggle_party_supplier_role as toggle_party_supplier_role,  # noqa: F401
     validated_party_name,
@@ -156,7 +154,6 @@ from cacao_accounting.party_management import (  # noqa: F401
 )
 
 from cacao_accounting.party_settings import (
-    draft_party_company_settings_rows,
     upsert_party_company_settings_rows,
 )
 
@@ -901,87 +898,50 @@ def _handle_supplier_quotation_update(registro: SupplierQuotation, form: dict, q
     return redirect(url_for(ROUTE_COMPRAS_COTIZACION_PROVEEDOR, quotation_id=quotation_id))
 
 
-def _handle_supplier_create(
-    form: dict,
+def create_supplier(
+    form: Mapping[str, Any],
+    *,
     selected_company: str | None,
-    company_choices: list,
-    formulario: Any,
-    titulo: str,
-):
-    """Maneja la creacion de un nuevo proveedor desde el formulario POST."""
-    try:
-        proveedor = Party(
-            code=str(ULID()),
-            is_supplier=True,
-            name=validated_party_name(form),
-            comercial_name=form.get("comercial_name"),
-            tax_id=validated_party_tax_id(form),
-            is_active=form.get("is_active") is not None,
-        )
-        database.session.add(proveedor)
-        apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
-        apply_party_profile(proveedor, form)
-        database.session.flush()
-        proveedor.code = generate_party_code(proveedor.id, selected_company, "supplier")
-        upsert_party_company_settings_rows(proveedor.id, "supplier", form)
-        database.session.commit()
-        invalidate_cache("smart-select-master-data")
-        return redirect("/buying/supplier/list")
-    except ValueError as exc:
-        database.session.rollback()
-        company_settings_rows = draft_party_company_settings_rows("supplier", form)
-        flash_error(exc)
-    return render_template(
-        COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
-        form=formulario,
-        titulo=titulo,
-        company_choices=company_choices,
-        selected_company=selected_company,
-        company_settings_rows=company_settings_rows,
-        company_scope_module="purchases",
-        company_scope_action="crear",
-        group_label=party_group_label(form.get("party_group_id") or None),
+) -> Party:
+    """Create a supplier master record from explicit data.
+
+    The caller is responsible for authorization, transaction boundaries, cache
+    invalidation, and user-facing responses.
+    """
+    proveedor = Party(
+        code=str(ULID()),
+        is_supplier=True,
+        name=validated_party_name(form),
+        comercial_name=form.get("comercial_name"),
+        tax_id=validated_party_tax_id(form),
+        is_active=form.get("is_active") is not None,
     )
+    database.session.add(proveedor)
+    apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
+    apply_party_profile(proveedor, form)
+    database.session.flush()
+    proveedor.code = generate_party_code(proveedor.id, selected_company, "supplier")
+    upsert_party_company_settings_rows(proveedor.id, "supplier", form)
+    return proveedor
 
 
-def _handle_supplier_update(
+def update_supplier(
     proveedor: Party,
-    form: dict,
-    selected_company: str | None,
-    company_choices: list,
-    formulario: Any,
-    titulo: str,
-):
-    """Maneja la actualizacion de un proveedor existente desde el formulario POST."""
-    try:
-        proveedor.name = validated_party_name(form)
-        proveedor.comercial_name = form.get("comercial_name") or None
-        proveedor.tax_id = validated_party_tax_id(form, exclude_party_id=proveedor.id)
-        proveedor.is_active = form.get("is_active") is not None
-        apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
-        apply_party_profile(proveedor, form)
-        upsert_party_company_settings_rows(proveedor.id, "supplier", form)
-        database.session.commit()
-        invalidate_cache("smart-select-master-data")
-        flash(_("Proveedor actualizado correctamente."), "success")
-        return redirect(url_for(ROUTE_COMPRAS_PROVEEDOR, supplier_id=proveedor.id))
-    except ValueError as exc:
-        database.session.rollback()
-        company_settings_rows = draft_party_company_settings_rows("supplier", form)
-        flash_error(exc)
-    return render_template(
-        COMPRAS_PROVEEDOR_NUEVO_TEMPLATE,
-        form=formulario,
-        titulo=titulo,
-        edit=True,
-        registro=proveedor,
-        company_choices=company_choices,
-        selected_company=selected_company,
-        company_settings_rows=company_settings_rows,
-        company_scope_module="purchases",
-        company_scope_action="editar",
-        group_label=party_group_label(proveedor.party_group_id),
-    )
+    form: Mapping[str, Any],
+) -> Party:
+    """Update an existing supplier master record from explicit data.
+
+    The caller is responsible for authorization, transaction boundaries, cache
+    invalidation, and user-facing responses.
+    """
+    proveedor.name = validated_party_name(form)
+    proveedor.comercial_name = form.get("comercial_name") or None
+    proveedor.tax_id = validated_party_tax_id(form, exclude_party_id=proveedor.id)
+    proveedor.is_active = form.get("is_active") is not None
+    apply_party_group(proveedor, form.get("party_group_id") or None, role="supplier")
+    apply_party_profile(proveedor, form)
+    upsert_party_company_settings_rows(proveedor.id, "supplier", form)
+    return proveedor
 
 
 def _comparison_item_key(item: PurchaseOrderItem) -> tuple[str | None, ...]:
