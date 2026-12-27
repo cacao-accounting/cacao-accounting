@@ -98,6 +98,7 @@
       <div class="col-xl-6 border-end">
         <h3 class="h6 p-3 mb-0 border-bottom">{{ _("Saldos deudores") }}</h3>
         <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+          <caption class="visually-hidden">{{ _("Saldos deudores disponibles") }}</caption>
           <thead><tr><th>{{ _("Documento") }}</th><th>{{ _("Fecha") }}</th><th>{{ _("Saldo original") }}</th><th>{{ _("Saldo inicial") }}</th><th>{{ _("Saldo pendiente") }}</th><th></th></tr></thead>
           <tbody><template x-for="item in rows.debit" :key="item.id"><tr>
             <td><div x-text="item.document_type_label"></div><small class="text-muted" x-text="item.document_no"></small><div class="small text-danger" x-show="!item.eligible" x-text="item.problem"></div></td>

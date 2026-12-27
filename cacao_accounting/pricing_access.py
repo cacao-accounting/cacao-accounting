@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import Any, TYPE_CHECKING, Protocol
 
 from flask_login import current_user
 
@@ -122,7 +122,7 @@ def _can_edit_module_prices(price_list: _PriceListLike, module_name: str, editor
     return bool(editor_check and _has_company_access(module_name, price_list.company))
 
 
-def user_can_edit_price_list(price_list: _PriceListLike) -> bool:
+def user_can_edit_price_list(price_list: Any) -> bool:
     """Indica si el usuario actual puede editar tarifas de una lista."""
     if not getattr(current_user, "is_authenticated", False):
         return False
