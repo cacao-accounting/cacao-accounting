@@ -962,24 +962,13 @@ def cancel_open_item_settlement(
 
 def _settlement_child_execution(reconciliation: Reconciliation, journal_id: str, actor_id: str):
     """Authorize the generated journal as a child of the settlement operation."""
+    from contextlib import ExitStack
+
     from cacao_accounting.approval_engine import approved_child_execution, approved_execution
 
     journal = database.session.get(ComprobanteContable, journal_id)
     if journal is None:
-        raise OpenItemSettlementError(_("No existe el comprobante automático de la conciliación."))
-    return _approved_journal_execution(approved_execution, approved_child_execution, reconciliation, journal, actor_id)
-
-
-def _approved_journal_execution(
-    approved_execution: Any,
-    approved_child_execution: Any,
-    reconciliation: Any,
-    journal: Any,
-    actor_id: str,
-):
-    """Return nested approval contexts for cancellation of an automatic journal."""
-    from contextlib import ExitStack
-
+        raise OpenItemSettlementError(_("No existe el comprobante autom?tico de la conciliaci?n."))
     stack = ExitStack()
     stack.enter_context(approved_execution(reconciliation, actor_id))
     stack.enter_context(approved_child_execution(reconciliation, journal, "journal_entry"))

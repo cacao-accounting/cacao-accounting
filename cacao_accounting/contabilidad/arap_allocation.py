@@ -669,119 +669,22 @@ def _settlement_candidate(
 OPERATIONAL_SETTLEMENT_MODULES = frozenset({"purchases", "sales", "cash", "inventory"})
 
 
-def _has_operational_journal_relation(document_id: str) -> bool:
-    """Check whether a journal has an active relation from an operational document."""
-    from cacao_accounting.database import DocumentRelation
-    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES
-
-    source_types = {key for key, spec in DOCUMENT_TYPES.items() if spec.module in OPERATIONAL_SETTLEMENT_MODULES}
-    if not source_types:
-        return False
-    relation_id = database.session.execute(
-        select(DocumentRelation.id)
-        .where(
-            DocumentRelation.target_type == "journal_entry",
-            DocumentRelation.target_id == document_id,
-            DocumentRelation.source_type.in_(source_types),
-            DocumentRelation.relation_type == "accounting",
-            DocumentRelation.status == "active",
-        )
-        .limit(1)
-    ).scalar_one_or_none()
-    return relation_id is not None
-
-
 def _is_operational_settlement_type(document_type: str, document_id: str | None = None) -> bool:
-    """Accept operational documents and journals with operational origin evidence."""
+    """Accept only operational-module documents as independent settlement items.
+
+    Manual/accounting journal entries are excluded even when linked to an
+    operational origin; the reconcilable unit is the originating operational
+    transaction.
+    """
     from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
 
     normalized = normalize_doctype(document_type)
     spec = DOCUMENT_TYPES.get(normalized)
-    if spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES:
-        return True
-    return normalized == "journal_entry" and bool(document_id) and _has_operational_journal_relation(str(document_id))
-
-
-def _operational_journal_source_ids(
-    journal_ids: set[str], company: str, party_type: str, party_id: str, at_date: date
-) -> set[str]:
-    """Resolve active operational sources for journals to the same party and company."""
-    from cacao_accounting.database import DocumentRelation
-    from cacao_accounting.document_flow.payment import _document_active_at_cutoff
-    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
-    from cacao_accounting.document_flow.repository import document_matches_type
-
-    if not journal_ids:
-        return set()
-    relations = list(
-        database.session.execute(
-            select(DocumentRelation).where(
-                DocumentRelation.target_type == "journal_entry",
-                DocumentRelation.target_id.in_(journal_ids),
-                DocumentRelation.company == company,
-                DocumentRelation.relation_type == "accounting",
-                DocumentRelation.status == "active",
-            )
-        ).scalars()
-    )
-    by_type: dict[str, list[DocumentRelation]] = {}
-    for relation in relations:
-        source_type = normalize_doctype(str(relation.source_type))
-        spec = DOCUMENT_TYPES.get(source_type)
-        if spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES:
-            by_type.setdefault(source_type, []).append(relation)
-    valid_journals: set[str] = set()
-    for source_type, source_relations in by_type.items():
-        spec = DOCUMENT_TYPES[source_type]
-        model = spec.header_model
-        company_column = getattr(model, "company", None) or getattr(model, "entity", None)
-        if model is None or not hasattr(model, "docstatus") or company_column is None:
-            continue
-        source_ids = {str(relation.source_id) for relation in source_relations}
-        query = select(model).where(
-            model.id.in_(source_ids),
-            company_column == company,
-            _document_active_at_cutoff(model, at_date),
-        )
-        if spec.party_field:
-            query = query.where(getattr(model, spec.party_field) == party_id)
-        if hasattr(model, "party_type"):
-            query = query.where(model.party_type == party_type)
-        valid_source_ids = {
-            str(document.id)
-            for document in database.session.execute(query).scalars()
-            if document_matches_type(source_type, document)
-        }
-        valid_journals.update(
-            str(relation.target_id) for relation in source_relations if str(relation.source_id) in valid_source_ids
-        )
-    return valid_journals
-
-
-def _journal_active_at_cutoff(model: Any, at_date: date) -> Any:
-    """Keep submitted journals and journals cancelled after the historical cutoff."""
-    from cacao_accounting.database import DocumentTransition
-
-    cancellation_date = (
-        select(func.min(DocumentTransition.posting_date))
-        .where(
-            DocumentTransition.source_type == "journal_entry",
-            DocumentTransition.source_id == model.id,
-            DocumentTransition.transition_type == "cancellation",
-        )
-        .correlate(model)
-        .scalar_subquery()
-    )
-    active_status = or_(model.status == "submitted", and_(model.status == "cancelled", cancellation_date > at_date))
-    return and_(model.date <= at_date, active_status)
+    return spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES
 
 
 def _settlement_source_is_posted(document_type: str, document: Any) -> bool:
     """Recheck current posting state for a selected source document."""
-    from cacao_accounting.document_flow.registry import normalize_doctype
-
-    if normalize_doctype(document_type) == "journal_entry":
-        return getattr(document, "status", None) == "submitted"
     return getattr(document, "docstatus", None) == 1
 
 
@@ -799,15 +702,11 @@ def _settlement_source_document_query(
 
     model = spec.header_model
     company_column = getattr(model, "company", None) or getattr(model, "entity", None)
-    if model is None or company_column is None:
+    if model is None or company_column is None or not hasattr(model, "docstatus"):
         return None
-    if document_type == "journal_entry":
-        active_at_cutoff = _journal_active_at_cutoff(model, at_date)
-    elif hasattr(model, "docstatus"):
-        active_at_cutoff = _document_active_at_cutoff(model, at_date)
-    else:
-        return None
-    query = select(model).where(model.id.in_(document_ids), company_column == company, active_at_cutoff)
+    query = select(model).where(
+        model.id.in_(document_ids), company_column == company, _document_active_at_cutoff(model, at_date)
+    )
     if spec.party_field:
         query = query.where(getattr(model, spec.party_field) == party_id)
     if hasattr(model, "party_type"):
@@ -818,26 +717,23 @@ def _settlement_source_document_query(
 def _settlement_source_documents(
     items: Iterable[ARAPOpenItem], company: str, party_type: str, party_id: str, at_date: date
 ) -> set[tuple[str, str]]:
-    """Resolve posted documents and active operational origins at the cutoff."""
+    """Resolve posted operational source documents at the cutoff."""
     from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
     from cacao_accounting.document_flow.repository import document_matches_type
 
     ids_by_type: dict[str, set[str]] = {}
     for item in items:
         ids_by_type.setdefault(normalize_doctype(item.document_type), set()).add(item.document_id)
-    valid_journal_ids = _operational_journal_source_ids(
-        ids_by_type.get("journal_entry", set()), company, party_type, party_id, at_date
-    )
     valid: set[tuple[str, str]] = set()
     for document_type, ids in ids_by_type.items():
-        query = _settlement_source_document_query(
-            document_type, DOCUMENT_TYPES[document_type], ids, company, party_type, party_id, at_date
-        )
+        spec = DOCUMENT_TYPES.get(document_type)
+        if spec is None:
+            continue
+        query = _settlement_source_document_query(document_type, spec, ids, company, party_type, party_id, at_date)
         if query is None:
             continue
         for document in database.session.execute(query).scalars():
-            has_operational_origin = document_type != "journal_entry" or str(document.id) in valid_journal_ids
-            if has_operational_origin and document_matches_type(document_type, document):
+            if document_matches_type(document_type, document):
                 valid.add((document_type, str(document.id)))
     return valid
 
@@ -845,11 +741,17 @@ def _settlement_source_documents(
 def list_settlement_candidates(
     *, company: str, party_type: str, party_id: str, application_currency: str, at_date: date
 ) -> tuple[SettlementCandidate, ...]:
-    """Lista partidas no manuales del tercero al corte, sin filtrar por moneda.
+    """List operational open items for a party at a cutoff, in application currency.
 
-    El llamador debe autorizar el contexto antes de consultar. Los saldos se
-    reconstruyen del ledger; la proyección aporta identidad, cuenta e importe
-    original, nunca el saldo actual usado para simular fechas anteriores.
+    Only transactions from operational modules (Purchases, Sales, Inventory,
+    Cash/Bank) are eligible. Accounting journal entries are excluded as
+    independent candidates, including those linked to operational origins; the
+    reconcilable unit is the originating operational transaction.
+
+    The caller must authorize the context before querying. Balances are
+    reconstructed from the ledger; the open-item projection contributes
+    identity, account, and original amount, never a current balance used to
+    simulate historical dates.
     """
     from cacao_accounting.currency_precision import currency_decimals
     from cacao_accounting.document_flow.currency_resolver import company_functional_currency

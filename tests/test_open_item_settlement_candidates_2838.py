@@ -283,8 +283,8 @@ def test_comprobante_manual_no_es_candidato_ni_se_admite_en_plan(entorno_contabl
             )
 
 
-def test_asiento_automatico_con_origen_operativo_es_candidato(entorno_contable_aislado):
-    """Un asiento enlazado a un pago operativo se distingue del comprobante manual."""
+def test_asiento_automatico_con_origen_operativo_no_es_candidato(entorno_contable_aislado):
+    """Un asiento contable no es partida conciliable, aunque provenga de un origen operativo."""
     with entorno_contable_aislado.app.app_context():
         party_id, _ = _seed_item("CLI001", "AR", "PAGO-ORIGEN-2838", "10", document_type="payment_entry")
         _seed_item("CLI001", "AR", "ASIENTO-AUTO-2838", "-10", document_type="journal_entry")
@@ -314,7 +314,8 @@ def test_asiento_automatico_con_origen_operativo_es_candidato(entorno_contable_a
         rows = list_settlement_candidates(
             company="cacao", party_type="customer", party_id=party_id, application_currency="NIO", at_date=OPENED
         )
-        assert {row.item.document_id for row in rows} == {"PAGO-ORIGEN-2838", "ASIENTO-AUTO-2838"}
+        assert {row.item.document_id for row in rows} == {"PAGO-ORIGEN-2838"}
+        assert all(row.item.document_type != "journal_entry" for row in rows)
 
 
 def test_documento_no_contabilizado_no_es_candidato(entorno_contable_aislado):
