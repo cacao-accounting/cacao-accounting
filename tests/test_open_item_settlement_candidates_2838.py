@@ -778,6 +778,592 @@ def test_servicio_rechaza_clave_reutilizada_con_otra_seleccion(entorno_contable_
             )
 
 
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+def test_desaplicar_una_factura_libera_pago_y_factura(entorno_contable_aislado, ledger_type):
+    """Desaplicar una referencia conserva el pago y el importe de otra factura."""
+    from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        PaymentUnapplicationError,
+        prepare_payment_unapplication,
+    )
+    from cacao_accounting.database import PaymentReference
+    from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
+
+    with entorno_contable_aislado.app.app_context():
+        party_code = "CLI001" if ledger_type == "AR" else "PRV001"
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        _, invoice_a = _seed_item(party_code, ledger_type, f"UNAPPLY-A-{ledger_type}", "100")
+        _, invoice_b = _seed_item(party_code, ledger_type, f"UNAPPLY-B-{ledger_type}", "100")
+        _, payment_item = _seed_item(
+            party_code, ledger_type, f"UNAPPLY-P-{ledger_type}", "-200", document_type="payment_entry"
+        )
+        database.session.execute(
+            update(PaymentEntry).where(PaymentEntry.id == payment_item.document_id).values(paid_amount=200)
+        )
+        database.session.expire_all()
+        payment = database.session.get(PaymentEntry, payment_item.document_id)
+        references = []
+        for invoice in (invoice_a, invoice_b):
+            model = SalesInvoice if ledger_type == "AR" else PurchaseInvoice
+            document = database.session.get(model, invoice.document_id)
+            reference = PaymentReference(
+                payment_id=payment.id,
+                reference_type=document_type,
+                flow_source_type=document_type,
+                reference_id=document.id,
+                allocated_amount=Decimal("100"),
+                payment_amount=Decimal("100"),
+            )
+            with payment_reconciliation_transition(payment):
+                database.session.add(reference)
+                database.session.flush()
+                create_document_relation(
+                    source_type=document_type,
+                    source_id=document.id,
+                    source_item_id=None,
+                    target_type="payment_entry",
+                    target_id=payment.id,
+                    target_item_id=reference.id,
+                    qty=Decimal("1"),
+                    rate=Decimal("100"),
+                    amount=Decimal("100"),
+                )
+            post_payment_application_ar_ap(
+                payment,
+                document,
+                document_amount=Decimal("100"),
+                payment_amount=Decimal("100"),
+                allocation_date=APPLIED,
+                reference_type=document_type,
+            )
+            references.append(reference)
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        payment_gl_before = [
+            (row.id, row.debit, row.credit, row.is_cancelled)
+            for row in database.session.execute(
+                select(GLEntry)
+                .where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment.id)
+                .order_by(GLEntry.id)
+            ).scalars()
+        ]
+        request = prepare_payment_unapplication(
+            str(references[0].id),
+            company="cacao",
+            party_type=payment.party_type,
+            effective_date=APPLIED,
+            actor_id=actor_id,
+            reason="Aplicación equivocada",
+            source_module="sales" if ledger_type == "AR" else "purchases",
+        )
+        request_args = dict(
+            company="cacao",
+            party_type=payment.party_type,
+            effective_date=APPLIED,
+            actor_id=actor_id,
+            reason="Aplicación equivocada",
+            source_module="sales" if ledger_type == "AR" else "purchases",
+        )
+        assert prepare_payment_unapplication(str(references[0].id), **request_args).id == request.id
+        with pytest.raises(PaymentUnapplicationError, match="otros datos"):
+            prepare_payment_unapplication(str(references[0].id), **{**request_args, "reason": "Otro motivo"})
+        with pytest.raises(PaymentUnapplicationError):
+            prepare_payment_unapplication(str(references[0].id), **{**request_args, "source_module": "banking"})
+        with pytest.raises(PaymentUnapplicationError):
+            prepare_payment_unapplication("referencia-inexistente", **request_args)
+        assert invoice_a.unallocated_amount == Decimal("0")
+        post_open_item_settlement(str(request.id), actor_id=actor_id)
+        post_open_item_settlement(str(request.id), actor_id=actor_id)
+        reversals = (
+            database.session.execute(
+                select(ARAPLedgerEntry).where(
+                    ARAPLedgerEntry.voucher_type == "payment_unapplication",
+                    ARAPLedgerEntry.voucher_id == references[0].id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(reversals) == 2
+        assert database.session.get(ARAPOpenItem, invoice_a.id).unallocated_amount == Decimal("100")
+        assert database.session.get(ARAPOpenItem, invoice_b.id).unallocated_amount == Decimal("0")
+        assert database.session.get(ARAPOpenItem, payment_item.id).unallocated_amount == Decimal("100")
+        assert payment.docstatus == 1
+        assert payment.unallocated_amount == Decimal("100")
+        payment_gl_after = [
+            (row.id, row.debit, row.credit, row.is_cancelled)
+            for row in database.session.execute(
+                select(GLEntry)
+                .where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment.id)
+                .order_by(GLEntry.id)
+            ).scalars()
+        ]
+        assert payment_gl_after == payment_gl_before
+        reconciliation, _ = prepare_open_item_settlement(
+            company="cacao",
+            party_type=payment.party_type,
+            party_id=payment.party_id,
+            application_currency="NIO",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            application_key=f"reapply-{ledger_type}",
+            source_module="sales" if ledger_type == "AR" else "purchases",
+            actor_id=actor_id,
+            selections=(
+                SettlementSelection(str(invoice_a.id), Decimal("40")),
+                SettlementSelection(str(payment_item.id), Decimal("40")),
+            ),
+        )
+        post_open_item_settlement(str(reconciliation.id), actor_id=actor_id)
+        assert database.session.get(ARAPOpenItem, invoice_a.id).unallocated_amount == Decimal("60")
+        assert database.session.get(ARAPOpenItem, payment_item.id).unallocated_amount == Decimal("60")
+
+
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+def test_desaplicacion_accesible_desde_ar_ap(entorno_contable_aislado, ledger_type):
+    """El flujo HTTP desaplica sin exigir acceso al módulo de bancos."""
+    from flask_login import login_user
+
+    from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
+    from cacao_accounting.contabilidad.routes import payment_unapplication
+    from cacao_accounting.database import Modules, PaymentReference, Roles, RolesAccess, RolesUser, UserCompanyAccess
+    from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
+
+    app = entorno_contable_aislado.app
+    with app.app_context():
+        party_code = "CLI001" if ledger_type == "AR" else "PRV001"
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        source_module = "sales" if ledger_type == "AR" else "purchases"
+        _, item = _seed_item(party_code, ledger_type, f"HTTP-UN-INV-{ledger_type}", "100")
+        _, open_payment = _seed_item(
+            party_code, ledger_type, f"HTTP-UN-PAY-{ledger_type}", "-100", document_type="payment_entry"
+        )
+        database.session.execute(
+            update(PaymentEntry).where(PaymentEntry.id == open_payment.document_id).values(paid_amount=100)
+        )
+        database.session.expire_all()
+        payment = database.session.get(PaymentEntry, open_payment.document_id)
+        invoice = database.session.get(SalesInvoice if ledger_type == "AR" else PurchaseInvoice, item.document_id)
+        reference = PaymentReference(
+            payment_id=payment.id,
+            reference_type=document_type,
+            flow_source_type=document_type,
+            reference_id=invoice.id,
+            allocated_amount=Decimal("100"),
+            payment_amount=Decimal("100"),
+            allocation_date=APPLIED,
+            currency="NIO",
+        )
+        with payment_reconciliation_transition(payment):
+            database.session.add(reference)
+            database.session.flush()
+            create_document_relation(
+                source_type=document_type,
+                source_id=invoice.id,
+                source_item_id=None,
+                target_type="payment_entry",
+                target_id=payment.id,
+                target_item_id=reference.id,
+                qty=Decimal("1"),
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+            )
+        post_payment_application_ar_ap(
+            payment,
+            invoice,
+            document_amount=Decimal("100"),
+            payment_amount=Decimal("100"),
+            allocation_date=APPLIED,
+            reference_type=document_type,
+        )
+        role = Roles(name=f"arap-unapply-{ledger_type}", note="Desaplicación AR/AP")
+        actor = User(user=f"arap_unapply_{ledger_type}", name="AR/AP", password=b"unused", active=True, company="cacao")
+        database.session.add_all([role, actor])
+        database.session.flush()
+        module_id = database.session.execute(select(Modules.id).where(Modules.module == source_module)).scalar_one()
+        database.session.add_all(
+            [
+                RolesAccess(rol_id=role.id, module_id=module_id, access=True, view=True, set_null=True, approve=True),
+                RolesUser(user_id=actor.id, role_id=role.id, active=True),
+                UserCompanyAccess(user_id=actor.id, company_code="cacao"),
+            ]
+        )
+        database.session.flush()
+        with app.test_request_context(f"/accounting/payment-unapplication?source_module={source_module}&company=cacao"):
+            login_user(actor, force=True)
+            assert invoice.id in payment_unapplication()
+        with app.test_request_context(
+            "/accounting/payment-unapplication",
+            method="POST",
+            data={
+                "source_module": source_module,
+                "company": "cacao",
+                "reference_id": reference.id,
+                "effective_date": APPLIED.isoformat(),
+                "reason": "Corrección",
+            },
+        ):
+            login_user(actor, force=True)
+            response = payment_unapplication()
+        assert response.status_code == 302
+        assert database.session.get(ARAPOpenItem, item.id).unallocated_amount == Decimal("100")
+        assert database.session.get(ARAPOpenItem, open_payment.id).unallocated_amount == Decimal("100")
+
+
+def test_desaplicacion_espera_aprobacion_independiente(entorno_contable_aislado, monkeypatch):
+    """Cuatro ojos conserva saldos hasta que otra persona aprueba la solicitud."""
+    from flask_login import login_user
+
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+    from cacao_accounting.database import ApprovalMatrix, CacaoConfig, PaymentReference, UserCompanyAccess
+    from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
+
+    app = entorno_contable_aislado.app
+    monkeypatch.setitem(app.config, "MODO_ESCRITORIO", False)
+    with app.app_context():
+        _, invoice_item = _seed_item("CLI001", "AR", "APPROVE-UN-INV", "100")
+        _, payment_item = _seed_item("CLI001", "AR", "APPROVE-UN-PAY", "-100", document_type="payment_entry")
+        database.session.execute(
+            update(PaymentEntry).where(PaymentEntry.id == payment_item.document_id).values(paid_amount=100)
+        )
+        database.session.expire_all()
+        payment = database.session.get(PaymentEntry, payment_item.document_id)
+        invoice = database.session.get(SalesInvoice, invoice_item.document_id)
+        reference = PaymentReference(
+            payment_id=payment.id,
+            reference_type="sales_invoice",
+            flow_source_type="sales_invoice",
+            reference_id=invoice.id,
+            allocated_amount=Decimal("100"),
+            payment_amount=Decimal("100"),
+        )
+        with payment_reconciliation_transition(payment):
+            database.session.add(reference)
+            database.session.flush()
+            create_document_relation(
+                source_type="sales_invoice",
+                source_id=invoice.id,
+                source_item_id=None,
+                target_type="payment_entry",
+                target_id=payment.id,
+                target_item_id=reference.id,
+                qty=Decimal("1"),
+                rate=Decimal("100"),
+                amount=Decimal("100"),
+            )
+        post_payment_application_ar_ap(
+            payment,
+            invoice,
+            document_amount=Decimal("100"),
+            payment_amount=Decimal("100"),
+            allocation_date=APPLIED,
+            reference_type="sales_invoice",
+        )
+        creator = database.session.execute(select(User).where(User.user == "admin")).scalar_one()
+        reviewer = User(
+            user="unapply_reviewer", name="Revisor", password=b"unused", active=True, classification="admin", company="cacao"
+        )
+        database.session.add(reviewer)
+        database.session.flush()
+        for actor in (creator, reviewer):
+            if (
+                database.session.execute(
+                    select(UserCompanyAccess.id).where(
+                        UserCompanyAccess.user_id == actor.id, UserCompanyAccess.company_code == "cacao"
+                    )
+                ).scalar_one_or_none()
+                is None
+            ):
+                database.session.add(UserCompanyAccess(user_id=actor.id, company_code="cacao"))
+        database.session.add_all(
+            [
+                CacaoConfig(key="approval_engine_enabled_cacao", value="true"),
+                CacaoConfig(key="approval_require_different_approver_cacao", value="true"),
+                ApprovalMatrix(
+                    company_id="cacao",
+                    document_type="arap_settlement",
+                    min_amount=Decimal("0"),
+                    approval_level=1,
+                    enabled=True,
+                ),
+            ]
+        )
+        database.session.flush()
+        with app.test_request_context("/"):
+            login_user(creator, force=True)
+            draft = prepare_payment_unapplication(
+                str(reference.id),
+                company="cacao",
+                party_type="customer",
+                effective_date=APPLIED,
+                actor_id=str(creator.id),
+                reason="Corrección",
+                source_module="sales",
+            )
+            request = ApprovalEngine.request_approval(draft, actor=creator)
+            assert request is not None
+            assert ApprovalEngine.get_document_amount(draft) == Decimal("100")
+            assert not ApprovalEngine.can_approve(draft, creator, request)
+            assert invoice_item.unallocated_amount == Decimal("0")
+            assert payment_item.unallocated_amount == Decimal("0")
+            login_user(reviewer, force=True)
+            assert ApprovalEngine.approve(draft, reviewer, request=request)
+        assert invoice_item.unallocated_amount == Decimal("100")
+        assert payment_item.unallocated_amount == Decimal("100")
+
+
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+@pytest.mark.parametrize("with_approval", [False, True])
+def test_desaplicar_factura_de_conciliacion_uno_a_muchos(entorno_contable_aislado, ledger_type, with_approval, monkeypatch):
+    """Se libera solo el par elegido y se conservan las demás aplicaciones."""
+    from flask_login import login_user
+
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+    from cacao_accounting.contabilidad.routes import payment_unapplication
+
+    with entorno_contable_aislado.app.app_context():
+        party_code = "CLI001" if ledger_type == "AR" else "PRV001"
+        source_module = "sales" if ledger_type == "AR" else "purchases"
+        party_type = "customer" if ledger_type == "AR" else "supplier"
+        party_id, invoice_a = _seed_item(party_code, ledger_type, f"PAIR-A-{ledger_type}", "40")
+        _, invoice_b = _seed_item(party_code, ledger_type, f"PAIR-B-{ledger_type}", "60")
+        _, payment = _seed_item(party_code, ledger_type, f"PAIR-P-{ledger_type}", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        settlement, _ = prepare_open_item_settlement(
+            company="cacao",
+            party_type=party_type,
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            application_key=f"pair-original-{ledger_type}",
+            source_module=source_module,
+            actor_id=actor_id,
+            selections=(
+                SettlementSelection(str(invoice_a.id), Decimal("40")),
+                SettlementSelection(str(invoice_b.id), Decimal("60")),
+                SettlementSelection(str(payment.id), Decimal("100")),
+            ),
+        )
+        post_open_item_settlement(str(settlement.id), actor_id=actor_id)
+        pair = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                (ReconciliationItem.source_id == invoice_a.id) | (ReconciliationItem.target_id == invoice_a.id),
+            )
+        ).scalar_one()
+        with entorno_contable_aislado.app.test_request_context(
+            f"/accounting/payment-unapplication?source_module={source_module}&company=cacao"
+        ):
+            login_user(database.session.get(User, actor_id), force=True)
+            assert invoice_a.document_id in payment_unapplication()
+        request = prepare_payment_unapplication(
+            str(pair.id),
+            company="cacao",
+            party_type=party_type,
+            effective_date=APPLIED,
+            actor_id=actor_id,
+            reason="Factura equivocada",
+            source_module=source_module,
+            kind="pair",
+        )
+        if with_approval:
+            from cacao_accounting.approval_engine import ApprovalEngine
+            from cacao_accounting.database import ApprovalMatrix, CacaoConfig, UserCompanyAccess
+
+            monkeypatch.setitem(entorno_contable_aislado.app.config, "MODO_ESCRITORIO", False)
+            creator = database.session.get(User, actor_id)
+            reviewer = User(
+                user=f"pair_reviewer_{ledger_type}",
+                name="Revisor",
+                password=b"unused",
+                active=True,
+                classification="admin",
+                company="cacao",
+            )
+            database.session.add(reviewer)
+            database.session.flush()
+            for user in (creator, reviewer):
+                if (
+                    database.session.execute(
+                        select(UserCompanyAccess.id).where(
+                            UserCompanyAccess.user_id == user.id, UserCompanyAccess.company_code == "cacao"
+                        )
+                    ).scalar_one_or_none()
+                    is None
+                ):
+                    database.session.add(UserCompanyAccess(user_id=user.id, company_code="cacao"))
+            database.session.add_all(
+                [
+                    CacaoConfig(key="approval_engine_enabled_cacao", value="true"),
+                    CacaoConfig(key="approval_require_different_approver_cacao", value="true"),
+                    ApprovalMatrix(
+                        company_id="cacao",
+                        document_type="arap_settlement",
+                        min_amount=Decimal("0"),
+                        approval_level=1,
+                        enabled=True,
+                    ),
+                ]
+            )
+            database.session.flush()
+            with entorno_contable_aislado.app.test_request_context("/"):
+                login_user(creator, force=True)
+                approval = ApprovalEngine.request_approval(request, actor=creator)
+                assert approval is not None and not ApprovalEngine.can_approve(request, creator, approval)
+                assert invoice_a.unallocated_amount == Decimal("0")
+                login_user(reviewer, force=True)
+                assert ApprovalEngine.approve(request, reviewer, request=approval)
+        else:
+            post_open_item_settlement(str(request.id), actor_id=actor_id)
+            post_open_item_settlement(str(request.id), actor_id=actor_id)
+        assert invoice_a.unallocated_amount == Decimal("40")
+        assert invoice_b.unallocated_amount == Decimal("0")
+        assert payment.unallocated_amount == Decimal("40")
+        assert _reconciliation_status(str(settlement.id)) == "cancelled"
+
+
+def test_desaplicacion_de_par_falla_atomicamente_al_reaplicar(entorno_contable_aislado_o_postgresql, monkeypatch):
+    """Un fallo al restaurar el otro par revierte la operación completa."""
+    from cacao_accounting.contabilidad import arap_settlement_service
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        party_id, invoice_a = _seed_item("CLI001", "AR", "ROLLBACK-PAIR-A", "40")
+        _, invoice_b = _seed_item("CLI001", "AR", "ROLLBACK-PAIR-B", "60")
+        _, payment = _seed_item("CLI001", "AR", "ROLLBACK-PAIR-P", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        settlement, _created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            application_key="rollback-parent",
+            source_module="sales",
+            actor_id=actor_id,
+            selections=(
+                SettlementSelection(str(invoice_a.id), Decimal("40")),
+                SettlementSelection(str(invoice_b.id), Decimal("60")),
+                SettlementSelection(str(payment.id), Decimal("100")),
+            ),
+        )
+        post_open_item_settlement(str(settlement.id), actor_id=actor_id)
+        pair = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                (ReconciliationItem.source_id == invoice_a.id) | (ReconciliationItem.target_id == invoice_a.id),
+            )
+        ).scalar_one()
+        request = prepare_payment_unapplication(
+            str(pair.id),
+            company="cacao",
+            party_type="customer",
+            effective_date=APPLIED,
+            actor_id=actor_id,
+            reason="Factura equivocada",
+            source_module="sales",
+            kind="pair",
+        )
+        database.session.commit()
+        request_id, original_id = str(request.id), str(settlement.id)
+        item_ids = [str(invoice_a.id), str(invoice_b.id), str(payment.id)]
+
+        def fail_reapplication(*_args, **_kwargs):
+            raise ValueError("fallo de contabilización simulado")
+
+        monkeypatch.setattr(arap_settlement_service, "post_open_item_settlement", fail_reapplication)
+        with pytest.raises(ValueError, match="fallo de contabilización simulado"):
+            post_open_item_settlement(request_id, actor_id=actor_id)
+        database.session.rollback()
+        assert _reconciliation_status(original_id) == "reconciled"
+        assert _reconciliation_status(request_id) == "draft"
+        assert all(database.session.get(ARAPOpenItem, item_id).unallocated_amount == 0 for item_id in item_ids)
+
+
+def test_desaplicar_un_par_de_conciliacion_muchos_a_muchos(entorno_contable_aislado):
+    """Una conciliación N:N conserva todos los pares distintos al seleccionado."""
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        PaymentUnapplicationError,
+        prepare_payment_unapplication,
+    )
+    from cacao_accounting.contabilidad.settlement_pair_unapplication import load_settlement_payment_pair
+
+    with entorno_contable_aislado.app.app_context():
+        party_id, invoice_a = _seed_item("CLI001", "AR", "MANY-INV-A", "100")
+        _, invoice_b = _seed_item("CLI001", "AR", "MANY-INV-B", "100")
+        _, payment_a = _seed_item("CLI001", "AR", "MANY-PAY-A", "-100", document_type="payment_entry")
+        _, payment_b = _seed_item("CLI001", "AR", "MANY-PAY-B", "-100", document_type="payment_entry")
+        actor_id = str(database.session.execute(select(User.id).where(User.user == "admin")).scalar_one())
+        settlement, _created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=party_id,
+            application_currency="NIO",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            application_key="many-to-many-original",
+            source_module="sales",
+            actor_id=actor_id,
+            selections=tuple(
+                SettlementSelection(str(item.id), Decimal("100")) for item in (invoice_a, invoice_b, payment_a, payment_b)
+            ),
+        )
+        post_open_item_settlement(str(settlement.id), actor_id=actor_id)
+        pair = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                (ReconciliationItem.source_id == invoice_a.id) | (ReconciliationItem.target_id == invoice_a.id),
+            )
+        ).scalar_one()
+        with pytest.raises(PaymentUnapplicationError):
+            load_settlement_payment_pair(str(pair.id), "empresa-ajena", "customer")
+        with pytest.raises(PaymentUnapplicationError):
+            load_settlement_payment_pair(str(pair.id), "cacao", "supplier")
+        selected_payment = payment_a if str(payment_a.id) in {str(pair.source_id), str(pair.target_id)} else payment_b
+        other_payment = payment_b if selected_payment.id == payment_a.id else payment_a
+        pair_id, invoice_id, payment_id = str(pair.id), str(invoice_a.id), str(selected_payment.document_id)
+        # Legacy data may contain a pair with inconsistent parties, document
+        # types, or a cancelled payment. None may be unapplied as valid.
+        for model, identifier, values in (
+            (ARAPOpenItem, invoice_id, {"party_type": "supplier"}),
+            (ARAPOpenItem, invoice_id, {"document_type": "purchase_invoice"}),
+            (PaymentEntry, payment_id, {"docstatus": 2}),
+        ):
+            with database.session.begin_nested() as savepoint:
+                database.session.execute(update(model).where(model.id == identifier).values(**values))
+                database.session.expire_all()
+                with pytest.raises(PaymentUnapplicationError):
+                    load_settlement_payment_pair(pair_id, "cacao", "customer")
+                savepoint.rollback()
+            database.session.expire_all()
+        request = prepare_payment_unapplication(
+            str(pair.id),
+            company="cacao",
+            party_type="customer",
+            effective_date=APPLIED,
+            actor_id=actor_id,
+            reason="Factura equivocada",
+            source_module="sales",
+            kind="pair",
+        )
+        post_open_item_settlement(str(request.id), actor_id=actor_id)
+        with pytest.raises(PaymentUnapplicationError):
+            load_settlement_payment_pair(str(pair.id), "cacao", "customer")
+        assert invoice_a.unallocated_amount == Decimal("100")
+        assert selected_payment.unallocated_amount == Decimal("100")
+        assert invoice_b.unallocated_amount == Decimal("0")
+        assert other_payment.unallocated_amount == Decimal("0")
+
+
 @pytest.mark.parametrize("amount", ["0", "-1", "NaN", "Infinity", "1.001", "101"])
 def test_plan_rechaza_importes_invalidos_sin_consumir_partidas(entorno_contable_aislado, amount):
     """Un importe inválido o excesivo no cambia saldos ni produce un plan."""

@@ -136,6 +136,10 @@
         <a href="{{ url_for('contabilidad.open_item_settlement_list', source_module='sales', party_type='customer') }}">{{ _('Conciliaciones realizadas') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
+      <li>
+        <a href="{{ url_for('contabilidad.payment_unapplication', source_module='sales') }}">{{ _('Desaplicar pagos de facturas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
       {% else %}
       <li class="ca-no-access">
         <span>{{ _('Conciliar partidas abiertas') }}</span>

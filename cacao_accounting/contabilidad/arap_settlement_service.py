@@ -795,6 +795,20 @@ def post_open_item_settlement(reconciliation_id: str, *, actor_id: str) -> Recon
     marker = _request_marker(reconciliation_id)
     if marker is None:
         raise OpenItemSettlementError(_("La conciliación no conserva su contexto de autorización."))
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        UNAPPLICATION_REQUEST,
+        post_payment_unapplication_request,
+    )
+
+    unapplication = database.session.execute(
+        select(ReconciliationItem.id).where(
+            ReconciliationItem.reconciliation_id == reconciliation_id,
+            ReconciliationItem.reference_type == UNAPPLICATION_REQUEST,
+        )
+    ).scalar_one_or_none()
+    if unapplication is not None:
+        post_payment_unapplication_request(reconciliation, actor_id)
+        return reconciliation
     plan, _saved = _stored_plan(reconciliation)
     locked = _lock_items(plan)
     books = list(

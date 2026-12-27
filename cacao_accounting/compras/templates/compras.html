@@ -188,6 +188,10 @@
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
+        <a href="{{ url_for('contabilidad.payment_unapplication', source_module='purchases') }}">{{ _('Desaplicar pagos de facturas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
         <a href="{{ url_for('compras.compras_reconciliation_panel', company=company) }}">{{ _('Panel de Conciliaciones') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>

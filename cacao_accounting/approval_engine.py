@@ -432,7 +432,7 @@ class ApprovalEngine:
             amount = database.session.execute(
                 select(database.func.coalesce(database.func.sum(ReconciliationItem.allocated_amount), 0)).where(
                     ReconciliationItem.reconciliation_id == document.id,
-                    ReconciliationItem.reference_type == "arap_open_item",
+                    ReconciliationItem.reference_type.in_(("arap_open_item", "payment_unapplication_request")),
                     ReconciliationItem.direction == "debit",
                 )
             ).scalar_one()

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+﻿# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
 """Valoración histórica con revaluación y reversión temporal de conciliaciones (#2838)."""
@@ -252,6 +252,67 @@ def _partida(document_id: str) -> ARAPOpenItem:
     return database.session.execute(select(ARAPOpenItem).where(ARAPOpenItem.document_id == document_id)).scalar_one()
 
 
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+def test_revaluacion_revertida_conserva_valor_en_cortes_anteriores(entorno_contable_aislado_o_postgresql, ledger_type):
+    """La reversión posterior no borra el efecto de una revaluación al corte anterior."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.contabilidad.arap_settlement_service import _historical_revaluation_value
+    from cacao_accounting.internal_control_service import ledger_cancellation_scope
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        invoice = _seed_fx_apertura(ledger_type, f"DATED-{ledger_type}", document_type, nominal="100", book="3500")
+        _seed_revaluacion(
+            ledger_type,
+            document_type,
+            invoice["document_id"],
+            invoice["account_id"],
+            debit="100" if ledger_type == "AR" else "0",
+            credit="0" if ledger_type == "AR" else "100",
+            at_date=OPENED,
+        )
+        item = SimpleNamespace(
+            company="cacao",
+            document_type=document_type,
+            document_id=invoice["document_id"],
+            account_id=invoice["account_id"],
+            ledger_type=ledger_type,
+        )
+        revaluation_items = (
+            database.session.execute(
+                select(ExchangeRevaluationItem).where(ExchangeRevaluationItem.source_document_id == invoice["document_id"])
+            )
+            .scalars()
+            .all()
+        )
+        for row in revaluation_items:
+            run = database.session.get(ExchangeRevaluation, row.revaluation_id)
+            original = database.session.get(GLEntry, row.journal_line_id)
+            book = database.session.get(Book, row.ledger_id)
+            assert _historical_revaluation_value(item, book, Decimal("100"), APPLIED) == Decimal("100")
+            with ledger_cancellation_scope(("exchange_revaluation", str(run.id))):
+                run.status = "voided"
+                original.is_cancelled = True
+                database.session.add(
+                    GLEntry(
+                        company="cacao",
+                        ledger_id=book.id,
+                        account_id=invoice["account_id"],
+                        posting_date=date(2026, 5, 25),
+                        voucher_type="exchange_revaluation",
+                        voucher_id=run.id,
+                        debit=original.credit,
+                        credit=original.debit,
+                        is_reversal=True,
+                        reversal_of=original.id,
+                    )
+                )
+                database.session.flush()
+            assert _historical_revaluation_value(item, book, Decimal("100"), APPLIED) == Decimal("100")
+            assert _historical_revaluation_value(item, book, Decimal("100"), date(2026, 5, 25)) == Decimal("0")
+
+
 def _conciliar(
     party_type: str,
     party_id: str,
@@ -378,6 +439,456 @@ def test_descargas_sucesivas_no_recontar_la_revaluacion(
         assert _montos_aplicados(counterpart["document_id"]) == [Decimal("1800") for _ in range(4)]
         assert _proyeccion(invoice["document_id"]) == Decimal("0")
         assert _proyeccion(counterpart["document_id"]) == Decimal("0")
+
+
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+def test_no_revertir_revaluacion_con_aplicacion_dependiente(entorno_contable_aislado_o_postgresql, ledger_type):
+    """Una aplicación activa impide revertir la revaluación que la valoró."""
+    from cacao_accounting.contabilidad.exchange_revaluation_service import ExchangeRevaluationError, ExchangeRevaluationService
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        invoice = _seed_fx_apertura(ledger_type, f"BLOCK-INV-{ledger_type}", document_type, nominal="100", book="3500")
+        payment = _seed_fx_apertura(ledger_type, f"BLOCK-PAY-{ledger_type}", "payment_entry", nominal="-100", book="3600")
+        _seed_revaluacion(
+            ledger_type,
+            document_type,
+            invoice["document_id"],
+            invoice["account_id"],
+            debit="100" if ledger_type == "AR" else "0",
+            credit="0" if ledger_type == "AR" else "100",
+            at_date=OPENED,
+        )
+        settlement_id = _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(payment["document_id"]).id),
+            "50",
+            f"block-{ledger_type}",
+        )
+        row = (
+            database.session.execute(
+                select(ExchangeRevaluationItem).where(ExchangeRevaluationItem.source_document_id == invoice["document_id"])
+            )
+            .scalars()
+            .first()
+        )
+        run = database.session.get(ExchangeRevaluation, row.revaluation_id)
+        original = database.session.get(GLEntry, row.journal_line_id)
+        before = _proyeccion(invoice["document_id"])
+        service = ExchangeRevaluationService()
+        with pytest.raises(ExchangeRevaluationError, match="aplicaciones dependientes"):
+            service.void(run_id=str(run.id), user_id=_actor_id(), reversal_date=date(2026, 5, 25), commit=False)
+        assert run.status == "posted"
+        assert not original.is_cancelled
+        assert _proyeccion(invoice["document_id"]) == before
+        cancel_open_item_settlement(settlement_id, actor_id=_actor_id(), reason="Corrección", cancellation_date=APPLIED)
+        service._validate_revaluation_applications(run, date(2026, 5, 25))
+
+
+def test_no_liquidar_partida_con_revaluacion_historica_revertida_y_dependencias(entorno_contable_aislado_o_postgresql):
+    """Una reversión histórica inconsistente se detecta antes de liquidar."""
+    from types import SimpleNamespace
+
+    from cacao_accounting.contabilidad.arap_allocation import list_settlement_candidates
+    from cacao_accounting.contabilidad.arap_settlement_service import _historical_book_value
+    from cacao_accounting.contabilidad.exchange_revaluation_service import ExchangeRevaluationError
+    from cacao_accounting.internal_control_service import ledger_cancellation_scope
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice = _seed_fx_apertura("AR", "OLD-FX-INV", "sales_invoice", nominal="100", book="3500")
+        payment = _seed_fx_apertura("AR", "OLD-FX-PAY", "payment_entry", nominal="-100", book="3600")
+        _seed_revaluacion("AR", "sales_invoice", invoice["document_id"], invoice["account_id"], debit="100", credit="0")
+        _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(payment["document_id"]).id),
+            "50",
+            "old-fx",
+        )
+        row = (
+            database.session.execute(
+                select(ExchangeRevaluationItem).where(ExchangeRevaluationItem.source_document_id == invoice["document_id"])
+            )
+            .scalars()
+            .first()
+        )
+        run = database.session.get(ExchangeRevaluation, row.revaluation_id)
+        original = database.session.get(GLEntry, row.journal_line_id)
+        with ledger_cancellation_scope(("exchange_revaluation", str(run.id))):
+            run.status = "voided"
+            original.is_cancelled = True
+            database.session.add(
+                GLEntry(
+                    company="cacao",
+                    ledger_id=row.ledger_id,
+                    account_id=invoice["account_id"],
+                    posting_date=date(2026, 5, 25),
+                    voucher_type="exchange_revaluation",
+                    voucher_id=run.id,
+                    debit=original.credit,
+                    credit=original.debit,
+                    is_reversal=True,
+                    reversal_of=original.id,
+                )
+            )
+            database.session.flush()
+        candidates = list_settlement_candidates(
+            company="cacao",
+            party_type="customer",
+            party_id=invoice["party_id"],
+            application_currency="NIO",
+            at_date=date(2026, 5, 26),
+        )
+        candidate = next(candidate for candidate in candidates if candidate.item.document_id == invoice["document_id"])
+        with pytest.raises(ExchangeRevaluationError, match="aplicaciones dependientes"):
+            _historical_book_value(
+                SimpleNamespace(candidate=candidate, original_amount=Decimal("50")), database.session.get(Book, row.ledger_id)
+            )
+
+
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+@pytest.mark.parametrize("periodo_posterior", [False, True])
+def test_desaplicar_pago_revierte_fx_historico_por_libro(
+    entorno_contable_aislado_o_postgresql, ledger_type, periodo_posterior
+):
+    """La desaplicación agrega la contrapartida exacta del FX de la factura elegida."""
+    from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        PaymentUnapplicationError,
+        unapply_payment_reference,
+    )
+    from cacao_accounting.database import PaymentReference
+    from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        invoice = _seed_fx_apertura(ledger_type, f"UNFX-INV-{ledger_type}", document_type, nominal="100", book="3500")
+        payment_info = _seed_fx_apertura(ledger_type, f"UNFX-PAY-{ledger_type}", "payment_entry", nominal="-100", book="3600")
+        database.session.execute(
+            update(PaymentEntry).where(PaymentEntry.id == payment_info["document_id"]).values(paid_amount=100)
+        )
+        database.session.expire_all()
+        payment = database.session.get(PaymentEntry, payment_info["document_id"])
+        document = database.session.get(SalesInvoice if ledger_type == "AR" else PurchaseInvoice, invoice["document_id"])
+        reference = PaymentReference(
+            payment_id=payment.id,
+            reference_type=document_type,
+            flow_source_type=document_type,
+            reference_id=document.id,
+            allocated_amount=Decimal("50"),
+            payment_amount=Decimal("50"),
+        )
+        with payment_reconciliation_transition(payment):
+            database.session.add(reference)
+            database.session.flush()
+            create_document_relation(
+                source_type=document_type,
+                source_id=document.id,
+                source_item_id=None,
+                target_type="payment_entry",
+                target_id=payment.id,
+                target_item_id=reference.id,
+                qty=Decimal("1"),
+                rate=Decimal("50"),
+                amount=Decimal("50"),
+            )
+        post_payment_application_ar_ap(
+            payment,
+            document,
+            document_amount=Decimal("50"),
+            payment_amount=Decimal("50"),
+            allocation_date=APPLIED,
+            reference_type=document_type,
+        )
+        fx_before = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_id == payment.id,
+                    GLEntry.reference_type == "realized_exchange",
+                    GLEntry.is_reversal.is_(False),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert fx_before
+        for invalid_date in (date(2026, 5, 19), date(2026, 5, 21)):
+            with pytest.raises(PaymentUnapplicationError):
+                unapply_payment_reference(
+                    str(reference.id),
+                    company="cacao",
+                    party_type=payment.party_type,
+                    effective_date=invalid_date,
+                    actor_id=_actor_id(),
+                    reason="Aplicación equivocada",
+                )
+            assert _proyeccion(invoice["document_id"]) == Decimal("50")
+            assert _proyeccion(payment_info["document_id"]) == Decimal("50")
+        fecha_reversion = APPLIED
+        if periodo_posterior:
+            database.session.add(
+                AccountingPeriod(
+                    id="P2026-06",
+                    entity="cacao",
+                    fiscal_year_id="FY2026",
+                    name="Junio 2026",
+                    start=date(2026, 6, 1),
+                    end=date(2026, 6, 30),
+                    enabled=True,
+                    is_closed=False,
+                )
+            )
+            database.session.get(AccountingPeriod, "P2026-05").is_closed = True
+            database.session.flush()
+            fecha_reversion = date(2026, 6, 1)
+        unapply_payment_reference(
+            str(reference.id),
+            company="cacao",
+            party_type=payment.party_type,
+            effective_date=fecha_reversion,
+            actor_id=_actor_id(),
+            reason="Aplicación equivocada",
+        )
+        fx_after = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.voucher_type == "payment_unapplication",
+                    GLEntry.voucher_id == reference.id,
+                    GLEntry.is_reversal.is_(True),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert {row.reversal_of for row in fx_after} == {row.id for row in fx_before}
+        for reversal in fx_after:
+            original = next(row for row in fx_before if row.id == reversal.reversal_of)
+            assert reversal.ledger_id == original.ledger_id
+            assert reversal.debit == original.credit and reversal.credit == original.debit
+            assert original.is_cancelled
+        from cacao_accounting.cancellation_scope import effective_gl_scope
+
+        visible_at_application = set(
+            database.session.execute(
+                select(GLEntry.id).where(GLEntry.id.in_([row.id for row in fx_before]), *effective_gl_scope(APPLIED))
+            ).scalars()
+        )
+        if periodo_posterior:
+            assert visible_at_application == {row.id for row in fx_before}
+        else:
+            assert not visible_at_application
+        resultado = reconcile_arap_to_gl(
+            company="cacao", party_type=payment.party_type, party_id=payment.party_id, as_of_date=fecha_reversion
+        )
+        assert resultado.is_balanced, resultado.message
+        if periodo_posterior:
+            historico = reconcile_arap_to_gl(
+                company="cacao", party_type=payment.party_type, party_id=payment.party_id, as_of_date=APPLIED
+            )
+            assert historico.is_balanced, historico.message
+        assert _proyeccion(invoice["document_id"]) == Decimal("100")
+        assert _proyeccion(payment_info["document_id"]) == Decimal("100")
+
+
+def test_desaplicacion_rechaza_fx_historico_sin_referencia(entorno_contable_aislado_o_postgresql):
+    """No se crean reversas si el FX agregado no identifica la factura."""
+    from cacao_accounting.contabilidad.arap_ledger_service import post_payment_application_ar_ap
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        PaymentUnapplicationError,
+        unapply_payment_reference,
+    )
+    from cacao_accounting.database import DocumentRelation, PaymentReference
+    from cacao_accounting.document_flow.service import create_document_relation
+    from cacao_accounting.internal_control_service import payment_reconciliation_transition
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice = _seed_fx_apertura("AR", "UNTRACEABLE-INV", "sales_invoice", nominal="100", book="3500")
+        payment_info = _seed_fx_apertura("AR", "UNTRACEABLE-PAY", "payment_entry", nominal="-100", book="3600")
+        database.session.execute(
+            update(PaymentEntry).where(PaymentEntry.id == payment_info["document_id"]).values(paid_amount=100)
+        )
+        database.session.expire_all()
+        payment = database.session.get(PaymentEntry, payment_info["document_id"])
+        document = database.session.get(SalesInvoice, invoice["document_id"])
+        reference = PaymentReference(
+            payment_id=payment.id,
+            reference_type="sales_invoice",
+            flow_source_type="sales_invoice",
+            reference_id=document.id,
+            allocated_amount=Decimal("50"),
+            payment_amount=Decimal("50"),
+        )
+        with payment_reconciliation_transition(payment):
+            database.session.add(reference)
+            database.session.flush()
+            relation = create_document_relation(
+                source_type="sales_invoice",
+                source_id=document.id,
+                source_item_id=None,
+                target_type="payment_entry",
+                target_id=payment.id,
+                target_item_id=reference.id,
+                qty=Decimal("1"),
+                rate=Decimal("50"),
+                amount=Decimal("50"),
+            )
+        post_payment_application_ar_ap(
+            payment,
+            document,
+            document_amount=Decimal("50"),
+            payment_amount=Decimal("50"),
+            allocation_date=APPLIED,
+            reference_type="sales_invoice",
+        )
+        # Representa un asiento histórico agregado sin identificador de factura.
+        database.session.execute(
+            update(GLEntry)
+            .where(GLEntry.voucher_id == payment.id, GLEntry.reference_type == "realized_exchange")
+            .values(reference_name=None)
+        )
+        database.session.expire_all()
+        before = (_proyeccion(invoice["document_id"]), _proyeccion(payment_info["document_id"]))
+        with pytest.raises(PaymentUnapplicationError, match="efecto cambiario"):
+            unapply_payment_reference(
+                str(reference.id),
+                company="cacao",
+                party_type="customer",
+                effective_date=APPLIED,
+                actor_id=_actor_id(),
+                reason="Corrección",
+            )
+        assert (_proyeccion(invoice["document_id"]), _proyeccion(payment_info["document_id"])) == before
+        assert database.session.get(DocumentRelation, relation.id).status == "active"
+        assert not database.session.execute(
+            select(ARAPLedgerEntry.id).where(
+                ARAPLedgerEntry.voucher_type == "payment_unapplication", ARAPLedgerEntry.voucher_id == reference.id
+            )
+        ).first()
+
+
+@pytest.mark.parametrize("ledger_type", ["AR", "AP"])
+def test_desaplicar_conciliacion_uno_a_uno_revierte_fx_exacto(entorno_contable_aislado_o_postgresql, ledger_type):
+    """Una conciliación 1:1 revierte su comprobante completo sin recalcular FX."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_PAIR_REFERENCE
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+    from cacao_accounting.database import ReconciliationItem
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        document_type = "sales_invoice" if ledger_type == "AR" else "purchase_invoice"
+        invoice = _seed_fx_apertura(ledger_type, f"PAIRFX-INV-{ledger_type}", document_type, nominal="100", book="3500")
+        payment = _seed_fx_apertura(ledger_type, f"PAIRFX-PAY-{ledger_type}", "payment_entry", nominal="-100", book="3600")
+        original_id = _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(payment["document_id"]).id),
+            "100",
+            f"pair-fx-{ledger_type}",
+        )
+        pair = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == original_id,
+                ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+            )
+        ).scalar_one()
+        original_fx = (
+            database.session.execute(
+                select(GLEntry).where(GLEntry.reference_name == original_id, GLEntry.is_reversal.is_(False))
+            )
+            .scalars()
+            .all()
+        )
+        assert original_fx
+        request = prepare_payment_unapplication(
+            str(pair.id),
+            company="cacao",
+            party_type=invoice["party_type"],
+            effective_date=APPLIED,
+            actor_id=_actor_id(),
+            reason="Factura equivocada",
+            source_module="sales" if ledger_type == "AR" else "purchases",
+            kind="pair",
+        )
+        post_open_item_settlement(str(request.id), actor_id=_actor_id())
+        reversals = (
+            database.session.execute(
+                select(GLEntry).where(
+                    GLEntry.reversal_of.in_([entry.id for entry in original_fx]), GLEntry.is_reversal.is_(True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert {row.reversal_of for row in reversals} == {row.id for row in original_fx}
+        assert _proyeccion(invoice["document_id"]) == Decimal("100")
+        assert _proyeccion(payment["document_id"]) == Decimal("100")
+
+
+def test_desaplicar_parcial_con_fx_agrupado_falla_sin_mutar(entorno_contable_aislado_o_postgresql):
+    """No se inventa la parte de FX de una conciliación histórica 1:N."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_PAIR_REFERENCE
+    from cacao_accounting.contabilidad.payment_unapplication_service import (
+        PaymentUnapplicationError,
+        prepare_payment_unapplication,
+    )
+    from cacao_accounting.database import ReconciliationItem
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice_a = _seed_fx_apertura("AR", "GROUPFX-A", "sales_invoice", nominal="50", book="1750")
+        invoice_b = _seed_fx_apertura("AR", "GROUPFX-B", "sales_invoice", nominal="50", book="1750")
+        payment = _seed_fx_apertura("AR", "GROUPFX-P", "payment_entry", nominal="-100", book="3600")
+        actor = _actor_id()
+        settlement, _created = prepare_open_item_settlement(
+            company="cacao",
+            party_type="customer",
+            party_id=invoice_a["party_id"],
+            application_currency="USD",
+            at_date=APPLIED,
+            period_id="P2026-05",
+            application_key="group-fx-test",
+            source_module="sales",
+            actor_id=actor,
+            selections=(
+                SettlementSelection(str(_partida(invoice_a["document_id"]).id), Decimal("50")),
+                SettlementSelection(str(_partida(invoice_b["document_id"]).id), Decimal("50")),
+                SettlementSelection(str(_partida(payment["document_id"]).id), Decimal("100")),
+            ),
+        )
+        post_open_item_settlement(str(settlement.id), actor_id=actor)
+        pair = database.session.execute(
+            select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id == settlement.id,
+                ReconciliationItem.reference_type == SETTLEMENT_PAIR_REFERENCE,
+                (ReconciliationItem.source_id == _partida(invoice_a["document_id"]).id)
+                | (ReconciliationItem.target_id == _partida(invoice_a["document_id"]).id),
+            )
+        ).scalar_one()
+        request = prepare_payment_unapplication(
+            str(pair.id),
+            company="cacao",
+            party_type="customer",
+            effective_date=APPLIED,
+            actor_id=actor,
+            reason="Factura equivocada",
+            source_module="sales",
+            kind="pair",
+        )
+        with pytest.raises(PaymentUnapplicationError, match="evidencia contable por factura"):
+            post_open_item_settlement(str(request.id), actor_id=actor)
+        assert _proyeccion(invoice_a["document_id"]) == Decimal("0")
+        assert _proyeccion(invoice_b["document_id"]) == Decimal("0")
+        assert _proyeccion(payment["document_id"]) == Decimal("0")
+        assert _reconciliation_status(str(settlement.id)) == "reconciled"
 
 
 @pytest.mark.parametrize(

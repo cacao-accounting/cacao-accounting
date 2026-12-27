@@ -5764,6 +5764,97 @@ def open_item_settlement_list():
     )
 
 
+@contabilidad.route("/payment-unapplication", methods=["GET", "POST"])
+@login_required
+def payment_unapplication():
+    """Show and reverse invoice allocations under AR/AP company permissions."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.contabilidad.arap_settlement_service import post_open_item_settlement
+    from cacao_accounting.contabilidad.payment_unapplication_service import prepare_payment_unapplication
+    from cacao_accounting.contabilidad.settlement_pair_unapplication import list_settlement_payment_pairs
+    from cacao_accounting.database import DocumentRelation, Entity, Party, PaymentEntry, PaymentReference
+    from cacao_accounting.document_identifiers import parse_posting_date
+
+    source = _open_item_settlement_source_module(request.values.get("source_module"))
+    if source not in {"sales", "purchases"}:
+        abort(403)
+    party_type = "customer" if source == "sales" else "supplier"
+    authorized = authorized_company_codes(source)
+    company = str(request.values.get("company") or (authorized[0] if authorized else ""))
+    _check_open_item_settlement_access(source, company, "anular" if request.method == "POST" else "consultar")
+    if request.method == "POST":
+        try:
+            reconciliation = prepare_payment_unapplication(
+                str(request.form.get("reference_id") or ""),
+                company=company,
+                party_type=party_type,
+                effective_date=parse_posting_date(request.form.get("effective_date")),
+                actor_id=str(current_user.id),
+                reason=str(request.form.get("reason") or ""),
+                source_module=source,
+                kind=str(request.form.get("kind") or "reference"),
+            )
+            handled = ApprovalEngine.handle_submission(reconciliation, current_user, label=_("Desaplicación"))
+            if not handled:
+                post_open_item_settlement(str(reconciliation.id), actor_id=str(current_user.id))
+                database.session.commit()
+                flash(_("Pago desaplicado de la factura."), "success")
+        except (ValueError, SQLAlchemyError) as exc:
+            database.session.rollback()
+            flash_error(exc)
+        return redirect(url_for("contabilidad.payment_unapplication", source_module=source, company=company))
+
+    query = (
+        database.select(PaymentReference)
+        .join(PaymentEntry, PaymentEntry.id == PaymentReference.payment_id)
+        .join(DocumentRelation, DocumentRelation.target_item_id == PaymentReference.id)
+        .where(
+            PaymentEntry.company == company,
+            PaymentEntry.party_type == party_type,
+            PaymentEntry.docstatus == 1,
+            DocumentRelation.status == "active",
+            DocumentRelation.target_type == "payment_entry",
+            DocumentRelation.target_id == PaymentEntry.id,
+            DocumentRelation.source_type == ("sales_invoice" if source == "sales" else "purchase_invoice"),
+            DocumentRelation.source_id == PaymentReference.reference_id,
+            or_(PaymentReference.company.is_(None), PaymentReference.company == company),
+            or_(DocumentRelation.company.is_(None), DocumentRelation.company == company),
+        )
+        .order_by(PaymentReference.allocation_date.desc(), PaymentReference.id.desc())
+    )
+    page = database.paginate(query, page=request.args.get("page", default=1, type=int), per_page=20, max_per_page=20)
+    payments = {
+        str(row.id): row
+        for row in database.session.execute(
+            database.select(PaymentEntry).where(PaymentEntry.id.in_([ref.payment_id for ref in page.items]))
+        ).scalars()
+    }
+    parties = {
+        str(row.id): row
+        for row in database.session.execute(
+            database.select(Party).where(Party.id.in_([row.party_id for row in payments.values()]))
+        ).scalars()
+    }
+    companies = database.session.execute(
+        database.select(Entity).where(Entity.code.in_(authorized)).order_by(Entity.code)
+    ).scalars()
+    pair_page, pair_rows = list_settlement_payment_pairs(
+        company, party_type, request.args.get("pair_page", default=1, type=int)
+    )
+    return render_template(
+        "contabilidad/payment_unapplication.html",
+        source_module=source,
+        company=company,
+        companies=companies,
+        page=page,
+        payments=payments,
+        parties=parties,
+        pair_page=pair_page,
+        pair_rows=pair_rows,
+    )
+
+
 @contabilidad.route("/open-item-settlement/candidates", methods=["POST"])
 @login_required
 def open_item_settlement_candidates():
