@@ -1007,7 +1007,7 @@ def _audit_petty_cash_custodian_change(petty_cash: PettyCashAccount, previous_cu
 
 
 def _flush_petty_cash_edit(petty_cash: PettyCashAccount, *, _commit: bool) -> None:
-    """Persiste el fondo y traduce el conflicto de nombre."""
+    """Persistir el fondo y traducir el conflicto de nombre."""
     try:
         database.session.flush()
         if _commit:
