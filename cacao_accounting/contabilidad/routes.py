@@ -5621,12 +5621,127 @@ def open_item_settlement():
         parties=parties,
         currencies=currencies,
         periods=periods,
+        today=date.today(),
         settlement=None,
         settlement_items=[],
         settlement_status=None,
         approval_status=None,
         candidates_url=url_for("contabilidad.open_item_settlement_candidates"),
         submit_url=url_for("contabilidad.submit_open_item_settlement"),
+        detail_url=url_for("contabilidad.open_item_settlement_detail", identifier="__identifier__"),
+    )
+
+
+@contabilidad.route("/open-item-settlement/list", methods=["GET"])
+@login_required
+def open_item_settlement_list():
+    """Lista de conciliaciones de partidas abiertas con filtros y CTA nueva."""
+    from sqlalchemy import case, func
+
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.company_context import authorized_company_codes
+    from cacao_accounting.contabilidad.arap_settlement_service import (
+        SETTLEMENT_ITEM_REFERENCE,
+        SETTLEMENT_REQUEST_REFERENCE,
+        _reconciliation_status,
+    )
+    from cacao_accounting.database import Entity, Party, Reconciliation, ReconciliationItem
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+    from cacao_accounting.list_filters import apply_list_filters
+
+    source_module = _open_item_settlement_source_module(request.args.get("source_module"))
+    permissions = Permisos(modulo=obtener_id_modulo_por_nombre(source_module), usuario=current_user.id)
+    if not permissions.consultar:
+        abort(403)
+    company_codes = authorized_company_codes(source_module)
+    companies = list(
+        database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
+    )
+    selected_company = request.args.get("company") or ""
+    if selected_company not in company_codes:
+        selected_company = companies[0].code if companies else ""
+    if selected_company:
+        _check_open_item_settlement_access(source_module, selected_company, "consultar")
+
+    derived = (
+        database.select(
+            ReconciliationItem.reconciliation_id.label("rid"),
+            func.sum(case((ReconciliationItem.status == "cancelled", 1), else_=0)).label("n_cancel"),
+            func.sum(case((ReconciliationItem.status == "reconciled", 1), else_=0)).label("n_reconciled"),
+        )
+        .where(ReconciliationItem.reference_type.in_((SETTLEMENT_REQUEST_REFERENCE, SETTLEMENT_ITEM_REFERENCE)))
+        .group_by(ReconciliationItem.reconciliation_id)
+        .subquery()
+    )
+    derived_status = case(
+        (derived.c.n_cancel > 0, "cancelled"),
+        (derived.c.n_reconciled > 0, "reconciled"),
+        else_="draft",
+    )
+    query = (
+        database.select(Reconciliation)
+        .join(derived, derived.c.rid == Reconciliation.id)
+        .add_columns(derived_status)
+        .where(Reconciliation.recon_type.in_(("AR", "AP")))
+    )
+    if selected_company:
+        query = query.where(Reconciliation.company == selected_company)
+    party_id = request.args.get("party_id") or ""
+    if party_id:
+        query = query.where(Reconciliation.party_id == party_id)
+    estado_filtro = request.args.get("estado") or ""
+    if estado_filtro in {"draft", "reconciled", "cancelled"}:
+        query = query.where(derived_status == estado_filtro)
+    query = apply_list_filters(
+        query.order_by(Reconciliation.recon_date.desc(), Reconciliation.id.desc()),
+        Reconciliation,
+        (Reconciliation.document_no, Reconciliation.id),
+        include_status=False,
+    )
+    consulta = database.paginate(
+        query,
+        page=request.args.get("page", default=1, type=int),
+        max_per_page=10,
+        count=True,
+    )
+    page_ids = [str(row[0].id) for row in consulta.items] if consulta.items else []
+    markers = {}
+    if page_ids:
+        for item in database.session.execute(
+            database.select(ReconciliationItem).where(
+                ReconciliationItem.reconciliation_id.in_(page_ids),
+                ReconciliationItem.reference_type == SETTLEMENT_REQUEST_REFERENCE,
+            )
+        ).scalars():
+            markers[str(item.reconciliation_id)] = item
+    parties = {}
+    party_ids = {str(row[0].party_id) for row in consulta.items or [] if row[0].party_id}
+    if party_ids:
+        party_rows = {
+            str(party.id): party
+            for party in database.session.execute(database.select(Party).where(Party.id.in_(party_ids))).scalars()
+        }
+        parties = party_rows
+    party_choices = sorted(
+        ((str(party.id), f"{party.code} · {party.name}") for party in parties.values()),
+        key=lambda row: row[1],
+    )
+    selected_party_id = party_id
+    return render_template(
+        "contabilidad/open_item_settlement_list.html",
+        titulo=_("Conciliaciones de partidas abiertas") + " - " + APPNAME,
+        source_module=source_module,
+        companies=companies,
+        selected_company=selected_company,
+        consulta=consulta,
+        markers=markers,
+        parties=parties,
+        party_choices=party_choices,
+        selected_party_id=selected_party_id,
+        estado_filtro=estado_filtro,
+        settlement_status=_reconciliation_status,
+        page_heading=_("Conciliaciones de partidas abiertas"),
+        new_url=url_for("contabilidad.open_item_settlement", source_module=source_module),
         detail_url=url_for("contabilidad.open_item_settlement_detail", identifier="__identifier__"),
     )
 
@@ -5795,6 +5910,21 @@ def _open_item_settlement_response(reconciliation, source_module: str, status: s
     )
 
 
+def _open_item_source_no(document_type: str, document_id: str) -> str:
+    """Identificador legible (document_no) de un documento participante."""
+    from cacao_accounting.database import PaymentEntry, PurchaseInvoice, SalesInvoice
+    from cacao_accounting.document_flow.registry import normalize_doctype
+
+    model = {"payment_entry": PaymentEntry, "sales_invoice": SalesInvoice, "purchase_invoice": PurchaseInvoice}.get(
+        normalize_doctype(document_type)
+    )
+    if model is None or not document_id:
+        return ""
+    return str(
+        database.session.execute(database.select(model.document_no).where(model.id == document_id)).scalar_one_or_none() or ""
+    )
+
+
 @contabilidad.route("/open-item-settlement/<identifier>", methods=["GET"])
 @login_required
 def open_item_settlement_detail(identifier: str):
@@ -5845,11 +5975,19 @@ def open_item_settlement_detail(identifier: str):
             )
             continue
         spec = DOCUMENT_TYPES.get(normalize_doctype(str(item.source_type or "")))
+        link = ""
+        if spec is not None and spec.detail_endpoint:
+            try:
+                link = url_for(spec.detail_endpoint, **{spec.detail_arg: str(item.source_id)})
+            except Exception:  # noqa: BLE001 - el enlace es cosmético
+                link = ""
         rows.append(
             {
                 "kind": "selection",
                 "document_type": str(spec.label) if spec and spec.label else str(item.source_type),
                 "document_id": item.source_id,
+                "document_no": _open_item_source_no(str(item.source_type or ""), str(item.source_id or "")),
+                "link": link,
                 "amount": str(item.amount),
                 "allocated_amount": str(item.allocated_amount),
                 "original_currency": source_currencies.get(str(item.reference_id), ""),

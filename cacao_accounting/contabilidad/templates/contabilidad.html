@@ -216,11 +216,15 @@
 
   {# ── Columna 6: Flujo de Efectivo ─────────────────── #}
   <div class="ca-module-card ca-module-card--secondary">
-    <h5><i class="bi bi-arrow-left-right"></i> {{ _("Conciliaci?n") }}</h5>
+    <h5><i class="bi bi-arrow-left-right"></i> {{ _("Conciliación") }}</h5>
     <ul class="ca-module-links">
       {% if acceso.autorizado %}
       <li>
         <a href="{{ url_for('contabilidad.open_item_settlement', source_module='accounting') }}">{{ _('Conciliar partidas abiertas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
+        <a href="{{ url_for('contabilidad.open_item_settlement_list', source_module='accounting') }}">{{ _('Conciliaciones realizadas') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       {% else %}

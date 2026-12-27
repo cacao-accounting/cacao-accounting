@@ -184,6 +184,10 @@
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
       <li>
+        <a href="{{ url_for('contabilidad.open_item_settlement_list', source_module='purchases', party_type='supplier') }}">{{ _('Conciliaciones realizadas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      <li>
         <a href="{{ url_for('compras.compras_reconciliation_panel', company=company) }}">{{ _('Panel de Conciliaciones') }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>

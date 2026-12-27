@@ -135,6 +135,10 @@
           {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
         </li>
         <li>
+          <a href="{{ url_for('contabilidad.open_item_settlement_list', source_module='cash') }}">{{ _('Conciliaciones realizadas') }}</a>
+          {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+        </li>
+        <li>
         <a href="{{ url_for('bancos.bancos_conciliacion_facturas_pagos') }}">{{ _("Conciliación Facturas/Pagos") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
