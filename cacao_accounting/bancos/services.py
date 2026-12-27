@@ -798,6 +798,7 @@ def create_petty_cash_account(
     is_default: bool = False,
     is_active: bool = True,
     notes: str | None = None,
+    _commit: bool = True,
 ) -> PettyCashAccount:
     """Crea una caja chica validando cuenta contable y responsable."""
     if not name.strip():
@@ -833,7 +834,10 @@ def create_petty_cash_account(
         notes=notes,
     )
     database.session.add(registro)
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
     return registro
 
 
@@ -936,6 +940,7 @@ def update_petty_cash_account(
     overdraft_limit: Decimal | None = None,
     notes: str | None = None,
     actor_id: str | None = None,
+    _commit: bool = True,
 ) -> PettyCashAccount:
     """Actualiza los campos editables de una caja chica."""
     _ensure_petty_cash_account_change_is_safe(petty_cash, account_id)
@@ -994,21 +999,26 @@ def update_petty_cash_account(
 
     try:
         database.session.flush()
-        database.session.commit()
+        if _commit:
+            database.session.commit()
     except IntegrityError as exc:
-        database.session.rollback()
+        if _commit:
+            database.session.rollback()
         if _is_petty_cash_name_conflict(exc):
             raise ValueError(_(YA_EXISTE_UNA_CAJA_CHICA_CON_ESE_NOMBRE_EN_LA_CO)) from exc
         raise
     return petty_cash
 
 
-def set_petty_cash_default(petty_cash: PettyCashAccount) -> None:
+def set_petty_cash_default(petty_cash: PettyCashAccount, *, _commit: bool = True) -> None:
     """Marca una caja chica como predeterminada (unica por compania)."""
     lock_default_scope("petty_cash_account", petty_cash.company)
     _clear_default_petty_cash(petty_cash.company)
     petty_cash.is_default = True
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
 
 
 def _clear_default_petty_cash(company: str) -> None:
@@ -1025,10 +1035,13 @@ def _clear_default_petty_cash(company: str) -> None:
     database.session.flush()
 
 
-def toggle_petty_cash_active(petty_cash: PettyCashAccount) -> None:
+def toggle_petty_cash_active(petty_cash: PettyCashAccount, *, _commit: bool = True) -> None:
     """Alterna el estado activo/inactivo sin borrar vales ni su historial."""
     petty_cash.is_active = not petty_cash.is_active
-    database.session.commit()
+    if _commit:
+        database.session.commit()
+    else:
+        database.session.flush()
 
 
 def create_default_petty_cash(company: str, custodian_id: str | None = None) -> PettyCashAccount | None:
