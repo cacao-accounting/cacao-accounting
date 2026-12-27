@@ -4114,7 +4114,11 @@ def _load_landed_cost_new_source(submitted_values):
         abort(400, description=_("Seleccione una sola factura u orden de compra como origen."))
     invoice = _load_landed_cost_invoice(from_invoice_id)
     order = _load_landed_cost_order(from_order_id)
-    source_type = "purchase_invoice" if invoice is not None else "purchase_order" if order is not None else None
+    source_type = None
+    if invoice is not None:
+        source_type = "purchase_invoice"
+    elif order is not None:
+        source_type = "purchase_order"
     return LandedCostSource(
         invoice_id=from_invoice_id,
         order_id=from_order_id,
