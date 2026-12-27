@@ -27,6 +27,8 @@ from cacao_accounting.database import (
 )
 from cacao_accounting.inventario.service import InventoryServiceError, ItemParams, update_item_with_uoms
 
+pytestmark = pytest.mark.usefixtures("master_actor")
+
 
 def _params_with_new_base_uom(new_uom: str) -> ItemParams:
     """Representa la edición de un artículo inventariable con otra UOM base."""

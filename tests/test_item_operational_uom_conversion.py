@@ -32,7 +32,7 @@ FECHA = date(2026, 5, 15)
 
 
 @pytest.fixture
-def item_uom_scenario():
+def item_uom_scenario(master_actor_for):
     """Compañía con UOM base EA y alternativa BOX."""
     app = create_app(
         {
@@ -65,7 +65,8 @@ def item_uom_scenario():
             ]
         )
         database.session.commit()
-    yield app
+    with master_actor_for(app):
+        yield app
     with app.app_context():
         database.session.remove()
         database.engine.dispose()

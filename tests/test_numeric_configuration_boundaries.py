@@ -145,6 +145,7 @@ def test_sales_matching_rejects_negative_price_tolerance_without_mutation(app):
 
 @pytest.mark.parametrize("rate", [Decimal("-1"), Decimal("-0.01")])
 @pytest.mark.usefixtures("entorno_contable")
+@pytest.mark.usefixtures("master_actor")
 def test_item_service_rejects_negative_standard_rate_without_mutating_item(app, rate):
     """El writer de artículos no guarda una tarifa que luego viola el contrato de ventas."""
     with app.app_context():
@@ -160,6 +161,7 @@ def test_item_service_rejects_negative_standard_rate_without_mutating_item(app, 
 
 
 @pytest.mark.usefixtures("entorno_contable")
+@pytest.mark.usefixtures("master_actor")
 def test_item_update_accepts_zero_standard_rate(app):
     """El límite permitido es no negativo; una tarifa gratuita sigue siendo válida."""
     with app.app_context():
@@ -182,6 +184,7 @@ def test_item_update_accepts_zero_standard_rate(app):
 
 
 @pytest.mark.usefixtures("entorno_contable")
+@pytest.mark.usefixtures("master_actor")
 def test_item_create_rejects_negative_standard_rate_before_persisting(app):
     """El writer de alta valida la tarifa antes de insertar el artículo."""
     with app.app_context():

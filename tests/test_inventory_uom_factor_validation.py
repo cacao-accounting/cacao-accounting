@@ -26,7 +26,7 @@ CAJA = "CAJA-12"
 
 
 @pytest.fixture
-def catalogo_uom():
+def catalogo_uom(master_actor_for):
     """Aplicación aislada con artículo, moneda y unidades de medida."""
     application = create_app(
         {
@@ -69,7 +69,8 @@ def catalogo_uom():
             )
         )
         database.session.commit()
-    yield application
+    with master_actor_for(application):
+        yield application
     with application.app_context():
         database.session.remove()
         database.engine.dispose()

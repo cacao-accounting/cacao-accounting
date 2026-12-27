@@ -55,6 +55,7 @@ def test_alta_de_articulo_no_ofrece_uom_inactiva(authenticated_client, uoms_acti
     assert ids["inactiva"] not in cuerpo
 
 
+@pytest.mark.usefixtures("master_actor")
 def test_el_servicio_rechaza_uom_inactiva_en_alta(app, uoms_activas_e_inactivas):
     """Aunque se fuerce el POST, el servicio no crea el artículo."""
     ids = uoms_activas_e_inactivas
@@ -68,6 +69,7 @@ def test_el_servicio_rechaza_uom_inactiva_en_alta(app, uoms_activas_e_inactivas)
         assert database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none() is None
 
 
+@pytest.mark.usefixtures("master_actor")
 def test_edicion_conserva_uom_historica_inactiva(app, authenticated_client, uoms_activas_e_inactivas):
     """Una UOM inactiva ya vinculada se muestra y solo se permite cambiarla por una activa."""
     ids = uoms_activas_e_inactivas

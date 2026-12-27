@@ -44,8 +44,10 @@ from cacao_accounting.database import (
     UOM,
     Unit,
     Warehouse,
-    WarehouseCompanyAccount,
     database,
+)
+from cacao_accounting.inventario.master_data_service import (
+    _validate_warehouse_company_rows as _validate_warehouse_company_rows,
 )
 
 from cacao_accounting.contabilidad.default_accounts import account_label
@@ -474,6 +476,9 @@ def _process_item_edit(item, formulario):
         invalidate_cache("smart-select-master-data")
         flash(_("Artículo actualizado correctamente."), "success")
         return redirect(url_for("inventario.inventario_articulo", item_id=item.code))
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except ValueError as exc:
         database.session.rollback()
         flash_error(exc)
@@ -648,46 +653,6 @@ def _warehouse_company_rows_for_template(form_data: Any) -> list[dict[str, str]]
             }
         )
     return rows or [{"company": "", "company_label": "", "inventory_account_id": "", "inventory_account_label": ""}]
-
-
-def _validate_warehouse_company_rows(rows: list[dict[str, str]]) -> None:
-    """Valida filas contables de bodega por compañía."""
-    if not rows:
-        raise ValueError(_("La bodega requiere al menos una configuración por compañía."))
-    if len(rows) > 1:
-        raise ValueError(_("El modelo actual permite una sola compañía por bodega."))
-    seen: set[str] = set()
-    for row in rows:
-        company = row["company"]
-        if company in seen:
-            raise ValueError(_("No se puede repetir la misma compañía en la bodega."))
-        seen.add(company)
-        company_exists = database.session.execute(database.select(Entity).filter_by(code=company)).scalar_one_or_none()
-        if company_exists is None:
-            raise ValueError(_("La compañía seleccionada no existe."))
-        account_id = row["inventory_account_id"]
-        if not account_id:
-            raise ValueError(_("La cuenta de inventario es obligatoria para la configuración de la bodega."))
-        account = database.session.get(Accounts, account_id)
-        if account is None or account.entity != company:
-            raise ValueError(_("La cuenta de inventario debe pertenecer a la compañía seleccionada."))
-        if (account.account_type or "").strip().lower() != "inventory":
-            raise ValueError(_("La cuenta seleccionada debe ser de tipo inventario."))
-        if not account.active or not account.enabled or account.group:
-            raise ValueError(_("La cuenta de inventario debe estar activa, habilitada y ser una cuenta hoja."))
-
-
-def _save_warehouse_company_rows(warehouse_code: str, rows: list[dict[str, str]]) -> None:
-    """Persist warehouse company accounting configuration."""
-    for row in rows:
-        database.session.add(
-            WarehouseCompanyAccount(
-                warehouse_code=warehouse_code,
-                company=row["company"],
-                inventory_account_id=row["inventory_account_id"] or None,
-                is_active=True,
-            )
-        )
 
 
 def _form_decimal(
