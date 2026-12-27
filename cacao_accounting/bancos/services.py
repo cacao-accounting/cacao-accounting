@@ -5326,6 +5326,25 @@ def _validate_payment_checkbook(
     raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
 
 
+def _finalize_and_commit_payment(
+    payment: PaymentEntry,
+    payload: PaymentPayload,
+    amount: Decimal,
+) -> Any:
+    """Compatibilidad web: finaliza, confirma y redirige el pago.
+
+    Conserva el contrato usado por consumidores y pruebas previas del flujo
+    web; la lógica transaccional vive en ``collection_service``.
+    """
+    from cacao_accounting.bancos.collection_service import _finalize_payment
+
+    actor_id = str(current_user.id) if current_user.is_authenticated else None
+    _finalize_payment(payment, payload, amount, actor_id=actor_id)
+    database.session.commit()
+    flash(_("Pago registrado correctamente."), "success")
+    return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
+
+
 def _create_payment_from_request():
     """Create a payment from the submitted request payload via the public service."""
     from werkzeug.exceptions import HTTPException

@@ -3,7 +3,6 @@
 
 """Modulo administrativo."""
 
-from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
@@ -33,7 +32,6 @@ from cacao_accounting.database import (
     ApprovalRequest,
     Book,
     CompanyDefaultAccount,
-    Currency,
     DimensionType,
     DimensionValue,
     Entity,
@@ -47,11 +45,9 @@ from cacao_accounting.database import (
     Roles,
     RolesAccess,
     SalesMatchingConfig,
-    TAX_TYPES,
     Tax,
     TaxTemplate,
     TaxTemplateItem,
-    UOM,
     User,
     UserCompanyAccess,
     database,
@@ -59,7 +55,6 @@ from cacao_accounting.database import (
 from cacao_accounting.dimension_identity import normalize_dimension_value
 from cacao_accounting.dimension_service import dimension_value_exists
 from cacao_accounting.email_identity import normalize_user_email
-from cacao_accounting.numbers import MAX_CURRENCY_DECIMALS
 
 
 from cacao_accounting.contabilidad.default_accounts import (
@@ -103,7 +98,6 @@ from cacao_accounting.admin.services import (
     _can_create_user,
     _commit_last_admin_transition,
     _crear_usuario_desde_form,
-    _date_form,
     _decimal_form,
     replace_user_company_access,
     _email_settings_values,
@@ -174,7 +168,6 @@ from cacao_accounting.contabilidad.ledger_mapping_service import (
 
 
 from cacao_accounting.i18n import _, _l
-from cacao_accounting.tax_pricing_service import TaxPricingError, validate_tax_template_applicability
 
 ADMIN_LISTA_IMPUESTOS = "admin.lista_impuestos"
 ADMIN_LISTA_PLANTILLAS_IMPUESTO = "admin.lista_plantillas_impuesto"

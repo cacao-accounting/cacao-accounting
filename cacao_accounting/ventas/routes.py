@@ -77,7 +77,6 @@ from cacao_accounting.decorators import (  # noqa: F401
 from cacao_accounting.party_settings import (
     draft_party_company_settings_rows,
     party_company_settings_rows,
-    upsert_party_company_settings_rows,
 )
 
 from cacao_accounting.party_management import (  # noqa: F401

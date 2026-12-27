@@ -46,8 +46,8 @@ from cacao_accounting.database import (
     Warehouse,
     database,
 )
-from cacao_accounting.inventario.master_data_service import (
-    _validate_warehouse_company_rows as _validate_warehouse_company_rows,
+from cacao_accounting.inventario.master_data_service import (  # noqa: F401
+    _validate_warehouse_company_rows,
 )
 
 from cacao_accounting.contabilidad.default_accounts import account_label
