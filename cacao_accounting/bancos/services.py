@@ -111,7 +111,6 @@ from cacao_accounting.list_filters import apply_list_filters, apply_period_filte
 from cacao_accounting.ledger_queries import primary_ledger_id
 
 
-from cacao_accounting.audit_trail_service import log_create
 from cacao_accounting.database.utc import utcnow
 
 LA_CUENTA_BANCARIA_SELECCIONADA_NO_TIENE_MONEDA_ = "La cuenta bancaria seleccionada no tiene moneda configurada."
@@ -4135,6 +4134,8 @@ def _warn_duplicate_payment(payment):
     amount = payment.paid_amount if is_outflow else payment.received_amount
     if not amount or amount <= 0:
         return
+    from flask import has_request_context
+
     window_start = (payment.posting_date or date.today()) - timedelta(days=3)
     window_end = (payment.posting_date or date.today()) + timedelta(days=3)
     matches = (
@@ -4154,7 +4155,7 @@ def _warn_duplicate_payment(payment):
         .scalars()
         .all()
     )
-    if matches:
+    if matches and has_request_context():
         flash(
             "Ya existe un pago similar ({0}) al mismo proveedor/cliente en las ultimas dias. "
             "Verifique que no sea un pago duplicado.".format(matches[0].document_no or matches[0].id),
@@ -5325,70 +5326,39 @@ def _validate_payment_checkbook(
     raise ValueError(_("La chequera seleccionada no está asociada con una serie compatible."))
 
 
-def _finalize_and_commit_payment(
-    payment: PaymentEntry,
-    payload: PaymentPayload,
-    amount: Decimal,
-) -> Any:
-    """Validate references, persist fiscal snapshot, log, and commit."""
-    from cacao_accounting.bancos.external_reference_service import record_initial_payment_external_reference
-
-    record_initial_payment_external_reference(
-        payment=payment,
-        external_reference=payload.get("external_reference") or "",
-        actor_id=str(current_user.id) if current_user.is_authenticated else None,
-    )
-    ref_totals = _save_payment_references(
-        payment,
-        payload.get("lines") or [],
-        allow_order_references=bool(payload.get("advance_mode")),
-    )
-    from cacao_accounting.document_flow.payment import mark_payment_as_advance_if_unallocated
-    from cacao_accounting.document_flow.service import compute_payment_unallocated_amount
-
-    payment.unallocated_amount = compute_payment_unallocated_amount(payment)
-    mark_payment_as_advance_if_unallocated(payment, payment.unallocated_amount)
-    persist_document_fiscal_snapshot(
-        company=str(payment.company or ""),
-        document_type="payment_entry",
-        document_id=payment.id,
-        currency=payment.currency,
-        tax_lines=payload.get("tax_lines"),
-        tax_summary=payload.get("tax_summary"),
-        server_subtotal=ref_totals["payment_amount"],
-        document=payment,
-    )
-    _validate_payment_reference_totals(amount, ref_totals, _payment_withholding_total(payment.id))
-    _warn_duplicate_payment(payment)
-    log_create(payment)
-    database.session.commit()
-    flash(_("Pago registrado correctamente."), "success")
-    return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
-
-
 def _create_payment_from_request():
-    """Create a payment from the submitted request payload."""
+    """Create a payment from the submitted request payload via the public service."""
     from werkzeug.exceptions import HTTPException
+
+    from cacao_accounting.bancos.collection_service import CollectionConflictError, create_payment
 
     try:
         payload = _payment_payload_from_request()
-        payment, amount, mode_of_payment = _build_payment_from_payload(payload)
-        payment.payment_type = payment.payment_type or payload.get("payment_type") or "pay"
-        entity_type = _payment_type_to_entity_type(payment.payment_type)
-        naming_series_id, external_counter_id = _resolve_payment_numbering(payload, payment, mode_of_payment)
-        assign_document_identifier(
-            document=payment,
-            entity_type=entity_type,
-            posting_date_raw=payload.get("posting_date"),
-            naming_series_id=naming_series_id,
-            external_counter_id=external_counter_id,
-            external_number=None,
-            external_context=_payment_identifier_context(payment, mode_of_payment),
+        actor_id = str(current_user.id) if current_user.is_authenticated else ""
+        actor_name = str(getattr(current_user, "name", "") or getattr(current_user, "user", "") or actor_id)
+        payment = create_payment(
+            payload,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            authorization="cash",
+            post=False,
         )
-        return _finalize_and_commit_payment(payment, payload, amount)
+        database.session.commit()
+        flash(_("Pago registrado correctamente."), "success")
+        return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment.id))
     except HTTPException:
         database.session.rollback()
         raise
+    except CollectionConflictError as exc:
+        database.session.rollback()
+        from werkzeug.exceptions import Conflict
+
+        raise Conflict(str(exc)) from exc
+    except PermissionError:
+        database.session.rollback()
+        from flask import abort
+
+        abort(403)
     except (ValueError, ArithmeticError) as exc:
         database.session.rollback()
         flash_error(exc)
@@ -5833,7 +5803,6 @@ def _build_payment_from_payload(payload: PaymentPayload) -> tuple[PaymentEntry, 
     # antes de validar/persistir para no filtrar validaciones a usuarios sin acceso.
     if not company:
         raise ValueError(_("La compañía es obligatoria."))
-    exige_acceso_compania("cash", str(company), "crear", allow_unauthenticated=True)
 
     from cacao_accounting.document_flow.payment import validate_payment_header
 
@@ -6279,3 +6248,85 @@ def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> No
 # El dominio de pagos ejecuta los hooks registrados al cancelar un pago; Bancos
 # aporta la limpieza de conciliaciones y relaciones sin que el core lo importe.
 register_payment_cancellation_hook(_apply_payment_cancellation_hooks)
+
+
+def create_payment(
+    payload,
+    *,
+    actor_id: str,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+    post: bool = False,
+    idempotency_key: str | None = None,
+):
+    """Publica el servicio de creaci?n de pagos sin dependencia HTTP."""
+    from cacao_accounting.bancos.collection_service import create_payment as _create_payment
+
+    return _create_payment(
+        payload,
+        actor_id=actor_id,
+        actor_name=actor_name,
+        authorization=authorization,
+        post=post,
+        idempotency_key=idempotency_key,
+    )
+
+
+def submit_payment(
+    payment: PaymentEntry,
+    *,
+    actor_id: str,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+):
+    """Publica el servicio de posteo de pagos sin dependencia HTTP."""
+    from cacao_accounting.bancos.collection_service import submit_payment as _submit_payment
+
+    return _submit_payment(
+        payment,
+        actor_id=actor_id,
+        actor_name=actor_name,
+        authorization=authorization,
+    )
+
+
+def create_customer_collection(
+    *,
+    company: str,
+    actor_id: str,
+    bank_account_id: str,
+    currency: str,
+    amount,
+    invoice_id: str,
+    reference_no: str | None = None,
+    reference: str | None = None,
+    external_reference: str | None = None,
+    posting_date=None,
+    mode_of_payment: str | None = None,
+    remarks: str | None = None,
+    actor_name: str | None = None,
+    authorization: str = "cash",
+    idempotency_key: str | None = None,
+    allocated_amount=None,
+):
+    """Publica el servicio de cobro de facturas sobre cuenta bancaria/caja."""
+    from cacao_accounting.bancos.collection_service import create_customer_collection as _create_collection
+
+    return _create_collection(
+        company=company,
+        actor_id=actor_id,
+        bank_account_id=bank_account_id,
+        currency=currency,
+        amount=amount,
+        invoice_id=invoice_id,
+        reference_no=reference_no,
+        reference=reference,
+        external_reference=external_reference,
+        posting_date=posting_date,
+        mode_of_payment=mode_of_payment,
+        remarks=remarks,
+        actor_name=actor_name,
+        authorization=authorization,
+        idempotency_key=idempotency_key,
+        allocated_amount=allocated_amount,
+    )

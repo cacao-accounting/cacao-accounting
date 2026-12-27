@@ -1,0 +1,537 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 - 2026 William José Moreno Reyes
+
+"""Servicio público de cobro de facturas sobre cuentas Banco/Efectivo."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+
+from cacao_accounting.approval_engine import approved_execution
+from cacao_accounting.bancos.collection_service import (
+    CollectionAuthorizationError,
+    CollectionConflictError,
+    create_customer_collection,
+)
+from cacao_accounting.contabilidad.arap_gl_reconciliation import reconcile_arap_to_gl
+from cacao_accounting.contabilidad.posting_service import submit_document
+from cacao_accounting.database import (
+    ARAPLedgerEntry,
+    Accounts,
+    AuditTrail,
+    BankAccount,
+    DocumentRelation,
+    ExchangeRate,
+    GLEntry,
+    Item,
+    Modules,
+    Party,
+    PaymentEntry,
+    PaymentReference,
+    Roles,
+    RolesAccess,
+    RolesUser,
+    SalesInvoice,
+    SalesInvoiceItem,
+    User,
+    UserCompanyAccess,
+    database,
+)
+from cacao_accounting.document_flow.payment import compute_outstanding_amount
+from cacao_accounting.internal_control_service import audit_actor
+
+pytestmark = pytest.mark.database
+FECHA = date(2026, 5, 15)
+
+
+def _admin(company: str = "cacao") -> User:
+    """Devuelve el administrador activo con acceso explícito a la compañía."""
+    admin = database.session.execute(select(User).filter_by(user="admin")).scalar_one()
+    if (
+        database.session.execute(select(UserCompanyAccess.id).filter_by(user_id=admin.id, company_code=company)).first()
+        is None
+    ):
+        database.session.add(UserCompanyAccess(user_id=admin.id, company_code=company))
+        database.session.commit()
+    return admin
+
+
+def _cash_account(company: str = "cacao", *, currency: str = "NIO") -> BankAccount:
+    """Crea una cuenta de efectivo BankAccount activa con su cuenta GL."""
+    suffix = uuid4().hex[:8]
+    gl_account = database.session.execute(select(Accounts).filter_by(entity=company, code="1101")).scalar_one_or_none()
+    if currency != "NIO" or gl_account is None:
+        gl_account = Accounts(
+            entity=company,
+            code=f"1101-{suffix}",
+            name=f"Caja {suffix}",
+            classification="asset",
+            account_type="cash",
+            currency=currency,
+            active=True,
+            enabled=True,
+            group=False,
+        )
+        database.session.add(gl_account)
+        database.session.flush()
+    bank_account = BankAccount(
+        company=company,
+        account_kind="cash",
+        account_name=f"Caja POS {suffix}",
+        account_no=f"CASH-{suffix}",
+        currency=currency,
+        gl_account_id=gl_account.id,
+        is_active=True,
+    )
+    database.session.add(bank_account)
+    database.session.commit()
+    return bank_account
+
+
+def _posted_invoice(
+    *,
+    currency: str = "NIO",
+    total: str = "100",
+    exchange_rate: str = "1",
+    rate: str | None = None,
+) -> SalesInvoice:
+    """Crea y contabiliza una factura de venta para el cobro de prueba."""
+    admin = _admin()
+    customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+    item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+    income = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
+    amount = Decimal(total)
+    invoice_rate = Decimal(exchange_rate)
+    invoice = SalesInvoice(
+        company="cacao",
+        posting_date=FECHA,
+        document_date=FECHA,
+        document_no=f"V-{uuid4().hex[:10]}",
+        customer_id=customer.id,
+        customer_name=customer.name,
+        transaction_currency=currency,
+        base_currency="NIO",
+        exchange_rate=invoice_rate,
+        total=amount,
+        base_total=amount * invoice_rate,
+        grand_total=amount,
+        base_grand_total=amount * invoice_rate,
+        outstanding_amount=amount,
+        base_outstanding_amount=amount * invoice_rate,
+    )
+    database.session.add(invoice)
+    database.session.flush()
+    unit_rate = Decimal(rate) if rate is not None else amount
+    database.session.add(
+        SalesInvoiceItem(
+            sales_invoice_id=invoice.id,
+            item_code=item.code,
+            item_name=item.name,
+            qty=Decimal("1"),
+            qty_in_base_uom=Decimal("1"),
+            uom="UND",
+            rate=unit_rate,
+            amount=amount,
+            base_amount=amount * invoice_rate,
+            income_account_id=income.id,
+        )
+    )
+    database.session.flush()
+    with audit_actor(str(admin.id), admin.name), approved_execution(invoice, str(admin.id)):
+        submit_document(invoice)
+    database.session.commit()
+    return invoice
+
+
+def test_collection_posts_payment_gl_ar_and_audit_atomically(entorno_contable_aislado_o_postgresql):
+    """Un cobro NIO crea pago, referencia, relación, GL y AR conciliados."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _cash_account()
+        invoice = _posted_invoice()
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(admin.id),
+            bank_account_id=str(account.id),
+            currency="NIO",
+            amount="60",
+            invoice_id=str(invoice.id),
+            reference_no="TRANSFER-1",
+            posting_date=FECHA,
+            mode_of_payment="cash",
+            remarks="Cobro mostrador",
+            idempotency_key="sale-collection-1",
+        )
+        database.session.commit()
+        payment_id = payment.id
+        invoice_id = invoice.id
+        account_id = account.id
+        gl_account_id = account.gl_account_id
+        admin_id = admin.id
+    with app.app_context():
+        saved = database.session.get(PaymentEntry, payment_id)
+        assert saved is not None
+        assert saved.docstatus == 1
+        assert saved.payment_type == "receive"
+        assert saved.bank_account_id == account_id
+        assert saved.paid_to_account_id == gl_account_id
+        assert saved.paid_from_account_id is None
+        assert saved.reference_no == "TRANSFER-1"
+        assert saved.remarks == "Cobro mostrador"
+        assert saved.received_amount == Decimal("60")
+        saved_invoice = database.session.get(SalesInvoice, invoice_id)
+        assert compute_outstanding_amount(saved_invoice) == Decimal("40")
+        reference = database.session.execute(
+            select(PaymentReference).filter_by(payment_id=payment_id, reference_id=invoice_id)
+        ).scalar_one()
+        assert reference.allocated_amount == Decimal("60")
+        assert reference.outstanding_amount_after == Decimal("40")
+        assert database.session.execute(
+            select(DocumentRelation).filter_by(
+                source_type="sales_invoice",
+                source_id=invoice_id,
+                target_type="payment_entry",
+                target_id=payment_id,
+            )
+        ).scalar_one().amount == Decimal("60")
+        payment_gl = (
+            database.session.execute(
+                select(GLEntry).where(GLEntry.voucher_type == "payment_entry", GLEntry.voucher_id == payment_id)
+            )
+            .scalars()
+            .all()
+        )
+        assert payment_gl
+        assert sum(entry.debit - entry.credit for entry in payment_gl) == Decimal("0")
+        arap_entries = (
+            database.session.execute(
+                select(ARAPLedgerEntry).where(
+                    ARAPLedgerEntry.document_type == "payment_entry",
+                    ARAPLedgerEntry.document_id == payment_id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert arap_entries
+        reconcile_arap_to_gl(company="cacao", party_type="customer", party_id=saved.party_id, as_of_date=FECHA)
+        actions = (
+            database.session.execute(
+                select(AuditTrail.action)
+                .filter_by(document_type="payment_entry", document_id=payment_id)
+                .order_by(AuditTrail.timestamp)
+            )
+            .scalars()
+            .all()
+        )
+        assert actions == ["created", "submitted"]
+        assert all(
+            event.actor_user_id == admin_id
+            for event in database.session.execute(
+                select(AuditTrail).filter_by(document_type="payment_entry", document_id=payment_id)
+            ).scalars()
+        )
+
+
+def test_collection_foreign_currency_converts_base_and_reconciles(entorno_contable_aislado_o_postgresql):
+    """Un cobro en moneda distinta conserva tasas, importes base y conciliación."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        database.session.add(ExchangeRate(origin="USD", destination="NIO", date=FECHA, rate=Decimal("36.50")))
+        database.session.commit()
+        account = _cash_account(currency="USD")
+        invoice = _posted_invoice(currency="USD", total="10", exchange_rate="36.50", rate="10")
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(admin.id),
+            bank_account_id=str(account.id),
+            currency="USD",
+            amount="5",
+            invoice_id=str(invoice.id),
+            posting_date=FECHA,
+            mode_of_payment="cash",
+            reference_no="USD-REF",
+        )
+        database.session.commit()
+        payment_id = payment.id
+        invoice_id = invoice.id
+    with app.app_context():
+        saved = database.session.get(PaymentEntry, payment_id)
+        assert saved is not None
+        assert saved.currency == "USD"
+        assert saved.base_currency == "NIO"
+        assert saved.received_amount == Decimal("5")
+        assert saved.base_received_amount == Decimal("182.50")
+        saved_invoice = database.session.get(SalesInvoice, invoice_id)
+        assert compute_outstanding_amount(saved_invoice) == Decimal("5")
+        reference = database.session.execute(
+            select(PaymentReference).filter_by(payment_id=payment_id, reference_id=invoice_id)
+        ).scalar_one()
+        assert reference.payment_currency == "USD"
+        assert reference.payment_amount == Decimal("5")
+        assert reference.base_allocated_amount == Decimal("182.50")
+        reconcile_arap_to_gl(
+            company="cacao",
+            party_type="customer",
+            party_id=saved.party_id,
+            as_of_date=FECHA,
+        )
+
+
+def test_collection_requires_explicit_pos_authorization_without_cash_roles(entorno_contable_aislado_o_postgresql):
+    """Un cajero POS cobra con permiso POS explícito sin roles de Bancos."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        _admin()
+        database.session.add(Modules(module="pos", default=False, enabled=True))
+        database.session.flush()
+        pos_module = database.session.execute(select(Modules).filter_by(module="pos")).scalar_one()
+        role = Roles(name=f"pos-user-{uuid4().hex[:6]}", note="POS")
+        user = User(
+            user=f"seller-{uuid4().hex[:6]}",
+            name="Cajero POS",
+            password=b"unused",
+            active=True,
+            classification="user",
+            company="cacao",
+        )
+        database.session.add_all([role, user])
+        database.session.flush()
+        database.session.add_all(
+            [
+                RolesAccess(rol_id=role.id, module_id=pos_module.id, access=True, view=True, create=True),
+                RolesUser(user_id=user.id, role_id=role.id, active=True),
+                UserCompanyAccess(user_id=user.id, company_code="cacao"),
+            ]
+        )
+        database.session.commit()
+        account = _cash_account()
+        invoice = _posted_invoice(total="20")
+        with pytest.raises(CollectionAuthorizationError):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(user.id),
+                bank_account_id=str(account.id),
+                currency="NIO",
+                amount="20",
+                invoice_id=str(invoice.id),
+                posting_date=FECHA,
+            )
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(user.id),
+            bank_account_id=str(account.id),
+            currency="NIO",
+            amount="20",
+            invoice_id=str(invoice.id),
+            posting_date=FECHA,
+            authorization="pos",
+        )
+        database.session.commit()
+        assert payment.docstatus == 1
+        assert payment.received_amount == Decimal("20")
+        document = database.session.get(PaymentEntry, payment.id)
+        assert document is not None and document.docstatus == 1
+        event = database.session.execute(
+            select(AuditTrail).filter_by(document_type="payment_entry", document_id=payment.id, action="created")
+        ).scalar_one()
+        assert event.actor_user_id == user.id
+
+
+def test_collection_rollback_removes_invoice_payment_gl_and_ar(entorno_contable_aislado_o_postgresql):
+    """El servicio no confirma: un rollback revierte factura y cobro juntos."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _cash_account()
+        before = {
+            "payments": database.session.execute(select(func.count(PaymentEntry.id))).scalar_one(),
+            "invoices": database.session.execute(select(func.count(SalesInvoice.id))).scalar_one(),
+            "gl": database.session.execute(select(func.count(GLEntry.id))).scalar_one(),
+            "arap": database.session.execute(select(func.count(ARAPLedgerEntry.id))).scalar_one(),
+        }
+        customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+        item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
+        income = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
+        invoice = SalesInvoice(
+            company="cacao",
+            posting_date=FECHA,
+            document_date=FECHA,
+            document_no=f"ROLLBACK-{uuid4().hex[:8]}",
+            customer_id=customer.id,
+            customer_name=customer.name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("30"),
+            base_total=Decimal("30"),
+            grand_total=Decimal("30"),
+            base_grand_total=Decimal("30"),
+            outstanding_amount=Decimal("30"),
+            base_outstanding_amount=Decimal("30"),
+        )
+        database.session.add(invoice)
+        database.session.flush()
+        database.session.add(
+            SalesInvoiceItem(
+                sales_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="UND",
+                rate=Decimal("30"),
+                amount=Decimal("30"),
+                base_amount=Decimal("30"),
+                income_account_id=income.id,
+            )
+        )
+        database.session.flush()
+        with audit_actor(str(admin.id), admin.name), approved_execution(invoice, str(admin.id)):
+            submit_document(invoice)
+        payment = create_customer_collection(
+            company="cacao",
+            actor_id=str(admin.id),
+            bank_account_id=str(account.id),
+            currency="NIO",
+            amount="30",
+            invoice_id=str(invoice.id),
+            posting_date=FECHA,
+            idempotency_key="rollback-key",
+        )
+        assert payment.docstatus == 1
+        database.session.rollback()
+        assert database.session.execute(select(func.count(PaymentEntry.id))).scalar_one() == before["payments"]
+        assert database.session.execute(select(func.count(SalesInvoice.id))).scalar_one() == before["invoices"]
+        assert database.session.execute(select(func.count(GLEntry.id))).scalar_one() == before["gl"]
+        assert database.session.execute(select(func.count(ARAPLedgerEntry.id))).scalar_one() == before["arap"]
+
+
+def test_collection_idempotency_reuses_payment_and_rejects_changed_payload(entorno_contable_aislado_o_postgresql):
+    """La clave idempotente no duplica el pago y rechaza un payload distinto."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _cash_account()
+        invoice = _posted_invoice(total="40")
+        kwargs = {
+            "company": "cacao",
+            "actor_id": str(admin.id),
+            "bank_account_id": str(account.id),
+            "currency": "NIO",
+            "amount": "20",
+            "invoice_id": str(invoice.id),
+            "posting_date": FECHA,
+            "idempotency_key": "collection-idem-1",
+        }
+        first = create_customer_collection(**kwargs)
+        database.session.commit()
+        second = create_customer_collection(**kwargs)
+        assert second.id == first.id
+        with pytest.raises(CollectionConflictError):
+            create_customer_collection(**{**kwargs, "amount": "10"})
+        database.session.rollback()
+        assert (
+            database.session.execute(select(func.count(PaymentEntry.id)).filter_by(payment_type="receive")).scalar_one() == 1
+        )
+
+
+def test_collection_validates_active_authorized_account_and_invoice(entorno_contable_aislado_o_postgresql):
+    """Rechaza cuenta inactiva, ajena, moneda incompatible y factura inv?lida."""
+    env = entorno_contable_aislado_o_postgresql
+    app = env.app
+    with app.app_context():
+        admin = _admin()
+        account = _cash_account()
+        invoice = _posted_invoice(total="25")
+        account.is_active = False
+        database.session.commit()
+        with pytest.raises(ValueError, match="inactiva"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id=str(account.id),
+                currency="NIO",
+                amount="25",
+                invoice_id=str(invoice.id),
+                posting_date=FECHA,
+            )
+        active = _cash_account()
+        with pytest.raises(ValueError, match="no existe"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id="missing-account",
+                currency="NIO",
+                amount="25",
+                invoice_id=str(invoice.id),
+                posting_date=FECHA,
+            )
+        with pytest.raises(ValueError, match="moneda"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id=str(active.id),
+                currency="USD",
+                amount="25",
+                invoice_id=str(invoice.id),
+                posting_date=FECHA,
+            )
+        with pytest.raises(ValueError, match="no existe"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id=str(active.id),
+                currency="NIO",
+                amount="25",
+                invoice_id="missing-invoice",
+                posting_date=FECHA,
+            )
+        draft = SalesInvoice(
+            company="cacao",
+            posting_date=FECHA,
+            document_date=FECHA,
+            document_no=f"DRAFT-{uuid4().hex[:8]}",
+            customer_id=invoice.customer_id,
+            customer_name=invoice.customer_name,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            total=Decimal("10"),
+            base_total=Decimal("10"),
+            grand_total=Decimal("10"),
+            base_grand_total=Decimal("10"),
+            outstanding_amount=Decimal("10"),
+            base_outstanding_amount=Decimal("10"),
+            docstatus=0,
+        )
+        database.session.add(draft)
+        database.session.commit()
+        with pytest.raises(ValueError, match="aprobado"):
+            create_customer_collection(
+                company="cacao",
+                actor_id=str(admin.id),
+                bank_account_id=str(active.id),
+                currency="NIO",
+                amount="10",
+                invoice_id=str(draft.id),
+                posting_date=FECHA,
+            )
+        assert (
+            database.session.execute(
+                select(func.count(PaymentEntry.id)).where(PaymentEntry.payment_type == "receive")
+            ).scalar_one()
+            == 0
+        )

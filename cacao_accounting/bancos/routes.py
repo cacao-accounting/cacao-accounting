@@ -69,7 +69,7 @@ from cacao_accounting.database.helpers import get_active_naming_series
 
 from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 
-from cacao_accounting.contabilidad.posting import PostingError, cancel_document, submit_document
+from cacao_accounting.contabilidad.posting import PostingError, cancel_document
 
 
 from cacao_accounting.document_flow.service import DocumentFlowError, apply_payment_reconciliation
@@ -95,21 +95,15 @@ from cacao_accounting.decorators import (
 from cacao_accounting.version import APPNAME
 from cacao_accounting.document_versioning import check_document_version, reject_stale_document_edit
 
-from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel, log_submit
+from cacao_accounting.audit_trail_service import format_document_timeline, log_cancel
 
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
     PettyCashExpenseLine,
     PettyCashExpenseTaxLineInput,
-    _optional_text,
     _safe_bank_reconciliation_candidates,
-    _validate_bank_account_numbering_defaults,
-    _validate_bank_account_references,
-    _validate_payment_gl_accounts,
-    _ensure_bank_account_counter_mapping,
     _lookup_series_name,
     _lookup_counter_name,
-    _ensure_bank_account_numbering_config,
     _paginate_list,
     _bank_reconciliation_allocated_amount,
     _post_bank_difference_adjustment,
@@ -2960,23 +2954,21 @@ def bancos_pago_submit(payment_id: str):
         abort(400)
     try:
         from cacao_accounting.approval_engine import ApprovalEngine
+        from cacao_accounting.bancos.collection_service import submit_payment
 
         if ApprovalEngine.handle_submission(registro, current_user, "Pago"):
             return redirect(url_for(BANCOS_BANCOS_PAGO, payment_id=payment_id))
 
-        # Revalida al contabilizar: una cuenta pudo desactivarse o convertirse
-        # en agrupadora después de guardar el borrador.
-        _validate_payment_gl_accounts(
-            company=registro.company,
-            payment_type=registro.payment_type,
-            bank_account_id=registro.bank_account_id,
-            target_bank_account_id=registro.target_bank_account_id,
-            paid_from_account_id=registro.paid_from_account_id,
-            paid_to_account_id=registro.paid_to_account_id,
+        submit_payment(
+            registro,
+            actor_id=str(current_user.id),
+            actor_name=str(getattr(current_user, "name", "") or getattr(current_user, "user", "") or current_user.id),
+            authorization="cash",
         )
-        submit_document(registro)  # type: ignore[misc]
-        log_submit(registro)
         database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
     except (PostingError, ValueError) as exc:  # type: ignore[misc]
         database.session.rollback()
         flash(_(str(exc)), "danger")

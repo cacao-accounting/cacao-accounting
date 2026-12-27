@@ -31751,3 +31751,33 @@ msgstr "The only default cost center cannot be deactivated or turned into a grou
 
 msgid "No se puede mover el único centro de costo predeterminado de la compañía."
 msgstr "The company's only default cost center cannot be moved."
+
+msgid "El canal de autorización del cobro no es válido."
+msgstr "The collection authorization channel is not valid."
+
+msgid "El cobro asociado a la clave de idempotencia ya no existe."
+msgstr "The collection associated with the idempotency key no longer exists."
+
+msgid "La reserva de idempotencia del cobro es inválida."
+msgstr "The collection idempotency reservation is invalid."
+
+msgid "Solo se puede aprobar un pago en borrador."
+msgstr "Only a draft payment can be approved."
+
+msgid "El monto del pago es inválido."
+msgstr "The payment amount is invalid."
+
+msgid "La factura a cobrar no existe."
+msgstr "The invoice to collect does not exist."
+
+msgid "La factura a cobrar no pertenece a la compañía del cobro."
+msgstr "The invoice to collect does not belong to the collection company."
+
+msgid "El documento referenciado no es una factura de venta."
+msgstr "The referenced document is not a sales invoice."
+
+msgid "La factura a cobrar no tiene cliente."
+msgstr "The invoice to collect has no customer."
+
+msgid "Debe indicar la factura a cobrar."
+msgstr "You must specify the invoice to collect."
