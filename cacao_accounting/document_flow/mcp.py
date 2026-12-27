@@ -113,13 +113,12 @@ def _request_document_approval_via_mcp(payload: Mapping[str, Any]) -> dict[str, 
 
     if not ApprovalEngine.is_enabled(company):
         raise ValueError(_("El motor de aprobación no está habilitado para esta compañía."))
-    request = ApprovalEngine.request_approval(document, actor=current_user)
-    if request is None:
-        raise ValueError(_("No existe una regla de aprobación aplicable a este documento."))
-    if request.status != PENDING_APPROVAL_STATUS:
-        raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
-
     with audit_actor(user_id, str(getattr(current_user, "name", None) or user_id)), mcp_operation_scope():
+        request = ApprovalEngine.request_approval(document, actor=current_user)
+        if request is None:
+            raise ValueError(_("No existe una regla de aprobación aplicable a este documento."))
+        if request.status != PENDING_APPROVAL_STATUS:
+            raise ValueError(_("El documento ya tiene una solicitud que no está pendiente."))
         log_task_event(
             document,
             "commented",

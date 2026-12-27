@@ -138,3 +138,58 @@ def test_log_deriva_banderas_del_contexto_y_ignora_el_documento(entorno_contable
     # La inyección en el documento no cambia la bandera: rige el contexto (True, False).
     assert (mcp_row.mcp_transaction, mcp_row.mcp_autoapprove) == (True, False)
     assert (auto_row.mcp_transaction, auto_row.mcp_autoapprove) == (True, True)
+
+
+def test_solicitud_aprobacion_mcp_marca_contexto_durante_request_approval(app, monkeypatch):
+    """La creacion de solicitud via MCP marca (True, False) tambien en request_approval (#2842).
+
+    El hallazgo QA1 senalo que ApprovalEngine.request_approval se ejecutaba
+    fuera del mcp_operation_scope, por lo que la evidencia primaria de la
+    solicitud quedaba como accion web. Este test ancla que la mutacion de
+    aprobacion observa el contexto MCP antes de confirmar.
+    """
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from cacao_accounting.document_flow import mcp as mcp_flow
+
+    observed = {}
+
+    class FakeApprovalEngine:
+        @staticmethod
+        def is_enabled(_company):
+            return True
+
+        @staticmethod
+        def request_approval(document, *, actor=None):
+            observed["request_approval_flags"] = current_mcp_flags()
+            return SimpleNamespace(id="APR-CTX", status="Pending Approval")
+
+    user = SimpleNamespace(id="USER-1", is_authenticated=True, name="Requester")
+    document = SimpleNamespace(id="DOC-1", company="cacao", docstatus=0)
+
+    with app.app_context():
+        monkeypatch.setattr(mcp_flow, "current_user", user)
+        monkeypatch.setattr(
+            mcp_flow, "get_document_type", lambda _: SimpleNamespace(module="sales", permission_module="sales")
+        )
+        monkeypatch.setattr(mcp_flow, "get_document_fresh", lambda *_: document)
+        monkeypatch.setattr(mcp_flow, "document_matches_type", lambda *_: True)
+        monkeypatch.setattr(mcp_flow, "exige_acceso_compania", lambda *args: None)
+        monkeypatch.setattr("cacao_accounting.document_flow.lock_document_flow_document", lambda *_: None)
+        monkeypatch.setattr("cacao_accounting.approval_engine.ApprovalEngine", FakeApprovalEngine)
+        monkeypatch.setattr(mcp_flow, "audit_actor", lambda *_: nullcontext())
+        monkeypatch.setattr(
+            mcp_flow,
+            "log_task_event",
+            lambda *_args, **_kwargs: observed.setdefault("log_task_event_flags", current_mcp_flags()),
+        )
+        monkeypatch.setattr(mcp_flow.database.session, "commit", lambda: None)
+
+        mcp_flow.request_document_approval_via_mcp(
+            {"company_id": "cacao", "document_type": "sales_invoice", "document_id": "DOC-1"}
+        )
+
+    assert observed["request_approval_flags"] == (True, False)
+    assert observed["log_task_event_flags"] == (True, False)
+    assert current_mcp_flags() == (False, False)
