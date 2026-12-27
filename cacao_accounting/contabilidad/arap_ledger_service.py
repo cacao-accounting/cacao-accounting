@@ -145,6 +145,21 @@ def _book_entries_for(ledger_id: str | None, entries: Iterable[GLEntry]) -> list
     return [entry for entry in entries if str(getattr(entry, "ledger_id", None) or "") == str(ledger_id or "")]
 
 
+def _book_entry_account(
+    gl_entry: GLEntry | None,
+    account_id: str | None,
+    account_code: str | None,
+) -> tuple[str | None, str | None]:
+    """Resuelve la cuenta contable y su código para una valoración por libro."""
+    resolved_account_id = str(account_id or getattr(gl_entry, "account_id", None) or "") or None
+    resolved_account_code = str(account_code or getattr(gl_entry, "account_code", None) or "") or None
+    if resolved_account_id and not resolved_account_code:
+        account = database.session.get(Accounts, resolved_account_id)
+        if account is not None:
+            resolved_account_code = str(account.code or "") or None
+    return resolved_account_id, resolved_account_code
+
+
 def _add_book_entry(
     movement: ARAPLedgerEntry,
     *,
@@ -153,6 +168,8 @@ def _add_book_entry(
     gl_entry: GLEntry | None,
     is_reversal: bool = False,
     reversal_of: ARAPLedgerBookEntry | None = None,
+    account_id: str | None = None,
+    account_code: str | None = None,
 ) -> None:
     """Agrega una valoración por libro con débito/crédito normalizado."""
     if not amount:
@@ -168,6 +185,7 @@ def _add_book_entry(
     else:
         debit = -book_amount if book_amount < 0 else Decimal("0")
         credit = book_amount if book_amount > 0 else Decimal("0")
+    resolved_account_id, resolved_account_code = _book_entry_account(gl_entry, account_id, account_code)
     row = ARAPLedgerBookEntry(
         ledger_entry_id=movement.id,
         ledger_id=book.id,
@@ -180,13 +198,21 @@ def _add_book_entry(
         debit=debit,
         credit=credit,
         gl_entry_id=getattr(gl_entry, "id", None),
+        account_id=resolved_account_id,
+        account_code=resolved_account_code,
         is_reversal=is_reversal,
         reversal_of=getattr(reversal_of, "id", None),
     )
     database.session.add(row)
 
 
-def _add_synthetic_opening_books(movement: ARAPLedgerEntry, party_id: str | None, fallback_rate: Decimal) -> None:
+def _add_synthetic_opening_books(
+    movement: ARAPLedgerEntry,
+    party_id: str | None,
+    fallback_rate: Decimal,
+    *,
+    account_id: str | None = None,
+) -> None:
     """Valora una apertura sintética en cada libro activo de la compañía.
 
     ``fallback_rate`` es la tasa histórica del documento o del pago que origina
@@ -212,7 +238,7 @@ def _add_synthetic_opening_books(movement: ARAPLedgerEntry, party_id: str | None
         candidates = _book_entries_for(str(book.id), party_entries)
         if candidates:
             amount = sum((_book_value_from_gl(row, movement.ledger_type) for row in candidates), Decimal("0"))
-            _add_book_entry(movement, book=book, amount=amount, gl_entry=candidates[0])
+            _add_book_entry(movement, book=book, amount=amount, gl_entry=candidates[0], account_id=account_id)
             continue
         rate = _book_exchange_rate(
             movement.company,
@@ -226,6 +252,7 @@ def _add_synthetic_opening_books(movement: ARAPLedgerEntry, party_id: str | None
             book=book,
             amount=(document_amount * rate).quantize(_book_quantum(str(book.currency or movement.currency))),
             gl_entry=None,
+            account_id=account_id,
         )
 
 
@@ -601,6 +628,7 @@ def _populate_existing_payment_opening_books(
     """Popula las valoraciones por libro si la apertura ya existe pero no tenia valoraciones."""
     if not existing_opening.book_entries and total:
         party_entries = _party_gl_entries(entries, _party_id(document))
+        payment_account_id = str(getattr(party_entries[0], "account_id", None) or "") if party_entries else None
         payment_currency = str(_currency(document) or "")
         payment_date = getattr(document, "posting_date", None) or date.today()
         for book in _active_books(str(document.company)):
@@ -618,7 +646,21 @@ def _populate_existing_payment_opening_books(
                 book=book,
                 amount=(payment_sign * total * rate).quantize(_book_quantum(str(book.currency or payment_currency))),
                 gl_entry=opening_gl,
+                account_id=payment_account_id,
             )
+
+
+def _book_control_account_id(
+    company: str,
+    document_type: str,
+    document_id: str,
+    party_id: str | None,
+    cache: ARAPOpenItem | None,
+) -> str | None:
+    """Resuelve la cuenta de control desde la proyección o el GL histórico."""
+    if cache is not None and cache.account_id:
+        return str(cache.account_id)
+    return _party_account_from_gl(company, document_type, document_id, party_id or "")
 
 
 def _process_payment_reference(
@@ -693,6 +735,9 @@ def _process_payment_reference(
     # que la matriz AR/AP contra GL permanezca reconciliada cuando el pago se
     # hace a una tasa distinta de la factura.
     document_rate_date = getattr(target, "posting_date", None) or payment_date
+    target_account_id = _book_control_account_id(
+        str(document.company), _document_type(target), str(target.id), _party_id(target), target_cache
+    )
     for book in _active_books(str(document.company)):
         target_currency = str(_currency(target) or reference.currency or payment_currency)
         target_rate = _book_exchange_rate(
@@ -704,7 +749,13 @@ def _process_payment_reference(
         )
         book_amount = (target_delta * target_rate).quantize(_book_quantum(str(book.currency or target_currency)))
         candidates = _book_entries_for(str(book.id), party_entries)
-        _add_book_entry(target_movement, book=book, amount=book_amount, gl_entry=candidates[0] if candidates else None)
+        _add_book_entry(
+            target_movement,
+            book=book,
+            amount=book_amount,
+            gl_entry=candidates[0] if candidates else None,
+            account_id=target_account_id,
+        )
     applied = _new_movement(
         document,
         amount=-payment_sign * _payment_reference_amount(reference),
@@ -716,6 +767,7 @@ def _process_payment_reference(
         ),
     )
     movements.append(applied)
+    payment_account_id = str(getattr(party_entries[0], "account_id", None) or "") if party_entries else None
     _add_payment_reference_book_entries(
         movement=applied,
         document=document,
@@ -723,6 +775,7 @@ def _process_payment_reference(
         payment_currency=payment_currency,
         payment_date=payment_date,
         payment_sign=payment_sign,
+        payment_account_id=payment_account_id,
     )
     return movements
 
@@ -740,6 +793,7 @@ def _add_payment_reference_book_entries(
     payment_currency: str,
     payment_date: date,
     payment_sign: Decimal,
+    payment_account_id: str | None = None,
 ) -> None:
     """Add a payment allocation entry in every active book currency."""
     payment_amount = _payment_reference_amount(reference)
@@ -756,6 +810,7 @@ def _add_payment_reference_book_entries(
             book=book,
             amount=(-payment_sign * payment_amount * rate).quantize(_book_quantum(str(book.currency or payment_currency))),
             gl_entry=None,
+            account_id=payment_account_id,
         )
 
 
@@ -902,6 +957,7 @@ def _value_payment_movement_in_books(
             book=book,
             amount=(signed_amount * rate).quantize(_book_quantum(str(book.currency or context.payment_currency))),
             gl_entry=gl_entry,
+            account_id=context.payment_account_id or None,
         )
 
 
@@ -998,7 +1054,13 @@ def _resolve_application_target_item(
                 voucher_id=str(document.id),
             ),
         )
-        _add_synthetic_opening_books(target_opening, party_id, _decimal(getattr(document, "exchange_rate", None)))
+        target_account_id = _book_control_account_id(company, document_type, str(document.id), party_id, target_cache)
+        _add_synthetic_opening_books(
+            target_opening,
+            party_id,
+            _decimal(getattr(document, "exchange_rate", None)),
+            account_id=target_account_id,
+        )
         new_movements.append(target_opening)
     if target_cache is None:
         target_cache = _cache_for_movement(target_opening)
@@ -1074,7 +1136,13 @@ def _resolve_application_payment_item(
                 voucher_id=payment_id,
             ),
         )
-        _add_synthetic_opening_books(payment_opening, party_id, _decimal(getattr(payment, "exchange_rate", None)))
+        payment_account_id = _book_control_account_id(company, payment_type, payment_id, party_id, payment_cache)
+        _add_synthetic_opening_books(
+            payment_opening,
+            party_id,
+            _decimal(getattr(payment, "exchange_rate", None)),
+            account_id=payment_account_id,
+        )
         new_movements.append(payment_opening)
     if payment_cache is None:
         payment_cache = _cache_for_movement(payment_opening)
@@ -1341,12 +1409,25 @@ def _build_application_movements(context: ApplicationMovementContext) -> list[AR
         book_quantum = _book_quantum(str(book.currency or context.document_currency))
         target_book_amount = (target_delta * target_rate).quantize(book_quantum)
         payment_book_amount = (-payment_sign * context.consumed * payment_rate).quantize(book_quantum)
-        _add_book_entry(target_movement, book=book, amount=target_book_amount, gl_entry=None)
-        _add_book_entry(payment_movement, book=book, amount=payment_book_amount, gl_entry=None)
+        target_book_account_id = _application_control_account(context.target_opening, book, context.target_cache)
+        payment_book_account_id = _application_control_account(context.payment_opening, book, context.payment_cache)
+        _add_book_entry(
+            target_movement,
+            book=book,
+            amount=target_book_amount,
+            gl_entry=None,
+            account_id=target_book_account_id,
+        )
+        _add_book_entry(
+            payment_movement,
+            book=book,
+            amount=payment_book_amount,
+            gl_entry=None,
+            account_id=payment_book_account_id,
+        )
         difference = target_book_amount + payment_book_amount
         if difference:
-            control_account_id = _application_control_account(context.target_opening, book, context.target_cache)
-            fx_entries.extend(_realized_exchange_entries(context, book, difference, control_account_id))
+            fx_entries.extend(_realized_exchange_entries(context, book, difference, target_book_account_id))
     if fx_entries:
         database.session.add_all(fx_entries)
         database.session.flush()
@@ -1891,9 +1972,21 @@ def _apply_journal_open_item(
         source_rate = _movement_book_exchange_rate(source, book) or _book_exchange_rate(
             str(document.entity), source.currency, str(book.currency or source.currency), posting_date, Decimal("0")
         )
-        _add_book_entry(target_movement, book=book, amount=target_delta * target_rate, gl_entry=None)
+        _add_book_entry(
+            target_movement,
+            book=book,
+            amount=target_delta * target_rate,
+            gl_entry=None,
+            account_id=target.account_id,
+        )
         source_value = -source_consumed if source_signed > 0 else source_consumed
-        _add_book_entry(source_allocation, book=book, amount=source_value * source_rate, gl_entry=None)
+        _add_book_entry(
+            source_allocation,
+            book=book,
+            amount=source_value * source_rate,
+            gl_entry=None,
+            account_id=source_cache.account_id,
+        )
     _decrease_open_item_cache(source_cache.id, source_consumed)
     return source_allocation
 
@@ -2300,6 +2393,8 @@ def _reverse_arap_movement(
                 gl_entry=None,
                 is_reversal=True,
                 reversal_of=book_row,
+                account_id=book_row.account_id,
+                account_code=book_row.account_code,
             )
     cache = database.session.execute(
         select(ARAPOpenItem)

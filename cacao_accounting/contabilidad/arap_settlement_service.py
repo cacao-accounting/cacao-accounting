@@ -630,7 +630,13 @@ def _post_item_movements(
             value = item_values[(str(item.open_item_id), str(book.id))]
             delta = _item_delta(item.ledger_type, planned.candidate.direction, value)
             gl_entry = gl_by_account.get((str(book.id), str(item.account_id)))
-            _add_book_entry(movement, book=book, amount=delta, gl_entry=gl_entry)
+            _add_book_entry(
+                movement,
+                book=book,
+                amount=delta,
+                gl_entry=gl_entry,
+                account_id=item.account_id,
+            )
         movements.append(movement)
     return movements
 
@@ -821,6 +827,8 @@ def _reverse_arap_settlement_rows(
                     gl_entry=None,
                     is_reversal=True,
                     reversal_of=book_row,
+                    account_id=book_row.account_id,
+                    account_code=book_row.account_code,
                 )
 
 
@@ -962,17 +970,22 @@ def cancel_open_item_settlement(
 
 def _settlement_child_execution(reconciliation: Reconciliation, journal_id: str, actor_id: str):
     """Authorize the generated journal as a child of the settlement operation."""
-    from contextlib import ExitStack
+    from collections.abc import Iterator
+    from contextlib import ExitStack, contextmanager
 
     from cacao_accounting.approval_engine import approved_child_execution, approved_execution
 
-    journal = database.session.get(ComprobanteContable, journal_id)
-    if journal is None:
-        raise OpenItemSettlementError(_("No existe el comprobante autom?tico de la conciliaci?n."))
-    stack = ExitStack()
-    stack.enter_context(approved_execution(reconciliation, actor_id))
-    stack.enter_context(approved_child_execution(reconciliation, journal, "journal_entry"))
-    return stack
+    @contextmanager
+    def _execution_scope() -> Iterator[None]:
+        journal = database.session.get(ComprobanteContable, journal_id)
+        if journal is None:
+            raise OpenItemSettlementError(_("No existe el comprobante automático de la conciliación."))
+        with ExitStack() as stack:
+            stack.enter_context(approved_execution(reconciliation, actor_id))
+            stack.enter_context(approved_child_execution(reconciliation, journal, "journal_entry"))
+            yield
+
+    return _execution_scope()
 
 
 def _refresh_source_balances_from_rows(rows: Iterable[ReconciliationItem]) -> None:

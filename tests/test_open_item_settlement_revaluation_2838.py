@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select, update
 
 from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.contabilidad.arap_settlement_service import (
     OpenItemSettlementError,
     _reconciliation_status,
@@ -137,35 +138,20 @@ def _seed_fx_apertura(ledger_type: str, document_id: str, document_type: str, *,
     database.session.flush()
     signo_contable = valor_libro if ledger_type == "AR" else -valor_libro
     for libro in database.session.execute(select(Book).filter_by(entity="cacao", status="activo")).scalars():
-        database.session.add(
-            GLEntry(
-                company="cacao",
-                ledger_id=libro.id,
-                account_id=account_id,
-                party_type=party_type,
-                party_id=party_id,
-                posting_date=OPENED,
-                voucher_type=document_type,
-                voucher_id=document_id,
-                debit=max(signo_contable, Decimal("0")),
-                credit=max(-signo_contable, Decimal("0")),
-            )
+        gl_entry = GLEntry(
+            company="cacao",
+            ledger_id=libro.id,
+            account_id=account_id,
+            party_type=party_type,
+            party_id=party_id,
+            posting_date=OPENED,
+            voucher_type=document_type,
+            voucher_id=document_id,
+            debit=max(signo_contable, Decimal("0")),
+            credit=max(-signo_contable, Decimal("0")),
         )
-        database.session.add(
-            ARAPLedgerBookEntry(
-                ledger_entry_id=ledger.id,
-                ledger_id=libro.id,
-                posting_date=OPENED,
-                document_currency="USD",
-                book_currency=libro.currency,
-                document_amount=monto,
-                book_amount=valor_libro,
-                exchange_rate=abs(valor_libro / monto),
-                debit=max(signo_contable, Decimal("0")),
-                credit=max(-signo_contable, Decimal("0")),
-                account_id=account_id,
-            )
-        )
+        database.session.add(gl_entry)
+        _add_book_entry(ledger, book=libro, amount=valor_libro, gl_entry=gl_entry)
     database.session.add(
         ARAPOpenItem(
             company="cacao",
@@ -203,6 +189,7 @@ def _seed_revaluacion(
     debit: str,
     credit: str,
     at_date: date = REVALUED,
+    open_amount: str = "100",
 ) -> None:
     """Registra una revaluación publicada con su línea GL en la cuenta de control."""
     party_code = "CLI001" if ledger_type == "AR" else "PRV001"
@@ -253,7 +240,7 @@ def _seed_revaluacion(
                 ledger_id=libro.id,
                 original_currency_id="USD",
                 ledger_currency_id=libro.currency,
-                open_amount_original=Decimal("100"),
+                open_amount_original=Decimal(open_amount),
                 closing_rate=Decimal("36"),
                 journal_line_id=line.id,
             )
@@ -265,7 +252,16 @@ def _partida(document_id: str) -> ARAPOpenItem:
     return database.session.execute(select(ARAPOpenItem).where(ARAPOpenItem.document_id == document_id)).scalar_one()
 
 
-def _conciliar(party_type: str, party_id: str, invoice_item: str, counterpart_item: str, nominal: str, key: str) -> str:
+def _conciliar(
+    party_type: str,
+    party_id: str,
+    invoice_item: str,
+    counterpart_item: str,
+    nominal: str,
+    key: str,
+    *,
+    at_date: date = APPLIED,
+) -> str:
     """Prepara y contabiliza una compensación 1:1.
 
     ``nominal`` es el importe en la moneda original (USD); el servicio espera el
@@ -281,7 +277,7 @@ def _conciliar(party_type: str, party_id: str, invoice_item: str, counterpart_it
         party_type=party_type,
         party_id=party_id,
         application_currency="NIO",
-        at_date=APPLIED,
+        at_date=at_date,
         period_id="P2026-05",
         selections=selections,
         application_key=key,
@@ -380,6 +376,72 @@ def test_descargas_sucesivas_no_recontar_la_revaluacion(
         )
         assert _montos_aplicados(invoice["document_id"]) == [Decimal(value) for value in esperado for _ in range(2)]
         assert _montos_aplicados(counterpart["document_id"]) == [Decimal("1800") for _ in range(4)]
+        assert _proyeccion(invoice["document_id"]) == Decimal("0")
+        assert _proyeccion(counterpart["document_id"]) == Decimal("0")
+
+
+@pytest.mark.parametrize(
+    ("ledger_type", "debito", "credito"),
+    [("AR", "100", "0"), ("AP", "0", "100")],
+)
+def test_revaluacion_posterior_a_aplicacion_parcial_usa_el_saldo_abierto_actual(
+    entorno_contable_aislado_o_postgresql, ledger_type, debito, credito
+):
+    """Una revaluación del remanente se valora sobre su saldo abierto real (OPA-45).
+
+    La apertura y la primera aplicación nacen del ledger de posting; no se
+    siembra `account_id` artificialmente en `ARAPLedgerBookEntry`.
+    """
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice = _seed_fx_apertura(
+            ledger_type,
+            f"POST-REVAL-INV-{ledger_type}",
+            "sales_invoice" if ledger_type == "AR" else "purchase_invoice",
+            nominal="100",
+            book="3500",
+        )
+        counterpart = _seed_fx_apertura(
+            ledger_type,
+            f"POST-REVAL-PAY-{ledger_type}",
+            "payment_entry",
+            nominal="-100",
+            book="3600",
+        )
+        _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(counterpart["document_id"]).id),
+            "50",
+            f"post-reval-first-{ledger_type}",
+        )
+        _seed_revaluacion(
+            ledger_type,
+            invoice["document_type"],
+            invoice["document_id"],
+            invoice["account_id"],
+            debit=debito,
+            credit=credito,
+            at_date=date(2026, 5, 22),
+            open_amount="50",
+        )
+        _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(counterpart["document_id"]).id),
+            "50",
+            f"post-reval-second-{ledger_type}",
+            at_date=date(2026, 5, 25),
+        )
+        assert _montos_aplicados(invoice["document_id"]) == [
+            Decimal("-1750"),
+            Decimal("-1750"),
+            Decimal("-1850"),
+            Decimal("-1850"),
+        ]
+        assert _montos_aplicados(counterpart["document_id"]) == [Decimal("1800")] * 4
         assert _proyeccion(invoice["document_id"]) == Decimal("0")
         assert _proyeccion(counterpart["document_id"]) == Decimal("0")
 

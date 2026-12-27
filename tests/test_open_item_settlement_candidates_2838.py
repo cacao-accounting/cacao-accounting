@@ -17,6 +17,7 @@ from cacao_accounting.contabilidad.arap_allocation import (
     lock_open_item_settlement_plan,
     plan_open_item_settlement,
 )
+from cacao_accounting.contabilidad.arap_ledger_service import _add_book_entry
 from cacao_accounting.contabilidad.arap_settlement_service import (
     SETTLEMENT_ITEM_REFERENCE,
     SETTLEMENT_PAIR_REFERENCE,
@@ -118,35 +119,27 @@ def _seed_item(
     signed = Decimal(amount)
     accounting_sign = signed if ledger_type == "AR" else -signed
     for book in books:
+        gl_entry = None
         if with_gl:
-            database.session.add(
-                GLEntry(
-                    company="cacao",
-                    ledger_id=book.id,
-                    account_id=account_id,
-                    party_type=party_type,
-                    party_id=party_id,
-                    posting_date=OPENED,
-                    voucher_type=document_type,
-                    voucher_id=document_id,
-                    debit=max(accounting_sign, Decimal("0")),
-                    credit=max(-accounting_sign, Decimal("0")),
-                )
-            )
-        database.session.add(
-            ARAPLedgerBookEntry(
-                ledger_entry_id=ledger.id,
+            gl_entry = GLEntry(
+                company="cacao",
                 ledger_id=book.id,
+                account_id=account_id,
+                party_type=party_type,
+                party_id=party_id,
                 posting_date=OPENED,
-                document_currency=currency,
-                book_currency=book.currency,
-                document_amount=signed,
-                book_amount=signed,
-                exchange_rate=Decimal("1"),
+                voucher_type=document_type,
+                voucher_id=document_id,
                 debit=max(accounting_sign, Decimal("0")),
                 credit=max(-accounting_sign, Decimal("0")),
-                account_id=account_id,
             )
+            database.session.add(gl_entry)
+        _add_book_entry(
+            ledger,
+            book=book,
+            amount=signed,
+            gl_entry=gl_entry,
+            account_id=account_id if gl_entry is None else None,
         )
     item = None
     if with_projection:
