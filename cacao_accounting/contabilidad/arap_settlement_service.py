@@ -824,6 +824,40 @@ def _reverse_arap_settlement_rows(
                 )
 
 
+def _lock_reversal_period(reconciliation: Reconciliation, cancellation_date: date) -> AccountingPeriod:
+    """Validate the temporal and period rules of a reversal and lock its period.
+
+    Una reversión nunca puede preceder a la conciliación original: la fecha
+    efectiva debe ser posterior o igual, en un período abierto y habilitado.
+    Una anulación del mismo período conserva la fecha original del registro.
+    """
+    from cacao_accounting.document_identifiers import validate_accounting_period
+
+    if cancellation_date < reconciliation.recon_date:
+        raise OpenItemSettlementError(_("La fecha de reversión no puede ser anterior a la fecha de la conciliación."))
+    source_period = resolve_accounting_period(str(reconciliation.company), reconciliation.recon_date)
+    period = resolve_accounting_period(str(reconciliation.company), cancellation_date)
+    if source_period.id == period.id and cancellation_date != reconciliation.recon_date:
+        raise OpenItemSettlementError(_("Una anulación del mismo período debe usar la fecha original."))
+    if period.fiscal_year_id:
+        database.session.execute(
+            select(FiscalYear)
+            .where(FiscalYear.id == period.fiscal_year_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one()
+    locked_period = database.session.execute(
+        select(AccountingPeriod)
+        .where(AccountingPeriod.id == period.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    validate_accounting_period(str(reconciliation.company), cancellation_date)
+    if locked_period.entity != reconciliation.company or locked_period.is_closed or not locked_period.enabled:
+        raise OpenItemSettlementError(_("El período de reversión está cerrado o deshabilitado."))
+    return locked_period
+
+
 def cancel_open_item_settlement(
     reconciliation_id: str,
     *,
@@ -838,7 +872,6 @@ def cancel_open_item_settlement(
         _reserve_sqlite_open_item_writer,
     )
     from cacao_accounting.contabilidad.journal_service import cancel_submitted_journal
-    from cacao_accounting.document_identifiers import validate_accounting_period
 
     if not reason.strip():
         raise OpenItemSettlementError(_("Debe indicar el motivo de la reversión."))
@@ -856,31 +889,12 @@ def cancel_open_item_settlement(
         return reconciliation
     if _reconciliation_status(reconciliation_id) != "reconciled":
         raise OpenItemSettlementError(_("Solo se puede revertir una conciliación contabilizada."))
-    source_period = resolve_accounting_period(str(reconciliation.company), reconciliation.recon_date)
-    period = resolve_accounting_period(str(reconciliation.company), cancellation_date)
-    if source_period.id == period.id and cancellation_date != reconciliation.recon_date:
-        raise OpenItemSettlementError(_("Una anulación del mismo período debe usar la fecha original."))
+    period = _lock_reversal_period(reconciliation, cancellation_date)
     selection_rows = _selection_rows(reconciliation_id)
     open_item_ids = [str(row.reference_id) for row in selection_rows]
     selected_sources = sorted({(str(row.source_type), str(row.source_id)) for row in selection_rows})
     for document_type, document_id in selected_sources:
         lock_document_flow_document(document_type, document_id)
-    if period.fiscal_year_id:
-        database.session.execute(
-            select(FiscalYear)
-            .where(FiscalYear.id == period.fiscal_year_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).scalar_one()
-    period = database.session.execute(
-        select(AccountingPeriod)
-        .where(AccountingPeriod.id == period.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one()
-    validate_accounting_period(str(reconciliation.company), cancellation_date)
-    if period.entity != reconciliation.company or period.is_closed or not period.enabled:
-        raise OpenItemSettlementError(_("El período de reversión está cerrado o deshabilitado."))
     source_caches = list(
         database.session.execute(
             select(ARAPOpenItem)

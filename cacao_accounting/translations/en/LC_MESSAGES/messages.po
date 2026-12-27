@@ -31524,6 +31524,9 @@ msgstr "The reversal period is closed or disabled."
 msgid "Una anulación del mismo período debe usar la fecha original."
 msgstr "A cancellation in the same period must use the original date."
 
+msgid "La fecha de reversión no puede ser anterior a la fecha de la conciliación."
+msgstr "The reversal date cannot be earlier than the settlement date."
+
 msgid "No se pudieron bloquear todas las partidas de la conciliación."
 msgstr "Not all settlement open items could be locked."
 

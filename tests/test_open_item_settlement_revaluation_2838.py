@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 William José Moreno Reyes
 
-"""Valoración histórica con revaluación de conciliaciones (#2838)."""
+"""Valoración histórica con revaluación y reversión temporal de conciliaciones (#2838)."""
 
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
 from cacao_accounting.contabilidad.arap_settlement_service import (
+    OpenItemSettlementError,
+    _reconciliation_status,
     cancel_open_item_settlement,
     post_open_item_settlement,
     prepare_open_item_settlement,
@@ -21,6 +23,7 @@ from cacao_accounting.database import (
     ARAPLedgerEntry,
     ARAPOpenItem,
     Accounts,
+    AccountingPeriod,
     Book,
     ComprobanteContable,
     CompanyDefaultAccount,
@@ -38,6 +41,7 @@ from cacao_accounting.database import (
 OPENED = date(2026, 5, 15)
 REVALUED = date(2026, 5, 10)
 APPLIED = date(2026, 5, 20)
+ANTERIOR = date(2026, 4, 20)
 
 
 def _actor_id() -> str:
@@ -449,3 +453,107 @@ def test_reversion_restaura_el_pendiente_revaluado(entorno_contable_aislado_o_po
         assert _montos_aplicados(invoice["document_id"]) == [Decimal("-1800") for _ in range(4)]
         assert _proyeccion(invoice["document_id"]) == Decimal("50")
         assert _proyeccion(counterpart["document_id"]) == Decimal("50")
+
+
+@pytest.mark.parametrize("con_gl", [False, True])
+def test_reversion_no_puede_preceder_a_la_conciliacion(entorno_contable_aislado_o_postgresql, con_gl):
+    """Una fecha de reversión anterior a la conciliación se rechaza sin mutar evidencia."""
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice = _seed_fx_apertura("AR", f"TEMPORAL-INV-{int(con_gl)}", "sales_invoice", nominal="100", book="100")
+        counterpart = _seed_fx_apertura("AR", f"TEMPORAL-PAY-{int(con_gl)}", "payment_entry", nominal="-100", book="100")
+        if con_gl:
+            alt_account = Accounts(
+                entity="cacao",
+                code="1198",
+                name="Cobrar alternas",
+                classification="asset",
+                account_type="receivable",
+                currency="NIO",
+                group=False,
+                active=True,
+                enabled=True,
+            )
+            database.session.add(alt_account)
+            database.session.flush()
+            payment_opening = database.session.execute(
+                select(ARAPLedgerEntry).where(
+                    ARAPLedgerEntry.document_type == "payment_entry",
+                    ARAPLedgerEntry.document_id == counterpart["document_id"],
+                    ARAPLedgerEntry.event_type == "opening",
+                )
+            ).scalar_one()
+            payment_opening.account_id = str(alt_account.id)
+            database.session.execute(
+                update(ARAPLedgerBookEntry)
+                .where(ARAPLedgerBookEntry.ledger_entry_id == payment_opening.id)
+                .values(account_id=str(alt_account.id))
+            )
+            database.session.execute(
+                update(GLEntry)
+                .where(GLEntry.voucher_id == counterpart["document_id"])
+                .values(account_id=str(alt_account.id), account_code=alt_account.code)
+            )
+            database.session.execute(
+                update(ARAPOpenItem)
+                .where(ARAPOpenItem.document_id == counterpart["document_id"])
+                .values(account_id=str(alt_account.id))
+            )
+            database.session.flush()
+        reconciliation_id = _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(counterpart["document_id"]).id),
+            "40",
+            f"temporal-{int(con_gl)}",
+        )
+        database.session.add(
+            AccountingPeriod(
+                id="P2026-04",
+                entity="cacao",
+                fiscal_year_id="FY2026",
+                name="Abril 2026",
+                start=date(2026, 4, 1),
+                end=date(2026, 4, 30),
+                enabled=True,
+                is_closed=False,
+            )
+        )
+        database.session.flush()
+        reversiones_antes = _reversiones(invoice["document_id"])
+        with pytest.raises(OpenItemSettlementError, match="anterior"):
+            cancel_open_item_settlement(
+                reconciliation_id,
+                actor_id=_actor_id(),
+                reason="Reversión retroactiva inválida",
+                cancellation_date=ANTERIOR,
+            )
+        assert _reconciliation_status(reconciliation_id) == "reconciled"
+        assert _reversiones(invoice["document_id"]) == reversiones_antes
+        assert _proyeccion(invoice["document_id"]) == Decimal("60")
+        assert _proyeccion(counterpart["document_id"]) == Decimal("60")
+
+
+def test_anulacion_del_mismo_periodo_exige_la_fecha_original(entorno_contable_aislado_o_postgresql):
+    """La anulación dentro del período de la conciliación conserva su regla histórica."""
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        _configurar_cuentas_cambiarias()
+        invoice = _seed_fx_apertura("AR", "MISMOPERIODO-INV", "sales_invoice", nominal="100", book="100")
+        counterpart = _seed_fx_apertura("AR", "MISMOPERIODO-PAY", "payment_entry", nominal="-100", book="100")
+        reconciliation_id = _conciliar(
+            invoice["party_type"],
+            invoice["party_id"],
+            str(_partida(invoice["document_id"]).id),
+            str(_partida(counterpart["document_id"]).id),
+            "40",
+            "mismo-periodo",
+        )
+        with pytest.raises(OpenItemSettlementError, match="fecha original"):
+            cancel_open_item_settlement(
+                reconciliation_id,
+                actor_id=_actor_id(),
+                reason="Anulación con fecha distinta",
+                cancellation_date=date(2026, 5, 21),
+            )
+        assert _reconciliation_status(reconciliation_id) == "reconciled"
