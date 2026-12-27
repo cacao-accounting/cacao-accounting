@@ -31736,3 +31736,18 @@ msgstr "Allocations from open-item settlements"
 
 msgid "No se puede separar esta conciliación sin evidencia contable por factura."
 msgstr "This settlement cannot be separated without accounting evidence per invoice."
+
+msgid "El centro de costo predeterminado debe estar activo y no ser de grupo."
+msgstr "The default cost center must be active and not a group."
+
+msgid "La compañía de una cuenta contable no puede cambiarse después de crearla."
+msgstr "An account's company cannot be changed after it is created."
+
+msgid "La compañía debe conservar un centro de costo predeterminado."
+msgstr "The company must retain a default cost center."
+
+msgid "No se puede desactivar o convertir en grupo el único centro de costo predeterminado."
+msgstr "The only default cost center cannot be deactivated or turned into a group."
+
+msgid "No se puede mover el único centro de costo predeterminado de la compañía."
+msgstr "The company's only default cost center cannot be moved."
