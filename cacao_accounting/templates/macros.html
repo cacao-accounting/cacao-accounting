@@ -147,7 +147,6 @@
         <span class="ca-sidebar-text">{{ _('Contabilidad') }}</span>
       </a>
     </li>
-    <li class="nav-item ms-3"><a class="nav-link py-1 small" href="{{ url_for('contabilidad.open_item_settlement', source_module='accounting') }}">{{ _('Conciliar partidas abiertas') }}</a></li>
     {%- endif %}
     {% if validar_modulo_activo("cash") and permisos(modulo=id_modulo("cash"), usuario=usuario.id).autorizado %}
     <li class="nav-item">
@@ -156,7 +155,6 @@
         <span class="ca-sidebar-text">{{ _('Caja y Bancos') }}</span>
       </a>
     </li>
-    <li class="nav-item ms-3"><a class="nav-link py-1 small" href="{{ url_for('contabilidad.open_item_settlement', source_module='cash') }}">{{ _('Conciliar partidas abiertas') }}</a></li>
     {%- endif %}
     {% if validar_modulo_activo("purchases") and permisos(modulo=id_modulo("purchases"), usuario=usuario.id).autorizado %}
     <li class="nav-item">
@@ -165,7 +163,6 @@
         <span class="ca-sidebar-text">{{ _('Compras') }}</span>
       </a>
     </li>
-    <li class="nav-item ms-3"><a class="nav-link py-1 small" href="{{ url_for('contabilidad.open_item_settlement', source_module='purchases', party_type='supplier') }}">{{ _('Conciliar partidas abiertas') }}</a></li>
     {%- endif %}
     {% if validar_modulo_activo("inventory") and permisos(modulo=id_modulo("inventory"), usuario=usuario.id).autorizado -%}
     <li class="nav-item">
@@ -182,7 +179,6 @@
         <span class="ca-sidebar-text">{{ _('Ventas') }}</span>
       </a>
     </li>
-    <li class="nav-item ms-3"><a class="nav-link py-1 small" href="{{ url_for('contabilidad.open_item_settlement', source_module='sales', party_type='customer') }}">{{ _('Conciliar partidas abiertas') }}</a></li>
     {%- endif %}
     {% if modulos_extra -%}
     {% for modulo in modulos_extra -%}

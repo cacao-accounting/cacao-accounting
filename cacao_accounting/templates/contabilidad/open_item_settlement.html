@@ -78,12 +78,6 @@
           <label class="form-label" for="posting_date">{{ _("Fecha de contabilización") }}</label>
           <input id="posting_date" class="form-control" type="date" x-model="postingDate" @change="clearCandidates()" :disabled="busy" required>
         </div>
-        <div class="col-lg-4 col-md-6">
-          <label class="form-label" for="period_id">{{ _("Período contable") }}</label>
-          <select id="period_id" class="form-select" x-model="periodId" @change="clearCandidates()" :disabled="busy" required>
-            {% for period in periods %}<option value="{{ period.id }}" data-start="{{ period.start.isoformat() }}" data-end="{{ period.end.isoformat() }}" {% if loop.first %}selected{% endif %}>{{ period.name }} ({{ period.start }} – {{ period.end }})</option>{% endfor %}
-          </select>
-        </div>
         <div class="col d-flex align-items-end"><button class="btn btn-outline-primary" type="button" @click="loadCandidates()" :disabled="busy || !partyId">{{ _("Cargar partidas") }}</button></div>
       </div>
       <div class="alert alert-danger mt-3 mb-0" role="alert" x-show="error" x-text="error"></div>
@@ -172,7 +166,6 @@ function openItemSettlement() {
     partyType: {{ (selected_party_type or 'customer')|tojson }}, partyId: '',
     currency: {{ (currencies[0].code if currencies else '')|tojson }},
     postingDate: {{ (periods[0].start.isoformat() if periods else '')|tojson }},
-    periodId: {{ (periods[0].id if periods else '')|tojson }},
     candidatesUrl: {{ candidates_url|tojson }}, submitUrl: {{ submit_url|tojson }},
     detailUrl: {{ detail_url|tojson }}, csrf: {{ csrf_token()|tojson }},
     rows: { debit: [], credit: [] }, selected: { debit: [], credit: [] }, amounts: {}, loaded: false, busy: false, error: '', notice: '', loadSeq: 0,
@@ -238,7 +231,7 @@ function openItemSettlement() {
       const selections = [...this.selected.debit, ...this.selected.credit].map(row => ({ open_item_id: row.id, amount: this.amounts[row.id] }));
       try {
         const response = await fetch(this.submitUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': this.csrf },
-          body: JSON.stringify({ source_module: this.sourceModule, company: this.company, party_type: this.partyType, party_id: this.partyId, application_currency: this.currency, posting_date: this.postingDate, period_id: this.periodId, application_key: this.applicationKey, selections }) });
+          body: JSON.stringify({ source_module: this.sourceModule, company: this.company, party_type: this.partyType, party_id: this.partyId, application_currency: this.currency, posting_date: this.postingDate, application_key: this.applicationKey, selections }) });
         const payload = await response.json(); if (!response.ok) throw new Error(payload.error || {{ _('No se pudo contabilizar la conciliación.')|tojson }});
         const target = this.detailUrl.replace('__identifier__', encodeURIComponent(payload.reconciliation_id));
         window.location.assign(target + '?source_module=' + encodeURIComponent(this.sourceModule));

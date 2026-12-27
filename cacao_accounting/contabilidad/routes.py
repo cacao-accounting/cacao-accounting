@@ -5720,20 +5720,18 @@ def _open_item_settlement_submit_context(payload):
 
 
 def _open_item_settlement_submit_selection(payload, company):
-    """Parse the settlement date, period, and selected open-item amounts."""
+    """Parse the settlement date and selected open-item amounts.
+
+    El período contable se infiere de la fecha de contabilización.
+    """
     import json
 
     from cacao_accounting.contabilidad.arap_allocation import SettlementSelection
     from cacao_accounting.contabilidad.arap_settlement_service import OpenItemSettlementError
-    from cacao_accounting.database import AccountingPeriod
     from cacao_accounting.document_identifiers import parse_posting_date, resolve_accounting_period
 
     at_date = parse_posting_date(payload.get("posting_date"))
-    period_id = str(payload.get("period_id") or "")
-    period = database.session.get(AccountingPeriod, period_id)
     resolved_period = resolve_accounting_period(company, at_date)
-    if period is None or str(period.entity) != company or resolved_period.id != period.id:
-        raise OpenItemSettlementError(_("La fecha elegida no pertenece al período seleccionado."))
     raw_selections = payload.get("selections") or []
     try:
         if isinstance(raw_selections, str):
@@ -5747,7 +5745,7 @@ def _open_item_settlement_submit_selection(payload, company):
         raise OpenItemSettlementError(_("La selección de partidas no es válida.")) from exc
     if len(selections) != len(raw_selections):
         raise OpenItemSettlementError(_("La selección de partidas no es válida."))
-    return at_date, period_id, selections
+    return at_date, str(resolved_period.id), selections
 
 
 def _open_item_settlement_submit_result(reconciliation, source_module: str, approval_enabled: bool):

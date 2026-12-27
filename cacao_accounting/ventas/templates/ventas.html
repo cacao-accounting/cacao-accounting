@@ -125,6 +125,23 @@
 
   {# ── Columna 3: Reportes ──────────────────────────── #}
   <div class="ca-module-card ca-module-card--secondary">
+    <h5><i class="bi bi-arrow-left-right"></i> {{ _("Conciliaci?n") }}</h5>
+    <ul class="ca-module-links">
+      {% if acceso.autorizado %}
+      <li>
+        <a href="{{ url_for('contabilidad.open_item_settlement', source_module='sales', party_type='customer') }}">{{ _('Conciliar partidas abiertas') }}</a>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+      </li>
+      {% else %}
+      <li class="ca-no-access">
+        <span>{{ _('Conciliar partidas abiertas') }}</span>
+        {{ macros.module_status_badge(module_badge(access=acceso, required='access', view_permission='access')) }}
+      </li>
+      {% endif %}
+    </ul>
+  </div>
+
+  <div class="ca-module-card ca-module-card--secondary">
     <h5><i class="bi bi-bar-chart-fill"></i> {{ _("Reportes") }}</h5>
     <ul class="ca-module-links">
 

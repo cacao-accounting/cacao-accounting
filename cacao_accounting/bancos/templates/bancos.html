@@ -130,7 +130,11 @@
         <a href="{{ url_for('bancos.bancos_conciliacion_bancaria') }}">{{ _("Conciliación Bancaria") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
-      <li>
+              <li>
+          <a href="{{ url_for('contabilidad.open_item_settlement', source_module='cash') }}">{{ _('Conciliar partidas abiertas') }}</a>
+          {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
+        </li>
+        <li>
         <a href="{{ url_for('bancos.bancos_conciliacion_facturas_pagos') }}">{{ _("Conciliación Facturas/Pagos") }}</a>
         {{ macros.module_status_badge(module_badge(access=acceso, required='access')) }}
       </li>
