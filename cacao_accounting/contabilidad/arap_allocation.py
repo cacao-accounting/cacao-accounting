@@ -45,6 +45,11 @@ class AllocationCurrencyError(AllocationError):
     """La moneda o la tasa necesaria no es válida."""
 
 
+def _invalid_selection() -> AllocationError:
+    """Error estándar para selecciones de conciliación no elegibles."""
+    return AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+
+
 class AllocationOverpaymentError(AllocationError):
     """La asignación excede el saldo documental o efectivo disponible."""
 
@@ -669,7 +674,7 @@ def _settlement_candidate(
 OPERATIONAL_SETTLEMENT_MODULES = frozenset({"purchases", "sales", "cash", "inventory"})
 
 
-def _is_operational_settlement_type(document_type: str, document_id: str | None = None) -> bool:
+def _is_operational_settlement_type(document_type: str) -> bool:
     """Accept only operational-module documents as independent settlement items.
 
     Manual/accounting journal entries are excluded even when linked to an
@@ -683,13 +688,12 @@ def _is_operational_settlement_type(document_type: str, document_id: str | None 
     return spec is not None and spec.module in OPERATIONAL_SETTLEMENT_MODULES
 
 
-def _settlement_source_is_posted(document_type: str, document: Any) -> bool:
+def _settlement_source_is_posted(document: Any) -> bool:
     """Recheck current posting state for a selected source document."""
     return getattr(document, "docstatus", None) == 1
 
 
 def _settlement_source_document_query(
-    document_type: str,
     spec: Any,
     document_ids: set[str],
     company: str,
@@ -729,7 +733,7 @@ def _settlement_source_documents(
         spec = DOCUMENT_TYPES.get(document_type)
         if spec is None:
             continue
-        query = _settlement_source_document_query(document_type, spec, ids, company, party_type, party_id, at_date)
+        query = _settlement_source_document_query(spec, ids, company, party_type, party_id, at_date)
         if query is None:
             continue
         for document in database.session.execute(query).scalars():
@@ -763,7 +767,7 @@ def list_settlement_candidates(
     items = tuple(
         item
         for item in list_open_items(company=company, party_type=party_type, party_id=party_id, as_of_date=at_date)
-        if _is_operational_settlement_type(item.document_type, item.document_id)
+        if _is_operational_settlement_type(item.document_type)
     )
     valid_sources = _settlement_source_documents(items, company, party_type, party_id, at_date)
     items = tuple(item for item in items if (normalize_doctype(item.document_type), item.document_id) in valid_sources)
@@ -949,7 +953,7 @@ def plan_open_item_settlement(
     rows = list(candidates)
     by_id = {row.item.open_item_id: row for row in rows if row.item.open_item_id}
     if len(by_id) != sum(row.item.open_item_id is not None for row in rows):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        raise _invalid_selection()
     decimals = currency_decimals(application_currency)
     original_precisions: dict[str, int] = {}
     seen: set[str] = set()
@@ -962,9 +966,9 @@ def plan_open_item_settlement(
             or candidate.problem is not None
             or candidate.application_currency != application_currency
             or candidate.direction not in {"debit", "credit"}
-            or not _is_operational_settlement_type(candidate.item.document_type, candidate.item.document_id)
+            or not _is_operational_settlement_type(candidate.item.document_type)
         ):
-            raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+            raise _invalid_selection()
         seen.add(selection.open_item_id)
         currency = candidate.item.currency
         if currency not in original_precisions:
@@ -981,7 +985,7 @@ def plan_open_item_settlement(
         for row in planned
     }
     if len(contexts) > 1 or any(not all(context) for context in contexts):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        raise _invalid_selection()
     if debit_total <= 0 or debit_total != credit_total:
         raise AllocationError(_("La conciliación requiere débitos y créditos iguales y mayores que cero."))
     _validate_future_settlement_balances(planned)
@@ -1014,8 +1018,8 @@ def _lock_settlement_sources(rows: Iterable[Any]) -> None:
 
     selected = list(rows)
     identities = sorted({(str(row.document_type), str(row.document_id)) for row in selected})
-    if any(not _is_operational_settlement_type(document_type, document_id) for document_type, document_id in identities):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+    if any(not _is_operational_settlement_type(document_type) for document_type, document_id in identities):
+        raise _invalid_selection()
     for document_type, document_id in identities:
         lock_document_flow_document(document_type, document_id)
     _lock_source_document_headers(selected, None)
@@ -1023,10 +1027,10 @@ def _lock_settlement_sources(rows: Iterable[Any]) -> None:
         document = get_document_fresh(document_type, document_id)
         if (
             document is None
-            or not _settlement_source_is_posted(document_type, document)
+            or not _settlement_source_is_posted(document)
             or not document_matches_type(document_type, document)
         ):
-            raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+            raise _invalid_selection()
 
 
 def lock_open_item_settlement_plan(
@@ -1051,7 +1055,7 @@ def lock_open_item_settlement_plan(
     requested = tuple(selections)
     ids = [str(selection.open_item_id) for selection in requested]
     if not ids or len(ids) != len(set(ids)):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        raise _invalid_selection()
     _reserve_sqlite_open_item_writer()
     period = resolve_accounting_period(company, at_date)
     if str(period.id) != str(period_id):
@@ -1069,7 +1073,7 @@ def lock_open_item_settlement_plan(
         .all()
     )
     if len(rows) != len(ids):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        raise _invalid_selection()
     _lock_settlement_sources(rows)
     if period.fiscal_year_id:
         database.session.execute(
@@ -1091,7 +1095,7 @@ def lock_open_item_settlement_plan(
         raise AllocationError(_("El período contable de la fecha elegida está cerrado o deshabilitado."))
     locked_items = _lock_open_item_caches(*rows)
     if len(locked_items) != len(ids):
-        raise AllocationError(_("La selección contiene partidas duplicadas o no elegibles."))
+        raise _invalid_selection()
     candidates = list_settlement_candidates(
         company=company, party_type=party_type, party_id=party_id, application_currency=application_currency, at_date=at_date
     )

@@ -267,7 +267,11 @@ def _stored_plan(reconciliation: Reconciliation) -> tuple[SettlementPlan, dict[s
     rows = _selection_rows(str(reconciliation.id))
     if marker is None or not rows:
         raise OpenItemSettlementError(_("La conciliación no conserva una solicitud válida."))
-    party_type = "customer" if reconciliation.recon_type == "AR" else "supplier" if reconciliation.recon_type == "AP" else ""
+    party_type = ""
+    if reconciliation.recon_type == "AR":
+        party_type = "customer"
+    elif reconciliation.recon_type == "AP":
+        party_type = "supplier"
     currencies = {str(row.currency or "") for row in rows}
     if not party_type or len(currencies) != 1 or not next(iter(currencies), ""):
         raise OpenItemSettlementError(_("La conciliación tiene un contexto de tercero o moneda inconsistente."))

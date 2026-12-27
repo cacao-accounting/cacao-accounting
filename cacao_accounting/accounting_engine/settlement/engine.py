@@ -117,15 +117,16 @@ class SettlementEngine:
         decimals = currency_decimals(book_currency)
         changes: dict[str, Decimal] = {}
         directions: set[str] = set()
+        invalid_value_msg = _("La valoración de una partida no es válida para el libro.")
         for leg in legs:
             value = leg.carrying_value
             if not leg.account_id or leg.direction not in {"debit", "credit"} or not value.is_finite() or value < 0:
-                raise ValueError(_("La valoración de una partida no es válida para el libro."))
+                raise ValueError(invalid_value_msg)
             try:
                 if quantize_money(value, decimals) != value:
-                    raise ValueError(_("La valoración de una partida no es válida para el libro."))
+                    raise ValueError(invalid_value_msg)
             except InvalidOperation as exc:
-                raise ValueError(_("La valoración de una partida no es válida para el libro.")) from exc
+                raise ValueError(invalid_value_msg) from exc
             directions.add(leg.direction)
             change = -value if leg.direction == "debit" else value
             changes[leg.account_id] = changes.get(leg.account_id, Decimal("0")) + change

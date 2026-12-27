@@ -1313,7 +1313,7 @@ def actualizar_lista_precio(price_list_id: str):
         is_default=request.form.get("is_default") is not None,
         is_active=request.form.get("is_active") is not None,
     )
-    if not user_can_edit_price_list(candidate):  # type: ignore[arg-type]
+    if not user_can_edit_price_list(candidate):
         abort(403)
     if candidate.is_default and not candidate.is_active:
         flash(_("Una lista inactiva no puede ser predeterminada."), "danger")

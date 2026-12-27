@@ -373,7 +373,9 @@ def _preview_import_row(
         if len(existing) > 1:
             raise PriceImportError(_("Existen varias tarifas con los mismos criterios; revise la lista antes de importar."))
         current_price = Decimal(str(existing[0].price)) if existing else None
-        action = "create" if not existing else ("unchanged" if current_price == parsed["price"] else "update")
+        action = "create"
+        if existing:
+            action = "unchanged" if current_price == parsed["price"] else "update"
         return {
             "row_number": row_number,
             "action": action,

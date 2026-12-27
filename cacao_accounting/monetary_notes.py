@@ -209,8 +209,6 @@ def _normalize_party_id(party_type: str, values: Mapping[str, Any]) -> str | Non
 
 def _validate_party(party_type: str, party_id: str | None, company: str) -> Party:
     """Valida el cliente o proveedor mediante los servicios canónicos."""
-    if not party_id:
-        raise ValueError(_("Debe indicar el tercero de la nota."))
     if party_type == "customer":
         from cacao_accounting.ventas.services import _validated_customer
 
@@ -219,8 +217,8 @@ def _validate_party(party_type: str, party_id: str | None, company: str) -> Part
         from cacao_accounting.compras.services import _validated_purchase_supplier
 
         party = _validated_purchase_supplier(party_id, company)
-    if party is None:
-        raise ValueError(_("El tercero no existe."))
+    if not party:
+        raise ValueError(_("Debe indicar el tercero de la nota."))
     return party
 
 
@@ -582,6 +580,26 @@ def _form_invoice_choices(
     return invoices
 
 
+def _choice_label(choices: list[tuple[str, str]], selected: str) -> str:
+    """Devuelve la etiqueta visible de la opción seleccionada."""
+    for value, label in choices:
+        if value == selected:
+            return label
+    return ""
+
+
+def _resolve_note_party_id(values: Mapping[str, Any], party_field: str, source_invoice: Any) -> str:
+    """Resuelve el tercero preservando el campo visible y compatibilidad."""
+    source_party = getattr(source_invoice, party_field, None) if source_invoice else ""
+    return str(values.get("party_id") or values.get(party_field) or source_party or "").strip()
+
+
+def _resolve_note_currency(values: Mapping[str, Any], source_invoice: Any, company: str) -> str:
+    """Resuelve la moneda de la nota con respaldo al origen y moneda funcional."""
+    source_currency = getattr(source_invoice, "transaction_currency", None) if source_invoice else None
+    return str(values.get("currency") or source_currency or company_functional_currency(company) or "").strip()
+
+
 def prepare_form_context(
     *,
     document_type: str,
@@ -594,33 +612,14 @@ def prepare_form_context(
     """Prepara el contexto del formulario de nota monetaria."""
     source_invoice, company = _form_source_and_company(document_type, company_codes, values, from_invoice_id)
     party_field = "customer_id" if party_type == "customer" else "supplier_id"
-    # El campo visible se llama supplier_id/customer_id; "party_id" solo llega
-    # por compatibilidad con otros llamados. Sin este respaldo, la recarga
-    # ("Cargar facturas") pierde el tercero y no muestra facturas.
-    party_id = str(
-        values.get("party_id")
-        or values.get(party_field)
-        or (getattr(source_invoice, party_field, None) if source_invoice else "")
-        or ""
-    ).strip()
-    currency = str(
-        values.get("currency")
-        or (getattr(source_invoice, "transaction_currency", None) if source_invoice else "")
-        or company_functional_currency(company)
-        or ""
-    ).strip()
+    party_id = _resolve_note_party_id(values, party_field, source_invoice)
+    currency = _resolve_note_currency(values, source_invoice, company)
     account_context = _form_account_context(company, document_type, values, user_id)
     invoices = _form_invoice_choices(company, party_type, party_id or None, currency or None, source_invoice)
-    selected_party_label = ""
-    for party_id_option, party_label in _form_party_choices(company, party_type):
-        if party_id_option == party_id:
-            selected_party_label = party_label
-            break
-    selected_currency_label = ""
-    for currency_code, currency_label in _form_currency_choices():
-        if currency_code == currency:
-            selected_currency_label = currency_label
-            break
+    parties = _form_party_choices(company, party_type)
+    currencies = _form_currency_choices()
+    selected_party_label = _choice_label(parties, party_id)
+    selected_currency_label = _choice_label(currencies, currency)
     from cacao_accounting.document_identifiers import get_active_naming_series
 
     series_entity_type = "sales_invoice" if is_sales_note(document_type) else "purchase_invoice"
@@ -636,8 +635,8 @@ def prepare_form_context(
         "party_type": party_type,
         "party_field": party_field,
         "companies": _form_company_choices(company_codes),
-        "parties": _form_party_choices(company, party_type),
-        "currencies": _form_currency_choices(),
+        "parties": parties,
+        "currencies": currencies,
         "selected_company": company,
         "selected_party": party_id,
         "selected_party_label": selected_party_label,
@@ -716,7 +715,6 @@ def _resolve_note_header(
 
 def _validated_allocation_invoice(
     document_type: str,
-    invoice_id: str,
     invoice: Any,
     *,
     company: str,
@@ -759,7 +757,6 @@ def _collect_note_allocations(
         invoice = database.session.get(invoice_model, invoice_id)
         allocation_amount = _validated_allocation_invoice(
             document_type,
-            invoice_id,
             invoice,
             company=header["company"],
             party_id=header["party_id"],
@@ -975,7 +972,6 @@ def create_monetary_note(
         source_invoice = database.session.get(invoice_model_for(document_type), source_id)
         _validated_allocation_invoice(
             document_type,
-            source_id,
             source_invoice,
             company=header["company"],
             party_id=header["party_id"],

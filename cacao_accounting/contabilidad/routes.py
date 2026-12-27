@@ -5575,7 +5575,9 @@ def open_item_settlement():
         database.session.execute(database.select(Entity).where(Entity.code.in_(company_codes)).order_by(Entity.code)).scalars()
     )
     requested_company = request.args.get("company")
-    selected_company = requested_company if requested_company in company_codes else (companies[0].code if companies else None)
+    selected_company = requested_company
+    if requested_company not in company_codes:
+        selected_company = companies[0].code if companies else None
     selected_party_type = _open_item_settlement_party_type(source_module, request.args.get("party_type")) or "customer"
     if selected_company:
         _check_open_item_settlement_access(source_module, selected_company, "consultar")
@@ -5628,7 +5630,7 @@ def open_item_settlement():
         approval_status=None,
         candidates_url=url_for("contabilidad.open_item_settlement_candidates"),
         submit_url=url_for("contabilidad.submit_open_item_settlement"),
-        detail_url=url_for("contabilidad.open_item_settlement_detail", identifier="__identifier__"),
+        detail_url=url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier="__identifier__"),
     )
 
 
@@ -5742,7 +5744,7 @@ def open_item_settlement_list():
         settlement_status=_reconciliation_status,
         page_heading=_("Conciliaciones de partidas abiertas"),
         new_url=url_for("contabilidad.open_item_settlement", source_module=source_module),
-        detail_url=url_for("contabilidad.open_item_settlement_detail", identifier="__identifier__"),
+        detail_url=url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier="__identifier__"),
     )
 
 
@@ -5899,13 +5901,18 @@ def _open_item_settlement_submit_result(reconciliation, source_module: str, appr
     return _open_item_settlement_response(reconciliation, source_module, status)
 
 
+_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT = "contabilidad.open_item_settlement_detail"
+
+
 def _open_item_settlement_response(reconciliation, source_module: str, status: str):
     """Return the settlement identifier, state, and authorized detail URL."""
     return jsonify(
         reconciliation_id=reconciliation.id,
         status=status,
         detail_url=url_for(
-            "contabilidad.open_item_settlement_detail", identifier=reconciliation.id, source_module=source_module
+            _OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT,
+            identifier=reconciliation.id,
+            source_module=source_module,
         ),
     )
 
@@ -5925,6 +5932,40 @@ def _open_item_source_no(document_type: str, document_id: str) -> str:
     )
 
 
+def _open_item_settlement_detail_row(item: Any, source_currencies: dict[str, str]) -> dict[str, Any]:
+    """Formatea una fila persistida de conciliación para el detalle."""
+    from cacao_accounting.contabilidad.arap_settlement_service import SETTLEMENT_PAIR_REFERENCE
+    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
+
+    if item.reference_type == SETTLEMENT_PAIR_REFERENCE:
+        return {
+            "kind": "pair",
+            "debit_id": item.source_id,
+            "credit_id": item.target_id,
+            "amount": str(item.amount),
+            "currency": item.currency,
+        }
+    spec = DOCUMENT_TYPES.get(normalize_doctype(str(item.source_type or "")))
+    link = ""
+    if spec is not None and spec.detail_endpoint:
+        try:
+            link = url_for(spec.detail_endpoint, **{spec.detail_arg: str(item.source_id)})
+        except Exception:  # noqa: BLE001 - el enlace es cosmético
+            link = ""
+    return {
+        "kind": "selection",
+        "document_type": str(spec.label) if spec and spec.label else str(item.source_type),
+        "document_id": item.source_id,
+        "document_no": _open_item_source_no(str(item.source_type or ""), str(item.source_id or "")),
+        "link": link,
+        "amount": str(item.amount),
+        "allocated_amount": str(item.allocated_amount),
+        "original_currency": source_currencies.get(str(item.reference_id), ""),
+        "currency": item.currency,
+        "status": item.status,
+    }
+
+
 @contabilidad.route("/open-item-settlement/<identifier>", methods=["GET"])
 @login_required
 def open_item_settlement_detail(identifier: str):
@@ -5937,7 +5978,6 @@ def open_item_settlement_detail(identifier: str):
         _reconciliation_status,
     )
     from cacao_accounting.database import ARAPOpenItem, Reconciliation, ReconciliationItem
-    from cacao_accounting.document_flow.registry import DOCUMENT_TYPES, normalize_doctype
 
     source_module = _open_item_settlement_source_module(request.args.get("source_module"))
     reconciliation = database.session.get(Reconciliation, identifier)
@@ -5954,7 +5994,6 @@ def open_item_settlement_detail(identifier: str):
             .order_by(ReconciliationItem.reference_type, ReconciliationItem.id)
         ).scalars()
     )
-    rows = []
     selected_item_ids = [str(item.reference_id) for item in items if item.reference_type == SETTLEMENT_ITEM_REFERENCE]
     source_currencies = {
         str(item.id): str(item.currency)
@@ -5962,39 +6001,7 @@ def open_item_settlement_detail(identifier: str):
             database.select(ARAPOpenItem).where(ARAPOpenItem.id.in_(selected_item_ids))
         ).scalars()
     }
-    for item in items:
-        if item.reference_type == SETTLEMENT_PAIR_REFERENCE:
-            rows.append(
-                {
-                    "kind": "pair",
-                    "debit_id": item.source_id,
-                    "credit_id": item.target_id,
-                    "amount": str(item.amount),
-                    "currency": item.currency,
-                }
-            )
-            continue
-        spec = DOCUMENT_TYPES.get(normalize_doctype(str(item.source_type or "")))
-        link = ""
-        if spec is not None and spec.detail_endpoint:
-            try:
-                link = url_for(spec.detail_endpoint, **{spec.detail_arg: str(item.source_id)})
-            except Exception:  # noqa: BLE001 - el enlace es cosmético
-                link = ""
-        rows.append(
-            {
-                "kind": "selection",
-                "document_type": str(spec.label) if spec and spec.label else str(item.source_type),
-                "document_id": item.source_id,
-                "document_no": _open_item_source_no(str(item.source_type or ""), str(item.source_id or "")),
-                "link": link,
-                "amount": str(item.amount),
-                "allocated_amount": str(item.allocated_amount),
-                "original_currency": source_currencies.get(str(item.reference_id), ""),
-                "currency": item.currency,
-                "status": item.status,
-            }
-        )
+    rows = [_open_item_settlement_detail_row(item, source_currencies) for item in items]
     marker = database.session.execute(
         database.select(ReconciliationItem).where(
             ReconciliationItem.reconciliation_id == identifier,
@@ -6009,6 +6016,7 @@ def open_item_settlement_detail(identifier: str):
         .order_by(ApprovalRequest.created_at.desc())
         .limit(1)
     ).scalar_one_or_none()
+    status = _reconciliation_status(identifier)
     return render_template(
         "contabilidad/open_item_settlement.html",
         titulo=_("Conciliación de partidas abiertas") + " - " + APPNAME,
@@ -6021,12 +6029,12 @@ def open_item_settlement_detail(identifier: str):
         periods=[],
         settlement=reconciliation,
         settlement_items=rows,
-        settlement_status=_reconciliation_status(identifier),
+        settlement_status=status,
         settlement_status_label={
             "draft": _("Borrador"),
             "reconciled": _("Conciliada"),
             "cancelled": _("Revertida"),
-        }.get(_reconciliation_status(identifier), _("Borrador")),
+        }.get(status, _("Borrador")),
         approval_status=approval.status if approval else None,
         candidates_url="",
         submit_url="",
@@ -6081,4 +6089,4 @@ def cancel_open_item_settlement_route(identifier: str):
     except (OpenItemSettlementError, InvalidOperation, IdentifierConfigurationError, ValueError, SQLAlchemyError) as exc:
         database.session.rollback()
         flash_error(exc)
-    return redirect(url_for("contabilidad.open_item_settlement_detail", identifier=identifier, source_module=source_module))
+    return redirect(url_for(_OPEN_ITEM_SETTLEMENT_DETAIL_ENDPOINT, identifier=identifier, source_module=source_module))

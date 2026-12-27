@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from flask_login import current_user
 
@@ -109,12 +109,20 @@ def is_purchasing_price_editor(user_id: str | None) -> bool:
     )
 
 
-def _can_edit_module_prices(price_list: PriceList, module_name: str, editor_check: bool) -> bool:
+class _PriceListLike(Protocol):
+    """Atributos mínimos para validar edición de una lista de precios."""
+
+    company: str | None
+    is_selling: bool
+    is_buying: bool
+
+
+def _can_edit_module_prices(price_list: _PriceListLike, module_name: str, editor_check: bool) -> bool:
     """Valida permiso editorial del módulo y acceso a la compañía de la lista."""
     return bool(editor_check and _has_company_access(module_name, price_list.company))
 
 
-def user_can_edit_price_list(price_list: PriceList) -> bool:
+def user_can_edit_price_list(price_list: _PriceListLike) -> bool:
     """Indica si el usuario actual puede editar tarifas de una lista."""
     if not getattr(current_user, "is_authenticated", False):
         return False
