@@ -867,22 +867,24 @@ def _settlement_item_amount(
 
 def _pair_settlement_items(items: list[SettlementPlannedItem]) -> tuple[SettlementPair, ...]:
     """Distribuye por ID estable sin establecer una prioridad comercial."""
-    debits = sorted(
-        (item for item in items if item.candidate.direction == "debit"), key=lambda row: row.candidate.item.open_item_id or ""
+    debit_items = sorted(
+        (item for item in items if item.candidate.direction == "debit"),
+        key=lambda row: row.candidate.item.open_item_id or "",
     )
-    credits = sorted(
-        (item for item in items if item.candidate.direction == "credit"), key=lambda row: row.candidate.item.open_item_id or ""
+    credit_items = sorted(
+        (item for item in items if item.candidate.direction == "credit"),
+        key=lambda row: row.candidate.item.open_item_id or "",
     )
     pairs: list[SettlementPair] = []
     debit_index = credit_index = 0
-    debit_remaining = debits[0].application_amount
-    credit_remaining = credits[0].application_amount
-    while debit_index < len(debits) and credit_index < len(credits):
+    debit_remaining = debit_items[0].application_amount
+    credit_remaining = credit_items[0].application_amount
+    while debit_index < len(debit_items) and credit_index < len(credit_items):
         amount = min(debit_remaining, credit_remaining)
         pairs.append(
             SettlementPair(
-                str(debits[debit_index].candidate.item.open_item_id),
-                str(credits[credit_index].candidate.item.open_item_id),
+                str(debit_items[debit_index].candidate.item.open_item_id),
+                str(credit_items[credit_index].candidate.item.open_item_id),
                 amount,
             )
         )
@@ -890,12 +892,12 @@ def _pair_settlement_items(items: list[SettlementPlannedItem]) -> tuple[Settleme
         credit_remaining -= amount
         if not debit_remaining:
             debit_index += 1
-            if debit_index < len(debits):
-                debit_remaining = debits[debit_index].application_amount
+            if debit_index < len(debit_items):
+                debit_remaining = debit_items[debit_index].application_amount
         if not credit_remaining:
             credit_index += 1
-            if credit_index < len(credits):
-                credit_remaining = credits[credit_index].application_amount
+            if credit_index < len(credit_items):
+                credit_remaining = credit_items[credit_index].application_amount
     return tuple(pairs)
 
 
