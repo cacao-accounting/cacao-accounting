@@ -42,6 +42,26 @@ def test_price_list_web_and_service_match_and_audit(app, authenticated_client):
         assert internal.name == "Edición parcial"
 
 
+def test_price_list_rejects_blank_name_in_web_and_service(app, authenticated_client):
+    """El alta web y su servicio rechazan nombres vacíos incluso sin validación del navegador."""
+    values = {"company": "cacao", "currency": "NIO", "is_selling": "on", "is_active": "on"}
+    blank_names = ("", "   ")
+    with app.app_context():
+        actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
+        with audit_actor(str(actor.id), actor.name):
+            for name in blank_names:
+                with pytest.raises(ValueError, match="nombre de la lista de precios es obligatorio"):
+                    create_price_list({**values, "name": name})
+
+    client = authenticated_client("admin")
+    for name in blank_names:
+        response = client.post("/settings/price-lists", data={**values, "name": name})
+        assert response.status_code == 302
+
+    with app.app_context():
+        assert database.session.execute(database.select(PriceList).where(PriceList.name.in_(blank_names))).first() is None
+
+
 def test_price_list_default_propagation_and_transactional_audit(app):
     """La lista predeterminada genera tarifas y reemplaza la anterior atómicamente."""
     suffix = uuid4().hex[:8]
