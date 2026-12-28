@@ -17,15 +17,18 @@ from cacao_accounting.internal_control_service import audit_actor
 def test_price_list_web_and_service_match_and_audit(app, authenticated_client):
     """Ambos canales persisten banderas y auditoría bajo el mismo actor."""
     suffix = uuid4().hex[:8]
+    web_name = f"Web {suffix} "
+    service_name = f"Servicio {suffix} "
     values = {"company": "cacao", "currency": "NIO", "is_selling": "on", "is_active": "on"}
-    response = authenticated_client("admin").post("/settings/price-lists", data={**values, "name": f"Web {suffix}"})
+    response = authenticated_client("admin").post("/settings/price-lists", data={**values, "name": web_name})
     assert response.status_code == 302
     with app.app_context():
         actor = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
-        web = database.session.execute(database.select(PriceList).filter_by(name=f"Web {suffix}")).scalar_one()
+        web = database.session.execute(database.select(PriceList).filter_by(name=web_name)).scalar_one()
         with audit_actor(str(actor.id), actor.name):
-            internal = create_price_list({**values, "name": f"Servicio {suffix}"})
+            internal = create_price_list({**values, "name": service_name})
             database.session.commit()
+            assert internal.name == service_name
             update_price_list(internal.id, {"name": "Edición parcial"}, partial=True)
             database.session.commit()
         for price_list in (web, internal):
@@ -39,6 +42,7 @@ def test_price_list_web_and_service_match_and_audit(app, authenticated_client):
                 database.select(AuditTrail).filter_by(document_type="price_list", document_id=price_list.id, action="created")
             ).scalar_one()
             assert event.actor_user_id == actor.id
+        assert web.name == web_name
         assert internal.name == "Edición parcial"
 
 

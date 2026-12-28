@@ -95,8 +95,8 @@ def _set_selling_default(price_list: PriceList, *, create_prices: bool) -> None:
 def create_price_list(values: Mapping[str, Any]) -> PriceList:
     """Crea una lista y sus tarifas iniciales sin confirmar la transacción."""
     _require_price_editor()
-    name = str(values.get("name") or "").strip()
-    if not name:
+    name = str(values.get("name") or "")
+    if not name.strip():
         raise ValueError(_("El nombre de la lista de precios es obligatorio."))
     company, currency = values.get("company") or None, values.get("currency") or None
     _validate_references(company, currency)
