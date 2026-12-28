@@ -1209,12 +1209,16 @@ def _reconcile_grni_row(context: _ReconciliationContext) -> ReportRow:
     defaults = context.defaults
     as_of_date = context.as_of_date
     bridge_account = str(defaults.bridge_account_id) if defaults and defaults.bridge_account_id else None
-    pending_receipts = get_purchase_reconciliation_pending(company=filters.company, as_of_date=as_of_date)
-    pending_grni = sum((pending.pending_amount for pending in pending_receipts), Decimal("0"))
+    pending_receipts = get_purchase_reconciliation_pending(
+        company=filters.company, as_of_date=as_of_date, include_base_amounts=True
+    )
+    pending_grni = Decimal("0")
+    for pending in pending_receipts:
+        pending_grni += context.convert(cast(Decimal, pending.pending_base_amount), cast(str, pending.base_currency))
     return _reconciliation_row(
         "GRNI/AP 3-way",
         [bridge_account] if bridge_account else [],
-        context.convert(-pending_grni, context.company_currency),
+        -pending_grni,
         _reconciliation_gl_amount(
             filters.company,
             context.ledger.id,

@@ -31788,6 +31788,16 @@ msgstr "The invoice to collect has no customer."
 msgid "Debe indicar la factura a cobrar."
 msgstr "You must specify the invoice to collect."
 
+msgid "La recepción requiere una moneda base explícita."
+msgstr "The receipt requires an explicit base currency."
+
+msgid "La recepción requiere monedas explícitas para calcular el importe base."
+msgstr "The receipt requires explicit currencies to calculate the base amount."
+
+msgid "La recepción requiere un tipo de cambio positivo para calcular el importe base."
+msgstr "The receipt requires a positive exchange rate to calculate the base amount."
+
+
 msgid "La cuenta contable de destino no es válida para la compañía."
 msgstr "The destination accounting account is not valid for the company."
 

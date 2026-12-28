@@ -146,6 +146,8 @@ class PurchasePendingRow:
     supplier_id: str | None
     supplier_name: str | None
     posting_date: date | None
+    pending_base_amount: Decimal | None = None
+    base_currency: str | None = None
 
 
 @dataclass
@@ -413,6 +415,84 @@ def _matched_amount_for_receipt_item(receipt_item_id: str, as_of_date: date | No
     returned = _returned_sum_for_receipt_item(receipt_item_id, PurchaseReceiptReturnAllocation.amount, as_of_date)
     matched_value = allocated if allocated > 0 else matched
     return matched_value + returned
+
+
+def _receipt_line_base_amount(item: PurchaseReceiptItem, receipt: PurchaseReceipt) -> Decimal:
+    """Devuelve el importe base persistido para la línea de recepción."""
+    base_currency = receipt.base_currency
+    if not base_currency:
+        raise PurchaseReconciliationError(_("La recepción requiere una moneda base explícita."))
+    base_amount = getattr(item, "base_amount", None)
+    if base_amount is not None:
+        return _decimal_value(base_amount)
+
+    transaction_currency = receipt.transaction_currency
+    if not transaction_currency:
+        raise PurchaseReconciliationError(_("La recepción requiere monedas explícitas para calcular el importe base."))
+    exchange_rate = _decimal_value(receipt.exchange_rate)
+    if exchange_rate == 0 and transaction_currency == base_currency:
+        exchange_rate = Decimal("1")
+    if exchange_rate <= 0:
+        raise PurchaseReconciliationError(_("La recepción requiere un tipo de cambio positivo para calcular el importe base."))
+    return quantize_currency_amount(_line_amount(item) * exchange_rate, base_currency)
+
+
+def _pending_receipt_line_base_amount(receipt: PurchaseReceipt, item: PurchaseReceiptItem, as_of_date: date | None) -> Decimal:
+    """Calcula el importe base pendiente con la evidencia disponible al corte."""
+    base_amount = _receipt_line_base_amount(item, receipt)
+    allocated_qty = _allocated_sum_for_receipt_item(item.id, PurchaseInvoiceReceiptAllocation.qty_in_base_uom, as_of_date)
+    returned_base_amount = _returned_sum_for_receipt_item(item.id, PurchaseReceiptReturnAllocation.base_amount, as_of_date)
+    if allocated_qty > 0:
+        consumed_base_amount = _allocated_sum_for_receipt_item(
+            item.id, PurchaseInvoiceReceiptAllocation.receipt_base_amount, as_of_date
+        )
+    else:
+        matched_qty = _reconciled_sum_for_receipt_item(item.id, PurchaseReconciliationItem.matched_qty, as_of_date)
+        line_qty = _line_qty(item)
+        bounded_qty = min(max(matched_qty, Decimal("0")), line_qty)
+        consumed_base_amount = (
+            quantize_currency_amount(base_amount * bounded_qty / line_qty, receipt.base_currency)
+            if line_qty > 0
+            else Decimal("0")
+        )
+    return max(Decimal("0"), base_amount - consumed_base_amount - returned_base_amount)
+
+
+def _build_purchase_pending_row(
+    receipt: PurchaseReceipt,
+    item: PurchaseReceiptItem,
+    order_document_no: str | None,
+    as_of_date: date | None,
+    include_base_amounts: bool,
+) -> PurchasePendingRow | None:
+    """Construye una fila pendiente con importes nominales y base opcionales."""
+    item_qty = _line_qty(item)
+    item_amount = _line_amount(item)
+    matched_qty = _matched_qty_for_receipt_item(item.id, as_of_date)
+    matched_amount = _matched_amount_for_receipt_item(item.id, as_of_date)
+    pending_qty = max(Decimal("0"), item_qty - matched_qty)
+    pending_amount = max(Decimal("0"), item_amount - matched_amount)
+    if pending_qty <= 0 and pending_amount <= 0:
+        return None
+    return PurchasePendingRow(
+        purchase_receipt_id=receipt.id,
+        purchase_receipt_item_id=item.id,
+        item_code=item.item_code,
+        warehouse=item.warehouse,
+        uom=item.uom,
+        pending_qty=pending_qty,
+        pending_amount=pending_amount,
+        status="partial" if pending_qty < item_qty else "open",
+        transaction_currency=receipt.transaction_currency,
+        purchase_order_id=receipt.purchase_order_id,
+        purchase_order_document_no=order_document_no or receipt.purchase_order_id,
+        purchase_receipt_document_no=receipt.document_no,
+        supplier_id=receipt.supplier_id,
+        supplier_name=receipt.supplier_name,
+        posting_date=receipt.posting_date,
+        pending_base_amount=(_pending_receipt_line_base_amount(receipt, item, as_of_date) if include_base_amounts else None),
+        base_currency=receipt.base_currency if include_base_amounts else None,
+    )
 
 
 def _item_qty_in_base_uom(item: Any) -> Decimal:
@@ -2154,7 +2234,9 @@ def cancel_purchase_reconciliation(purchase_invoice_id: str) -> None:
         database.session.flush()
 
 
-def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = None) -> list[PurchasePendingRow]:
+def get_purchase_reconciliation_pending(
+    company: str, as_of_date: date | None = None, *, include_base_amounts: bool = False
+) -> list[PurchasePendingRow]:
     """Devuelve saldos pendientes de conciliacion por linea de recepcion."""
     from cacao_accounting.database import PurchaseOrder
 
@@ -2177,33 +2259,9 @@ def get_purchase_reconciliation_pending(company: str, as_of_date: date | None = 
 
     rows: list[PurchasePendingRow] = []
     for receipt, item, order_document_no in database.session.execute(query).all():
-        item_qty = _line_qty(item)
-        item_amount = _line_amount(item)
-        matched_qty = _matched_qty_for_receipt_item(item.id, as_of_date)
-        matched_amount = _matched_amount_for_receipt_item(item.id, as_of_date)
-        pending_qty = max(Decimal("0"), item_qty - matched_qty)
-        pending_amount = max(Decimal("0"), item_amount - matched_amount)
-        if pending_qty <= 0 and pending_amount <= 0:
-            continue
-        rows.append(
-            PurchasePendingRow(
-                purchase_receipt_id=receipt.id,
-                purchase_receipt_item_id=item.id,
-                item_code=item.item_code,
-                warehouse=item.warehouse,
-                uom=item.uom,
-                pending_qty=pending_qty,
-                pending_amount=pending_amount,
-                status="partial" if pending_qty < item_qty else "open",
-                transaction_currency=receipt.transaction_currency,
-                purchase_order_id=receipt.purchase_order_id,
-                purchase_order_document_no=order_document_no or receipt.purchase_order_id,
-                purchase_receipt_document_no=receipt.document_no,
-                supplier_id=receipt.supplier_id,
-                supplier_name=receipt.supplier_name,
-                posting_date=receipt.posting_date,
-            )
-        )
+        pending_row = _build_purchase_pending_row(receipt, item, order_document_no, as_of_date, include_base_amounts)
+        if pending_row is not None:
+            rows.append(pending_row)
     return rows
 
 
