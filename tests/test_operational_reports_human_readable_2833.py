@@ -13,6 +13,7 @@ from cacao_accounting.database import (
     Bank,
     BankAccount,
     BankTransaction,
+    Entity,
     Item,
     Party,
     PaymentEntry,
@@ -21,6 +22,7 @@ from cacao_accounting.database import (
     Reconciliation,
     ReconciliationItem,
     SalesInvoice,
+    SalesInvoiceItem,
     UOM,
     database,
 )
@@ -165,6 +167,75 @@ def test_ventas_por_cliente_muestra_cliente_legible_y_sin_ulid(app, entorno_cont
             if factura is not None:
                 database.session.delete(factura)
                 database.session.commit()
+
+
+def test_ventas_por_item_muestra_importe_en_moneda_primaria_2843(app, entorno_contable, authenticated_client):
+    """The sales item page displays converted line values in current company currency."""
+    del entorno_contable
+    suffix = uuid4().hex[:6].upper()
+    item_code = f"ART-2843-{suffix}"
+    invoice_id = None
+    old_currency = None
+    with app.app_context():
+        company = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
+        old_currency = company.currency
+        company.currency = "USD"
+        item = Item(code=item_code, name="Artículo convertido 2843", item_type="goods", default_uom="UND")
+        invoice = SalesInvoice(
+            company="cacao",
+            document_no=f"SI-2843-{suffix}",
+            posting_date=date(2026, 5, 15),
+            docstatus=1,
+            transaction_currency="USD",
+            base_currency="NIO",
+            exchange_rate=Decimal("35"),
+            total=Decimal("20"),
+            base_total=Decimal("700"),
+            grand_total=Decimal("20"),
+            base_grand_total=Decimal("700"),
+        )
+        database.session.add_all([item, invoice])
+        database.session.flush()
+        invoice_id = invoice.id
+        database.session.add(
+            SalesInvoiceItem(
+                sales_invoice_id=invoice.id,
+                item_code=item.code,
+                item_name=item.name,
+                qty=Decimal("1"),
+                qty_in_base_uom=Decimal("1"),
+                uom="UND",
+                rate=Decimal("20"),
+                amount=Decimal("20"),
+                base_amount=Decimal("700"),
+            )
+        )
+        database.session.commit()
+
+    try:
+        response = authenticated_client("admin").get(
+            "/reports/sales-by-item?company=cacao&accounting_period_from=P2026-05&"
+            f"accounting_period_to=P2026-05&item_code={item_code}"
+        )
+        body = response.get_data(as_text=True)
+        assert response.status_code == 200
+        assert item_code in body
+        assert "USD 20.00" in body
+        assert "NIO 700.00" not in body
+    finally:
+        with app.app_context():
+            invoice = database.session.get(SalesInvoice, invoice_id) if invoice_id is not None else None
+            if invoice is not None:
+                database.session.execute(
+                    database.delete(SalesInvoiceItem).where(SalesInvoiceItem.sales_invoice_id == invoice.id)
+                )
+                database.session.delete(invoice)
+            item = database.session.execute(database.select(Item).filter_by(code=item_code)).scalar_one_or_none()
+            if item is not None:
+                database.session.delete(item)
+            company = database.session.execute(database.select(Entity).filter_by(code="cacao")).scalar_one()
+            company.currency = old_currency
+            database.session.commit()
 
 
 def test_traslados_no_exponen_transfer_id_como_columna_visible(app, entorno_contable):

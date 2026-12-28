@@ -259,6 +259,94 @@ def _invoice_report_amount(invoice: Any) -> Decimal:
     return _decimal_value(amount)
 
 
+def company_primary_currency(company: str) -> str:
+    """Return the configured functional currency for an operational report."""
+    currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
+    if not currency:
+        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+    return str(currency)
+
+
+def _invoice_item_amount_source(item: Any, invoice: Any) -> tuple[Decimal, str | None]:
+    """Resolve a line amount and the currency explicitly attached to that amount."""
+    base_amount = getattr(item, "base_amount", None)
+    base_currency = getattr(invoice, "base_currency", None)
+    if base_amount is not None and base_currency:
+        return _decimal_value(base_amount), str(base_currency)
+
+    transaction_amount = getattr(item, "amount", None)
+    if transaction_amount is None:
+        if base_amount is not None:
+            raise ValueError(_("El comprobante requiere moneda base para convertir sus líneas."))
+        return Decimal("0"), None
+
+    transaction_currency = getattr(invoice, "transaction_currency", None)
+    if not transaction_currency:
+        raise ValueError(_("La factura requiere una moneda transaccional explícita."))
+    return _decimal_value(transaction_amount), str(transaction_currency)
+
+
+def _apply_invoice_exchange_rate(
+    amount: Decimal, source_currency: str, invoice: Any, target_currency: str
+) -> tuple[Decimal, str]:
+    """Use the exchange rate persisted on the invoice when converting a transaction amount."""
+    transaction_currency = getattr(invoice, "transaction_currency", None)
+    base_currency = getattr(invoice, "base_currency", None)
+    exchange_rate = getattr(invoice, "exchange_rate", None)
+    if not transaction_currency or not base_currency or exchange_rate is None:
+        return amount, source_currency
+    is_transaction_to_base = source_currency == transaction_currency
+    is_base_to_transaction = source_currency == base_currency and target_currency == transaction_currency
+    if not is_transaction_to_base and not is_base_to_transaction:
+        return amount, source_currency
+    rate = _decimal_value(exchange_rate)
+    if rate <= 0:
+        raise ValueError(_("El tipo de cambio debe ser positivo."))
+    if is_transaction_to_base:
+        return amount * rate, str(base_currency)
+    return amount / rate, str(transaction_currency)
+
+
+def _convert_report_amount(amount: Decimal, source: str, target: str, base: str | None, posting_date: Any) -> Decimal:
+    """Convert a report amount with registered historical rates or fail explicitly."""
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        convert_currency_amount,
+        convert_currency_amount_via_base,
+    )
+
+    if not posting_date:
+        raise ValueError(_("La fecha de contabilización es inválida."))
+    try:
+        return convert_currency_amount(amount, source, target, posting_date)
+    except MissingConversionRateError as direct_error:
+        if not base:
+            raise ValueError(str(direct_error)) from direct_error
+        try:
+            return convert_currency_amount_via_base(amount, source, target, base, posting_date)
+        except CurrencyResolverError as base_error:
+            raise ValueError(str(base_error)) from base_error
+
+
+def invoice_item_amount_in_currency(item: Any, invoice: Any, target_currency: str) -> Decimal:
+    """Return an invoice item amount in one explicit currency using its historical rate."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    amount, source_currency = _invoice_item_amount_source(item, invoice)
+    if source_currency is not None and source_currency != target_currency:
+        amount, source_currency = _apply_invoice_exchange_rate(amount, source_currency, invoice, target_currency)
+        if source_currency != target_currency:
+            amount = _convert_report_amount(
+                amount,
+                source_currency,
+                target_currency,
+                getattr(invoice, "base_currency", None),
+                getattr(invoice, "posting_date", None),
+            )
+    return quantize_currency_amount(amount, target_currency)
+
+
 _CLASSIFICATION_ALIASES = {
     "activos": "activo",
     "pasivos": "pasivo",
@@ -4532,6 +4620,7 @@ def get_purchases_by_supplier(filters: OperationalReportFilters) -> PaginatedRep
 
 def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     """Compras agregadas por item."""
+    primary_currency = company_primary_currency(filters.company)
     query = (
         select(PurchaseInvoice, PurchaseInvoiceItem)
         .join(PurchaseInvoiceItem, PurchaseInvoiceItem.purchase_invoice_id == PurchaseInvoice.id)
@@ -4553,7 +4642,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
-        row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+        row["amount"] += sign * invoice_item_amount_in_currency(item, invoice, primary_currency)
     base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
@@ -4565,7 +4654,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
                 "amount": values["amount"],
             }
         )
-        for item_code, values in sorted(totals.items())
+        for item_code, values in sorted(totals.items(), key=lambda entry: (-entry[1]["amount"], entry[0]))
     ]
     return PaginatedReport(
         rows=rows,
@@ -4574,6 +4663,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
         columns=["item_code", "item_name", "qty", "uom", "amount"],
+        ledger_currency=primary_currency,
     )
 
 
@@ -4618,6 +4708,7 @@ def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
 
 def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     """Ventas agregadas por item."""
+    primary_currency = company_primary_currency(filters.company)
     query = (
         select(SalesInvoice, SalesInvoiceItem)
         .join(SalesInvoiceItem, SalesInvoiceItem.sales_invoice_id == SalesInvoice.id)
@@ -4635,7 +4726,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
-        row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+        row["amount"] += sign * invoice_item_amount_in_currency(item, invoice, primary_currency)
     base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
@@ -4647,7 +4738,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
                 "amount": values["amount"],
             }
         )
-        for item_code, values in sorted(totals.items())
+        for item_code, values in sorted(totals.items(), key=lambda entry: (-entry[1]["amount"], entry[0]))
     ]
     return PaginatedReport(
         rows=rows,
@@ -4656,6 +4747,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
         columns=["item_code", "item_name", "qty", "uom", "amount"],
+        ledger_currency=primary_currency,
     )
 
 

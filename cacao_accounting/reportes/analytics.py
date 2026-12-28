@@ -27,7 +27,11 @@ from cacao_accounting.database import (
 )
 from cacao_accounting.document_flow.service import compute_outstanding_amount
 from cacao_accounting.ledger_queries import primary_ledger_id
-from cacao_accounting.reportes.services import normalize_account_classification
+from cacao_accounting.reportes.services import (
+    company_primary_currency,
+    invoice_item_amount_in_currency,
+    normalize_account_classification,
+)
 from cacao_accounting.i18n import _
 
 ALLOWED_METRICS = frozenset({"sales", "purchases", "income", "expenses", "gross_margin"})
@@ -383,7 +387,8 @@ def get_concentration(company: str, dimension: str, start: date, end: date, limi
     _validate_period(start, end)
     if dimension not in ALLOWED_DIMENSIONS:
         raise ValueError(_("Dimensión no permitida: %(dimension)s") % {"dimension": dimension})
-    totals = _concentration_totals(company, dimension, start, end)
+    primary_currency = company_primary_currency(company) if dimension == "item" else None
+    totals = _concentration_totals(company, dimension, start, end, primary_currency)
     ordered = sorted(totals.items(), key=lambda pair: pair[1], reverse=True)
     grand_total = sum(totals.values(), Decimal("0"))
     return [
@@ -392,6 +397,7 @@ def get_concentration(company: str, dimension: str, start: date, end: date, limi
             "key": key,
             "amount": amount,
             "share_percentage": _share_percentage(amount, grand_total),
+            **({"currency": primary_currency} if primary_currency else {}),
         }
         for key, amount in ordered[: max(1, min(limit, 100))]
     ]
@@ -404,7 +410,9 @@ def _share_percentage(amount: Decimal, total: Decimal) -> Decimal:
     return amount / total * Decimal("100")
 
 
-def _concentration_totals(company: str, dimension: str, start: date, end: date) -> defaultdict[str, Decimal]:
+def _concentration_totals(
+    company: str, dimension: str, start: date, end: date, primary_currency: str | None = None
+) -> defaultdict[str, Decimal]:
     """Aggregate approved invoice values by a concentration dimension."""
     totals: defaultdict[str, Decimal] = defaultdict(Decimal)
     if dimension == "customer":
@@ -417,9 +425,10 @@ def _concentration_totals(company: str, dimension: str, start: date, end: date) 
         for row in rows:
             totals[getattr(row, "supplier_id") or ""] += _invoice_base_amount(row)
         return totals
+    primary_currency = primary_currency or company_primary_currency(company)
     query = _concentration_item_query(company, start, end)
     for item, invoice in database.session.execute(query).all():
-        amount = _decimal(item.base_amount if item.base_amount is not None else item.amount)
+        amount = invoice_item_amount_in_currency(item, invoice, primary_currency)
         totals[item.item_code] += -amount if invoice.is_return else amount
     return totals
 
