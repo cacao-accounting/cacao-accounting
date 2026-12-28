@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
 
 from cacao_accounting.approval_engine import approved_execution
@@ -316,9 +317,10 @@ def _read_reconciliation_values(scenario: SimpleNamespace, item: Item) -> Simple
     )
 
 
-def test_fractional_receipt_invoice_and_delivery_reconcile_all_inventory_layers(entorno_contable_aislado):
+@pytest.mark.database
+def test_fractional_receipt_invoice_and_delivery_reconcile_all_inventory_layers(entorno_contable_aislado_o_postgresql):
     """A 4.10 USD receipt for three units leaves USD 2.73 after one is delivered."""
-    env = entorno_contable_aislado
+    env = entorno_contable_aislado_o_postgresql
     suffix = uuid4().hex[:8].upper()
 
     with env.app.app_context():
