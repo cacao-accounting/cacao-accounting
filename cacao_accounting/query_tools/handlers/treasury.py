@@ -11,12 +11,13 @@ from typing import Any
 
 from cacao_accounting.bancos.cash_forecast_service import get_cash_forecast_matrix, get_forecast_comparison
 from cacao_accounting.database import CashForecast, database
-from cacao_accounting.reportes.services import MaturityFilters, get_maturity_schedule
+from cacao_accounting.reportes.services import MaturityFilters, company_primary_currency, get_maturity_schedule
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.decorators import query_tool
 from cacao_accounting.query_tools.handlers.dates import parse_iso_date
 from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
 from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.report_currency import has_unresolved_currency
 
 from cacao_accounting.i18n import _, _l
 
@@ -101,11 +102,18 @@ _FORECAST_SCHEMA = {
 )
 def get_cash_forecast(*, context: QueryContext, company_id: str, forecast_id: str) -> dict[str, Any]:
     _verify_forecast(context, company_id, forecast_id)
+    currency = company_primary_currency(company_id)
     items = _json(get_cash_forecast_matrix(company_id, forecast_id))
     return {
         "items": items,
         "summary": {"periods": len(items)},
-        "provenance": {"company_id": company_id, "filters": {"forecast_id": forecast_id}, "complete": True},
+        "currency": currency,
+        "provenance": {
+            "company_id": company_id,
+            "currency": currency,
+            "filters": {"forecast_id": forecast_id},
+            "complete": all(not item.get("is_incomplete") for item in items),
+        },
     }
 
 
@@ -129,14 +137,17 @@ def compare_cash_forecasts(
 ) -> dict[str, Any]:
     _verify_forecast(context, company_id, base_forecast_id)
     _verify_forecast(context, company_id, compare_forecast_id)
+    currency = company_primary_currency(company_id)
     items = _json(get_forecast_comparison(company_id, base_forecast_id, compare_forecast_id))
     return {
         "items": items,
         "summary": {"periods": len(items)},
+        "currency": currency,
         "provenance": {
             "company_id": company_id,
+            "currency": currency,
             "filters": {"base_forecast_id": base_forecast_id, "compare_forecast_id": compare_forecast_id},
-            "complete": True,
+            "complete": all(not item.get("is_incomplete") for item in items),
         },
     }
 
@@ -184,6 +195,8 @@ def get_maturity_schedule_handler(
         )
     )
     items = [_json(row.values) for row in report.rows]
+    truncated = page * page_size < report.total_rows
+    currency_resolved = not has_unresolved_currency(report.totals)
     return {
         "items": items,
         "summary": _json(report.totals),
@@ -195,6 +208,18 @@ def get_maturity_schedule_handler(
         },
         "provenance": {
             "company_id": company_id,
-            "filters": {"as_of_date": as_of_date, "party_type": party_type, "horizon_days": horizon_days},
+            "filters": {
+                "as_of_date": as_of_date,
+                "party_type": party_type,
+                "party_id": party_id,
+                "horizon_days": horizon_days,
+            },
+            "currency": report.ledger_currency,
+            "completeness": {
+                "truncated": truncated,
+                "currency_resolved": currency_resolved,
+                "complete": not truncated and currency_resolved,
+            },
         },
+        "currency": report.ledger_currency,
     }

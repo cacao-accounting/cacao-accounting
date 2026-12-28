@@ -29,6 +29,7 @@ from cacao_accounting.document_flow.service import compute_outstanding_amount
 from cacao_accounting.ledger_queries import primary_ledger_id
 from cacao_accounting.reportes.services import (
     company_primary_currency,
+    invoice_amount_in_currency,
     invoice_item_amount_in_currency,
     normalize_account_classification,
 )
@@ -48,17 +49,6 @@ def _percentage(current: Decimal, previous: Decimal) -> Decimal | None:
     return (current - previous) / abs(previous) * Decimal("100")
 
 
-def _invoice_base_amount(row: Any) -> Decimal:
-    """Devuelve el total de la factura en la moneda base del documento."""
-    amount = row.base_grand_total
-    if amount is None:
-        amount = row.base_total
-    if amount is None:
-        amount = row.grand_total or row.total
-    amount = _decimal(amount)
-    return -amount if getattr(row, "is_return", False) else amount
-
-
 def _invoice_total(model: Any, company: str, start: date, end: date) -> Decimal:
     query = select(model).where(
         model.company == company,
@@ -66,7 +56,14 @@ def _invoice_total(model: Any, company: str, start: date, end: date) -> Decimal:
         model.posting_date >= start,
         model.posting_date <= end,
     )
-    return sum((_invoice_base_amount(row) for row in database.session.execute(query).scalars()), Decimal("0"))
+    currency = company_primary_currency(company)
+    return sum(
+        (
+            (-1 if row.is_return else 1) * invoice_amount_in_currency(row, currency)
+            for row in database.session.execute(query).scalars()
+        ),
+        Decimal("0"),
+    )
 
 
 def _convert_to_ledger_currency(
@@ -186,6 +183,24 @@ def _document_base_factor(document: Any) -> Decimal:
     return rate if rate > 0 else Decimal("1")
 
 
+def _outstanding_in_currency(document: Any, target_currency: str | None, as_of_date: date) -> Decimal:
+    """Resolve one open document balance in the configured company currency."""
+    amount = _decimal(compute_outstanding_amount(document, as_of_date=as_of_date))
+    source_currency = getattr(document, "transaction_currency", None)
+    base_currency = getattr(document, "base_currency", None)
+    if base_currency:
+        amount *= _document_base_factor(document)
+        source_currency = base_currency
+    if source_currency and target_currency and source_currency != target_currency:
+        amount = _convert_to_ledger_currency(
+            amount,
+            source_currency,
+            target_currency,
+            getattr(document, "posting_date", None) or as_of_date,
+        )
+    return -amount if getattr(document, "is_return", False) else amount
+
+
 def _stock_movement_balances(model: Any, company: str, end: date) -> dict[tuple[Any, ...], tuple[Decimal, Decimal, Decimal]]:
     """Aggregate stock quantity/value movements by voucher through the cutoff date."""
     quantity = model.qty_change if model is StockLedgerEntry else model.qty
@@ -289,28 +304,8 @@ def get_kpi_snapshot(company: str, start: date, end: date, ledger: str | None = 
             PurchaseInvoice.posting_date <= end,
         )
     ).scalars()
-    ar = _to_ledger(
-        sum(
-            (
-                (-1 if row.is_return else 1)
-                * _decimal(compute_outstanding_amount(row, as_of_date=end))
-                * _document_base_factor(row)
-                for row in ar_rows
-            ),
-            Decimal("0"),
-        )
-    )
-    ap = _to_ledger(
-        sum(
-            (
-                (-1 if row.is_return else 1)
-                * _decimal(compute_outstanding_amount(row, as_of_date=end))
-                * _document_base_factor(row)
-                for row in ap_rows
-            ),
-            Decimal("0"),
-        )
-    )
+    ar = _to_ledger(sum((_outstanding_in_currency(row, base_currency, end) for row in ar_rows), Decimal("0")))
+    ap = _to_ledger(sum((_outstanding_in_currency(row, base_currency, end) for row in ap_rows), Decimal("0")))
     historical_inventory, inventory_complete = _historical_inventory_value(company, end)
     inventory_value = _to_ledger(historical_inventory) if historical_inventory is not None else None
     return {
@@ -346,7 +341,7 @@ def compare_periods(
     """Compare one approved metric across two date ranges."""
     current = metric_value(company, metric, base_start, base_end)
     previous = metric_value(company, metric, compare_start, compare_end)
-    currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
+    currency = company_primary_currency(company)
     return {
         "metric": metric,
         "currency": currency,
@@ -370,12 +365,14 @@ def get_trend(company: str, metric: str, start: date, end: date) -> list[dict[st
         bucket_end = min(end, next_month.fromordinal(next_month.toordinal() - 1))
         buckets.append((max(cursor, start), bucket_end))
         cursor = next_month
+    currency = company_primary_currency(company)
     return [
         {
             "period": f"{bucket_start:%Y-%m}",
             "date_from": bucket_start,
             "date_to": bucket_end,
             "value": metric_value(company, metric, bucket_start, bucket_end),
+            "currency": currency,
         }
         for bucket_start, bucket_end in buckets
         if bucket_start <= bucket_end
@@ -387,7 +384,7 @@ def get_concentration(company: str, dimension: str, start: date, end: date, limi
     _validate_period(start, end)
     if dimension not in ALLOWED_DIMENSIONS:
         raise ValueError(_("Dimensión no permitida: %(dimension)s") % {"dimension": dimension})
-    primary_currency = company_primary_currency(company) if dimension == "item" else None
+    primary_currency = company_primary_currency(company)
     totals = _concentration_totals(company, dimension, start, end, primary_currency)
     ordered = sorted(totals.items(), key=lambda pair: pair[1], reverse=True)
     grand_total = sum(totals.values(), Decimal("0"))
@@ -397,7 +394,7 @@ def get_concentration(company: str, dimension: str, start: date, end: date, limi
             "key": key,
             "amount": amount,
             "share_percentage": _share_percentage(amount, grand_total),
-            **({"currency": primary_currency} if primary_currency else {}),
+            "currency": primary_currency,
         }
         for key, amount in ordered[: max(1, min(limit, 100))]
     ]
@@ -418,12 +415,14 @@ def _concentration_totals(
     if dimension == "customer":
         rows = database.session.execute(_concentration_invoice_query(SalesInvoice, company, start, end)).scalars()
         for row in rows:
-            totals[getattr(row, "customer_id") or ""] += _invoice_base_amount(row)
+            amount = invoice_amount_in_currency(row, primary_currency or company_primary_currency(company))
+            totals[getattr(row, "customer_id") or ""] += -amount if row.is_return else amount
         return totals
     if dimension == "supplier":
         rows = database.session.execute(_concentration_invoice_query(PurchaseInvoice, company, start, end)).scalars()
         for row in rows:
-            totals[getattr(row, "supplier_id") or ""] += _invoice_base_amount(row)
+            amount = invoice_amount_in_currency(row, primary_currency or company_primary_currency(company))
+            totals[getattr(row, "supplier_id") or ""] += -amount if row.is_return else amount
         return totals
     primary_currency = primary_currency or company_primary_currency(company)
     query = _concentration_item_query(company, start, end)

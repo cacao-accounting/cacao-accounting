@@ -142,6 +142,16 @@ def test_receivables_omite_facturas_liquidadas_y_pagina_por_saldo(entorno_contab
         assert [item["document_no"] for item in result["items"]] == ["AR-PARCIAL", "AR-PENDIENTE"]
         outstanding = {item["document_no"]: Decimal(item["outstanding"]) for item in result["items"]}
         assert outstanding == {"AR-PARCIAL": Decimal("60.0000"), "AR-PENDIENTE": Decimal("100.0000")}
+        assert result["provenance"]["completeness"]["currency_resolved"] is True
+
+        parcial.transaction_currency = None
+        database.session.flush()
+        incomplete = receivables_handlers.get_receivables_open_documents.handler(
+            context=_context("receivables.reports.read"),
+            company_id="cacao",
+            party_id=customer_id,
+        )
+        assert incomplete["provenance"]["completeness"]["currency_resolved"] is False
 
 
 def test_receivables_pagina_solo_saldos_positivos(entorno_contable_aislado):
@@ -194,6 +204,7 @@ def test_payables_omite_facturas_liquidadas(entorno_contable_aislado):
         assert result["total_items"] == 1
         assert [item["document_no"] for item in result["items"]] == ["AP-ABIERTA"]
         assert Decimal(result["items"][0]["outstanding"]) == Decimal("100.0000")
+        assert result["provenance"]["completeness"]["currency_resolved"] is True
 
 
 def test_receivables_incluye_facturas_sin_estado_heredado(entorno_contable_aislado):

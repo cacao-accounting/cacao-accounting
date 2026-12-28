@@ -125,6 +125,8 @@ def get_document_details(company: str, document_type: str, document_id: str) -> 
         "docstatus": document.docstatus,
         "party_id": getattr(document, party_field, None),
         "currency": getattr(document, "currency", None) or getattr(document, "transaction_currency", None),
+        "transaction_currency": getattr(document, "transaction_currency", None) or getattr(document, "currency", None),
+        "base_currency": getattr(document, "base_currency", None),
         "payment_type": getattr(document, "payment_type", None),
         "is_reversal": bool(getattr(document, "is_reversal", False)),
     }
@@ -135,6 +137,9 @@ def get_document_details(company: str, document_type: str, document_id: str) -> 
             {
                 "grand_total": _decimal(getattr(document, "grand_total", None)),
                 "outstanding_amount": _decimal(getattr(document, "outstanding_amount", None)),
+                "base_grand_total": _nullable_decimal(getattr(document, "base_grand_total", None)),
+                "base_outstanding_amount": _base_outstanding_amount(document),
+                "exchange_rate": _nullable_decimal(getattr(document, "exchange_rate", None)),
             }
         )
     return details
@@ -152,6 +157,8 @@ def get_document_lines(company: str, document_type: str, document_id: str) -> li
     if hasattr(line_model, "is_superseded"):
         line_query = line_query.where(line_model.is_superseded.is_(False))
     rows = database.session.execute(line_query.order_by(line_model.id)).scalars()
+    transaction_currency = getattr(_document, "transaction_currency", None)
+    base_currency = getattr(_document, "base_currency", None)
     return [
         {
             "id": row.id,
@@ -161,9 +168,25 @@ def get_document_lines(company: str, document_type: str, document_id: str) -> li
             "uom": getattr(row, "uom", None),
             "rate": _decimal(getattr(row, "rate", None)),
             "amount": _decimal(getattr(row, "amount", None)),
+            "currency": transaction_currency,
+            "base_amount": _nullable_decimal(getattr(row, "base_amount", None)),
+            "base_currency": base_currency,
         }
         for row in rows
     ]
+
+
+def _base_outstanding_amount(document: Any) -> str | None:
+    """Convert the stored transaction-currency outstanding amount by its persisted rate."""
+    base_currency = getattr(document, "base_currency", None)
+    exchange_rate = getattr(document, "exchange_rate", None)
+    outstanding = getattr(document, "outstanding_amount", None)
+    if not base_currency or exchange_rate is None or outstanding is None:
+        return None
+    rate = Decimal(str(exchange_rate))
+    if rate <= 0:
+        return None
+    return _decimal(Decimal(str(outstanding)) * rate)
 
 
 def get_document_status(company: str, document_type: str, document_id: str) -> dict[str, Any] | None:

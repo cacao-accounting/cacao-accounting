@@ -17,6 +17,8 @@ from cacao_accounting.query_tools.pagination import (
     PaginatedResult,
     paginate,
 )
+from cacao_accounting.query_tools.relation_currency import relation_amount_currencies, relation_currency_map
+from cacao_accounting.query_tools.report_currency import currency_completeness
 from cacao_accounting.query_tools.document_acl import (
     allowed_doctypes,
     can_read_relation_amount,
@@ -90,6 +92,7 @@ def get_document_flow(
         doctype: can_read_relation_amount(context, company_id, doctype)
         for doctype in {doc for r in rows for doc in (r.source_type, r.target_type)}
     }
+    relation_currencies = relation_currency_map(rows, company_id)
 
     items = [
         {
@@ -110,6 +113,11 @@ def get_document_flow(
             ),
             "company": r.company,
             "created": r.created.isoformat() if r.created else None,
+            **relation_amount_currencies(
+                r,
+                relation_currencies,
+                can_read_amount=amount_access[r.source_type] and amount_access[r.target_type],
+            ),
         }
         for r in rows
     ]
@@ -164,6 +172,29 @@ def _document_context(context: QueryContext, document_type: str, company_id: str
     require_document_read(context, document_type, company_id)
 
 
+def _document_currency_complete(item: dict[str, Any] | None) -> bool:
+    """Check that each present monetary amount has its matching currency."""
+    if item is None:
+        return True
+    amount_currency_pairs = (
+        ("amount", "currency"),
+        ("grand_total", "currency"),
+        ("outstanding_amount", "currency"),
+        ("unallocated_amount", "currency"),
+        ("applied_amount", "currency"),
+        ("paid_amount", "currency"),
+        ("received_amount", "currency"),
+        ("base_grand_total", "base_currency"),
+        ("base_outstanding_amount", "base_currency"),
+        ("base_amount", "base_currency"),
+        ("base_paid_amount", "base_currency"),
+        ("base_received_amount", "base_currency"),
+        ("source_amount", "source_currency"),
+        ("target_amount", "target_currency"),
+    )
+    return currency_completeness([item], amount_currency_pairs)["currency_resolved"]
+
+
 @query_tool(
     "documents.get_details",
     _l("Obtiene un DTO controlado de una factura o pago."),
@@ -175,7 +206,21 @@ def get_document_details_handler(
 ) -> dict[str, Any]:
     _document_context(context, document_type, company_id)
     item = get_document_details(company_id, document_type, document_id)
-    return {"item": item, "found": item is not None, "provenance": {"company_id": company_id}}
+    currency_resolved = _document_currency_complete(item)
+    return {
+        "item": item,
+        "found": item is not None,
+        "provenance": {
+            "company_id": company_id,
+            "currency_resolved": currency_resolved,
+            "complete": currency_resolved,
+            "completeness": {
+                "truncated": False,
+                "currency_resolved": currency_resolved,
+                "complete": currency_resolved,
+            },
+        },
+    }
 
 
 @query_tool(
@@ -189,11 +234,21 @@ def get_document_lines_handler(
 ) -> dict[str, Any]:
     _document_context(context, document_type, company_id)
     items = get_document_lines(company_id, document_type, document_id)
+    currency_resolved = all(_document_currency_complete(item) for item in (items or []))
     return {
         "items": items or [],
         "found": items is not None,
         "page": {"number": 1, "size": len(items or []), "total_items": len(items or []), "has_more": False},
-        "provenance": {"company_id": company_id},
+        "provenance": {
+            "company_id": company_id,
+            "currency_resolved": currency_resolved,
+            "complete": currency_resolved,
+            "completeness": {
+                "truncated": False,
+                "currency_resolved": currency_resolved,
+                "complete": currency_resolved,
+            },
+        },
     }
 
 

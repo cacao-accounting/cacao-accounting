@@ -49,7 +49,7 @@ from cacao_accounting.query_tools.handlers.documents import (
     get_document_lines_handler,
     get_document_status_handler,
 )
-from cacao_accounting.query_tools.handlers.operational import search_document_relations
+from cacao_accounting.query_tools.handlers.operational import search_document_relations, search_payments
 
 
 @pytest.fixture
@@ -113,6 +113,9 @@ def document_acl_scenario():
             document_type="sales_invoice",
             customer_name="Cliente",
             grand_total=100,
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
         )
         purchase = PurchaseInvoice(
             company="alpha",
@@ -132,6 +135,9 @@ def document_acl_scenario():
             party_type="customer",
             party_name="Cliente",
             paid_amount=100,
+            currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
         )
         database.session.add_all([sale, purchase, payment])
         database.session.flush()
@@ -377,6 +383,7 @@ def test_payment_details_report_currency_and_canonical_open_balance(document_acl
         )
 
         details = response["item"]
+        assert response["provenance"]["completeness"]["complete"] is True
         assert details["currency"] == "USD"
         assert details["base_currency"] == "NIO"
         assert Decimal(details["exchange_rate"]) == Decimal("35")
@@ -481,6 +488,16 @@ def test_internal_transfer_details_keep_source_and_target_currencies_separate(do
         payment.base_paid_amount = Decimal("3500")
         payment.base_received_amount = None
 
+        payments = search_payments.handler(
+            context=_context({"banking.reports.read"}),
+            company_id="alpha",
+            payment_type="internal_transfer",
+        )
+        payment_row = next(item for item in payments["items"] if item["id"] == payment.id)
+        assert payment_row["paid_amount_currency"] == "USD"
+        assert payment_row["received_amount_currency"] == "NIO"
+        assert payments["provenance"]["completeness"]["currency_resolved"] is True
+
         response = get_document_details_handler.handler(
             context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
         )
@@ -497,8 +514,16 @@ def test_internal_transfer_details_keep_source_and_target_currencies_separate(do
         payment.target_bank_account_id = None
         missing_target = get_document_details_handler.handler(
             context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
-        )["item"]
-        assert missing_target["target_currency"] is None
+        )
+        assert missing_target["item"]["target_currency"] is None
+        assert missing_target["provenance"]["completeness"]["complete"] is False
+        payment.target_bank_account_id = None
+        payments_without_target = search_payments.handler(
+            context=_context({"banking.reports.read"}),
+            company_id="alpha",
+            payment_type="internal_transfer",
+        )
+        assert payments_without_target["provenance"]["completeness"]["currency_resolved"] is False
 
 
 def test_supplier_payment_details_use_paid_amount_and_functional_amount(document_acl_scenario):
@@ -584,6 +609,26 @@ def test_flow_hides_relations_to_modules_without_permission(document_acl_scenari
         )
         assert len(visible["items"]) == 1
         assert Decimal(visible["items"][0]["amount"]) == Decimal("0")
+        assert visible["items"][0]["amount_currency_status"] == "resolved"
+        assert visible["items"][0]["amount_currency"] == "NIO"
+
+        if database.session.execute(database.select(Currency).filter_by(code="USD")).scalar_one_or_none() is None:
+            database.session.add(Currency(code="USD", name="Dólar estadounidense", decimals=2, active=True))
+            database.session.flush()
+        payment = database.session.get(PaymentEntry, ids["payment"])
+        assert payment is not None
+        payment.currency = "USD"
+        database.session.commit()
+        ambiguous = get_document_flow.handler(
+            context=cash_context,
+            company_id="alpha",
+            document_type="sales_invoice",
+            document_id=ids["sale"],
+        )
+        assert ambiguous["items"][0]["source_currency"] == "NIO"
+        assert ambiguous["items"][0]["target_currency"] == "USD"
+        assert ambiguous["items"][0]["amount_currency"] is None
+        assert ambiguous["items"][0]["amount_currency_status"] == "ambiguous"
 
         relation = database.session.execute(database.select(DocumentRelation).filter_by(source_id=ids["sale"])).scalar_one()
         relation.amount = None
@@ -614,6 +659,7 @@ def test_search_relations_filters_by_readable_modules(document_acl_scenario):
         )
         assert len(with_cash["items"]) == 1
         assert with_cash["items"][0]["target_id"] == ids["payment"]
+        assert with_cash["items"][0]["amount_currency_status"] == "resolved"
 
 
 def test_document_tools_enforce_company_scope(document_acl_scenario):
@@ -654,8 +700,17 @@ def test_real_service_scopes_open_sales_documents(document_acl_scenario):
         sale = get_document_details_handler.handler(
             context=context, company_id="alpha", document_type="sales_invoice", document_id=ids["sale"]
         )
+        lines = get_document_lines_handler.handler(
+            context=context, company_id="alpha", document_type="sales_invoice", document_id=ids["sale"]
+        )
 
     assert sale["found"] is True
+    assert sale["item"]["transaction_currency"] == "NIO"
+    assert sale["item"]["base_currency"] == "NIO"
+    assert lines["items"][0]["currency"] == "NIO"
+    assert lines["items"][0]["base_currency"] == "NIO"
+    assert sale["provenance"]["completeness"]["complete"] is True
+    assert lines["provenance"]["completeness"]["complete"] is True
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from cacao_accounting.query_tools.decorators import query_tool
 from cacao_accounting.query_tools.errors import QueryToolError
 from cacao_accounting.query_tools.handlers.dates import parse_iso_date
 from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.report_currency import has_unresolved_currency
 from cacao_accounting.reportes.services import (
     BankingFilters,
     FinancialReportFilters,
@@ -61,6 +62,10 @@ def _json_value(value: Any) -> Any:
         return str(value)
     if isinstance(value, (date,)):
         return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
     return value
 
 
@@ -82,6 +87,7 @@ def _report_result(report: Any, company_id: str | None = None, filters: Any = No
         start = (page_number - 1) * page_size
         rows = report.rows[start : start + page_size]
     has_more = page_number * page_size < total_items
+    currency_resolved = not has_unresolved_currency(report.totals)
     return {
         "items": [{key: _json_value(value) for key, value in row.values.items()} for row in rows],
         "summary": {key: _json_value(value) for key, value in report.totals.items()},
@@ -97,7 +103,13 @@ def _report_result(report: Any, company_id: str | None = None, filters: Any = No
             "company_id": company_id,
             "filters": _filter_payload(filters) if filters is not None else {},
             "currency": report.ledger_currency,
-            "completeness": {"truncated": has_more, "returned_items": len(rows), "total_items": total_items},
+            "completeness": {
+                "truncated": has_more,
+                "currency_resolved": currency_resolved,
+                "complete": not has_more and currency_resolved,
+                "returned_items": len(rows),
+                "total_items": total_items,
+            },
         },
     }
 
