@@ -5,12 +5,11 @@
 
 from __future__ import annotations
 
-from cacao_accounting.i18n import _
-
 from decimal import Decimal
 from typing import Any
 
 from cacao_accounting.database import (
+    BankAccount,
     PaymentEntry,
     PurchaseInvoice,
     PurchaseInvoiceItem,
@@ -18,6 +17,8 @@ from cacao_accounting.database import (
     SalesInvoiceItem,
     database,
 )
+from cacao_accounting.document_flow.payment import compute_payment_unallocated_amount
+from cacao_accounting.i18n import _
 
 _DOCUMENTS = {
     "sales_invoice": (SalesInvoice, SalesInvoiceItem, "sales_invoice_id", "customer_id"),
@@ -28,6 +29,23 @@ _DOCUMENTS = {
 
 def _decimal(value: Any) -> str:
     return str(Decimal(str(value or 0)))
+
+
+def _nullable_decimal(value: Any) -> str | None:
+    """Serialize an optional amount without treating a missing value as zero."""
+    return None if value is None else _decimal(value)
+
+
+def _payment_bank_currency(payment: PaymentEntry, account_id: str | None) -> str | None:
+    """Read a linked bank-account currency only inside the payment company."""
+    if not account_id:
+        return None
+    return database.session.execute(
+        database.select(BankAccount.currency).where(
+            BankAccount.id == account_id,
+            BankAccount.company == payment.company,
+        )
+    ).scalar_one_or_none()
 
 
 def _status(docstatus: int | None) -> str:
@@ -45,13 +63,58 @@ def _resolve(document_type: str, document_id: str, company: str) -> tuple[Any, A
     return document, line_model, foreign_key, party_field
 
 
+def _payment_amounts(payment: PaymentEntry) -> dict[str, Any]:
+    """Return payment amounts with their source, functional, and open-balance meaning."""
+    payment_type = str(payment.payment_type or "").lower()
+    paid = Decimal(str(payment.paid_amount or 0))
+    received = Decimal(str(payment.received_amount or 0))
+    result: dict[str, Any] = {
+        "paid_amount": _decimal(payment.paid_amount),
+        "received_amount": _decimal(payment.received_amount),
+        "base_paid_amount": _nullable_decimal(payment.base_paid_amount),
+        "base_received_amount": _nullable_decimal(payment.base_received_amount),
+        "base_currency": payment.base_currency,
+        "exchange_rate": _nullable_decimal(payment.exchange_rate),
+    }
+    if payment_type == "internal_transfer":
+        result.update(
+            {
+                "grand_total": None,
+                "outstanding_amount": None,
+                "unallocated_amount": None,
+                "applied_amount": None,
+                "source_amount": _decimal(payment.paid_amount),
+                "source_currency": _payment_bank_currency(payment, payment.bank_account_id) or payment.currency,
+                "target_amount": _decimal(payment.received_amount),
+                "target_currency": _payment_bank_currency(payment, payment.target_bank_account_id),
+            }
+        )
+        return result
+
+    is_receipt = payment_type in {"receive", "credit_note"}
+    amount = received if is_receipt else paid
+    base_amount = payment.base_received_amount if is_receipt else payment.base_paid_amount
+    unallocated = compute_payment_unallocated_amount(payment)
+    applied = max(Decimal("0"), amount - unallocated) if payment.docstatus == 1 else Decimal("0")
+    result.update(
+        {
+            "grand_total": _decimal(amount),
+            "outstanding_amount": _decimal(unallocated),
+            "unallocated_amount": _decimal(unallocated),
+            "applied_amount": _decimal(applied),
+            "base_amount": _nullable_decimal(base_amount),
+        }
+    )
+    return result
+
+
 def get_document_details(company: str, document_type: str, document_id: str) -> dict[str, Any] | None:
     """Return a controlled read-only document projection."""
     resolved = _resolve(document_type, document_id, company)
     if resolved is None:
         return None
     document, _line_model, _foreign_key, party_field = resolved
-    return {
+    details = {
         "id": document.id,
         "document_type": document_type,
         "company_id": document.company,
@@ -61,12 +124,20 @@ def get_document_details(company: str, document_type: str, document_id: str) -> 
         "status": _status(document.docstatus),
         "docstatus": document.docstatus,
         "party_id": getattr(document, party_field, None),
-        "currency": getattr(document, "transaction_currency", None),
-        "grand_total": _decimal(getattr(document, "grand_total", None)),
-        "outstanding_amount": _decimal(getattr(document, "outstanding_amount", None)),
+        "currency": getattr(document, "currency", None) or getattr(document, "transaction_currency", None),
         "payment_type": getattr(document, "payment_type", None),
         "is_reversal": bool(getattr(document, "is_reversal", False)),
     }
+    if isinstance(document, PaymentEntry):
+        details.update(_payment_amounts(document))
+    else:
+        details.update(
+            {
+                "grand_total": _decimal(getattr(document, "grand_total", None)),
+                "outstanding_amount": _decimal(getattr(document, "outstanding_amount", None)),
+            }
+        )
+    return details
 
 
 def get_document_lines(company: str, document_type: str, document_id: str) -> list[dict[str, Any]] | None:

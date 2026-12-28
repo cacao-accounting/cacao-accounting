@@ -18,11 +18,14 @@ import pytest
 from cacao_accounting import create_app
 from cacao_accounting.config import configuracion
 from cacao_accounting.database import (
+    ARAPLedgerEntry,
+    BankAccount,
     Currency,
     DocumentRelation,
     Entity,
     Item,
     Modules,
+    Party,
     PaymentEntry,
     PurchaseInvoice,
     PurchaseOrder,
@@ -311,6 +314,234 @@ def test_sales_scope_reads_lines_and_status(document_acl_scenario):
         assert lineas["page"]["total_items"] == 1
         assert estado["found"] is True
         assert detalle["found"] is True
+
+
+def test_payment_details_report_currency_and_canonical_open_balance(document_acl_scenario):
+    """Payment details expose the original amount and the AR/AP ledger balance."""
+    app, ids = document_acl_scenario
+    context = _context({"documents.reports.read", "banking.reports.read"})
+
+    with app.app_context():
+        database.session.add(Currency(code="USD", name="US Dollar", decimals=2, active=True, default=False))
+        database.session.flush()
+        party = Party(code="PAY-2846", name="Payment customer", is_customer=True)
+        database.session.add(party)
+        database.session.flush()
+        payment = database.session.get(PaymentEntry, ids["payment"])
+        assert payment is not None
+        payment.party_id = party.id
+        payment.party_type = "customer"
+        payment.payment_type = "receive"
+        payment.currency = "USD"
+        payment.transaction_currency = "USD"
+        payment.base_currency = "NIO"
+        payment.exchange_rate = Decimal("35")
+        payment.paid_amount = Decimal("0")
+        payment.received_amount = Decimal("1000")
+        payment.base_paid_amount = Decimal("0")
+        payment.base_received_amount = Decimal("35000")
+        database.session.add_all(
+            [
+                ARAPLedgerEntry(
+                    company="alpha",
+                    ledger_type="ar",
+                    party_type="customer",
+                    party_id=party.id,
+                    document_type="payment_entry",
+                    document_id=payment.id,
+                    document_no=payment.document_no,
+                    posting_date=date(2026, 5, 10),
+                    event_type="opening",
+                    currency="USD",
+                    document_amount=Decimal("-1000"),
+                ),
+                ARAPLedgerEntry(
+                    company="alpha",
+                    ledger_type="ar",
+                    party_type="customer",
+                    party_id=party.id,
+                    document_type="payment_entry",
+                    document_id=payment.id,
+                    document_no=payment.document_no,
+                    posting_date=date(2026, 5, 10),
+                    event_type="allocation",
+                    currency="USD",
+                    document_amount=Decimal("700"),
+                ),
+            ]
+        )
+        database.session.flush()
+
+        response = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
+        )
+
+        details = response["item"]
+        assert details["currency"] == "USD"
+        assert details["base_currency"] == "NIO"
+        assert Decimal(details["exchange_rate"]) == Decimal("35")
+        assert Decimal(details["grand_total"]) == Decimal("1000")
+        assert Decimal(details["received_amount"]) == Decimal("1000")
+        assert Decimal(details["base_amount"]) == Decimal("35000")
+        assert Decimal(details["applied_amount"]) == Decimal("700")
+        assert Decimal(details["outstanding_amount"]) == Decimal("300")
+        assert Decimal(details["unallocated_amount"]) == Decimal("300")
+
+        applied_payment = PaymentEntry(
+            company="alpha",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            document_no="PAY-2846-FULL",
+            payment_type="receive",
+            party_type="customer",
+            party_id=party.id,
+            currency="NIO",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
+            paid_amount=Decimal("0"),
+            received_amount=Decimal("700"),
+            base_paid_amount=Decimal("0"),
+            base_received_amount=Decimal("700"),
+        )
+        database.session.add(applied_payment)
+        database.session.flush()
+        database.session.add_all(
+            [
+                ARAPLedgerEntry(
+                    company="alpha",
+                    ledger_type="ar",
+                    party_type="customer",
+                    party_id=party.id,
+                    document_type="payment_entry",
+                    document_id=applied_payment.id,
+                    document_no=applied_payment.document_no,
+                    posting_date=date(2026, 5, 10),
+                    event_type="opening",
+                    currency="NIO",
+                    document_amount=Decimal("-700"),
+                ),
+                ARAPLedgerEntry(
+                    company="alpha",
+                    ledger_type="ar",
+                    party_type="customer",
+                    party_id=party.id,
+                    document_type="payment_entry",
+                    document_id=applied_payment.id,
+                    document_no=applied_payment.document_no,
+                    posting_date=date(2026, 5, 10),
+                    event_type="allocation",
+                    currency="NIO",
+                    document_amount=Decimal("700"),
+                ),
+            ]
+        )
+        database.session.flush()
+        fully_applied = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=applied_payment.id
+        )["item"]
+        assert fully_applied["currency"] == "NIO"
+        assert Decimal(fully_applied["grand_total"]) == Decimal("700")
+        assert Decimal(fully_applied["applied_amount"]) == Decimal("700")
+        assert Decimal(fully_applied["outstanding_amount"]) == Decimal("0")
+
+        payment.docstatus = 2
+        cancelled = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
+        )["item"]
+        assert cancelled["status"] == "cancelled"
+        assert Decimal(cancelled["grand_total"]) == Decimal("1000")
+        assert Decimal(cancelled["applied_amount"]) == Decimal("0")
+        assert Decimal(cancelled["outstanding_amount"]) == Decimal("0")
+
+
+def test_internal_transfer_details_keep_source_and_target_currencies_separate(document_acl_scenario):
+    """A transfer does not publish one total across its two bank currencies."""
+    app, ids = document_acl_scenario
+    context = _context({"documents.reports.read", "banking.reports.read"})
+
+    with app.app_context():
+        database.session.add(Currency(code="USD", name="US Dollar", decimals=2, active=True, default=False))
+        database.session.flush()
+        source = BankAccount(company="alpha", account_name="USD source", currency="USD")
+        target = BankAccount(company="alpha", account_name="NIO target", currency="NIO")
+        database.session.add_all([source, target])
+        database.session.flush()
+        payment = database.session.get(PaymentEntry, ids["payment"])
+        assert payment is not None
+        payment.payment_type = "internal_transfer"
+        payment.bank_account_id = source.id
+        payment.target_bank_account_id = target.id
+        payment.currency = "USD"
+        payment.transaction_currency = "USD"
+        payment.base_currency = "NIO"
+        payment.exchange_rate = Decimal("35")
+        payment.paid_amount = Decimal("100")
+        payment.received_amount = Decimal("3500")
+        payment.base_paid_amount = Decimal("3500")
+        payment.base_received_amount = None
+
+        response = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
+        )
+
+        details = response["item"]
+        assert details["grand_total"] is None
+        assert details["outstanding_amount"] is None
+        assert details["source_currency"] == "USD"
+        assert Decimal(details["source_amount"]) == Decimal("100")
+        assert details["target_currency"] == "NIO"
+        assert Decimal(details["target_amount"]) == Decimal("3500")
+        assert details["base_received_amount"] is None
+
+        payment.target_bank_account_id = None
+        missing_target = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
+        )["item"]
+        assert missing_target["target_currency"] is None
+
+
+def test_supplier_payment_details_use_paid_amount_and_functional_amount(document_acl_scenario):
+    """Outgoing payments report paid amounts instead of a missing invoice total."""
+    app, _ids = document_acl_scenario
+    context = _context({"documents.reports.read", "banking.reports.read"})
+
+    with app.app_context():
+        database.session.add(Currency(code="USD", name="US Dollar", decimals=2, active=True, default=False))
+        database.session.flush()
+        supplier = Party(code="PAY-SUP-2846", name="Payment supplier", is_supplier=True)
+        database.session.add(supplier)
+        database.session.flush()
+        payment = PaymentEntry(
+            company="alpha",
+            posting_date=date(2026, 5, 10),
+            docstatus=1,
+            document_no="PAY-SUP-2846",
+            payment_type="pay",
+            party_type="supplier",
+            party_id=supplier.id,
+            currency="USD",
+            transaction_currency="USD",
+            base_currency="NIO",
+            exchange_rate=Decimal("35"),
+            paid_amount=Decimal("20"),
+            base_paid_amount=Decimal("700"),
+            received_amount=Decimal("0"),
+            base_received_amount=Decimal("0"),
+        )
+        database.session.add(payment)
+        database.session.flush()
+
+        details = get_document_details_handler.handler(
+            context=context, company_id="alpha", document_type="payment_entry", document_id=payment.id
+        )["item"]
+
+        assert details["currency"] == "USD"
+        assert Decimal(details["grand_total"]) == Decimal("20")
+        assert Decimal(details["paid_amount"]) == Decimal("20")
+        assert Decimal(details["base_amount"]) == Decimal("700")
+        assert Decimal(details["unallocated_amount"]) == Decimal("20")
+        assert Decimal(details["applied_amount"]) == Decimal("0")
 
 
 def test_sales_scope_reads_sales_but_not_purchase(document_acl_scenario):
