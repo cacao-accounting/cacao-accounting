@@ -617,16 +617,19 @@ def create_app(ajustes: dict | None = None) -> Flask:
     return cacao_app
 
 
+def _security_enabled(name: str) -> bool:
+    """Keep protection enabled unless explicitly disabled by the operator."""
+    return environ.get(name, "").strip().lower() not in {"0", "false", "no", "n", "off"}
+
+
 def _session_cookie_secure_default() -> bool:
     """Return the session-cookie policy configured for the current server."""
-    value = environ.get("CACAO_SESSION_COOKIE_SECURE", "True")
-    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return _security_enabled("CACAO_SESSION_COOKIE_SECURE")
 
 
 def _csrf_ssl_strict_default() -> bool:
     """Return whether CSRF must compare HTTPS referrer and host strictly."""
-    value = environ.get("CACAO_CSRF_SSL_STRICT", "True")
-    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+    return _security_enabled("CACAO_CSRF_SSL_STRICT")
 
 
 def _configure_app_secret_key(app: Flask) -> None:
