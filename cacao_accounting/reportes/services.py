@@ -1514,6 +1514,7 @@ def _aging_report_totals(rows: list[ReportRow]) -> tuple[dict[str, Any], str | N
     bucket_names = ("0_30", "31_60", "61_90", "over_90")
     bucket_totals_by_currency: dict[str, dict[str, Decimal]] = {}
     unresolved_totals = {key: Decimal("0") for key in bucket_names}
+    unresolved_count = 0
     for row in rows:
         currency = row.values.get("currency")
         totals = (
@@ -1521,15 +1522,19 @@ def _aging_report_totals(rows: list[ReportRow]) -> tuple[dict[str, Any], str | N
             if currency
             else unresolved_totals
         )
-        totals[str(row.values["bucket"])] += _decimal_value(row.values["outstanding_amount"])
+        amount = _decimal_value(row.values["outstanding_amount"])
+        if not currency and amount:
+            unresolved_count += 1
+        totals[str(row.values["bucket"])] += amount
     for totals in bucket_totals_by_currency.values():
         totals["total"] = sum((totals[key] for key in bucket_names), Decimal("0"))
     unresolved_totals["total"] = sum((unresolved_totals[key] for key in bucket_names), Decimal("0"))
 
     currency = _single_row_currency(rows)
     report_totals: dict[str, Any] = {"by_currency": bucket_totals_by_currency}
-    if any(unresolved_totals.values()):
-        report_totals["unresolved_currency"] = unresolved_totals
+    if unresolved_count:
+        # Nonzero documents can cancel within a bucket without resolving their currency.
+        report_totals["unresolved_currency"] = {**unresolved_totals, "document_count": unresolved_count}
     if currency:
         report_totals.update(bucket_totals_by_currency[currency])
     elif not rows:

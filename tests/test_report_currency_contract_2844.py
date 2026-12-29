@@ -510,3 +510,17 @@ def test_reconciliation_amounts_preserve_the_allocation_currency(entorno_contabl
     payload = _report_result(report, "cacao")
     assert payload["provenance"]["completeness"]["currency_resolved"] is False
     assert payload["provenance"]["completeness"]["complete"] is False
+
+
+def test_offsetting_unresolved_aging_rows_remain_unresolved():
+    """Preserve missing currency information even when amounts cancel out."""
+    from cacao_accounting.reportes.services import ReportRow, _aging_report_totals
+
+    rows = [
+        ReportRow(values={"bucket": "0_30", "currency": None, "outstanding_amount": Decimal(amount)})
+        for amount in ("10", "-10")
+    ]
+    totals, currency = _aging_report_totals(rows)
+    assert currency is None
+    assert totals["unresolved_currency"]["total"] == Decimal("0")
+    assert has_unresolved_currency(totals)
