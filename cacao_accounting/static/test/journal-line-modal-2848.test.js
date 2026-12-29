@@ -16,6 +16,8 @@ function loadFactory(file, name) {
 }
 
 describe('journal line detail', function () {
+  const globals = ['document', 'bootstrap', 'cacaoLocalIsoDate', 'journalEntryForm', 'recurringJournalForm', 'fetch', 'FormData'];
+  const originals = Object.fromEntries(globals.map((name) => [name, globalThis[name]]));
   let hidden;
   beforeEach(function () {
     const modal = { addEventListener(name, handler) { if (name === 'hidden.bs.modal') hidden = handler; } };
@@ -24,7 +26,10 @@ describe('journal line detail', function () {
     globalThis.cacaoLocalIsoDate = () => '2026-05-15';
   });
   afterEach(function () {
-    for (const name of ['document', 'bootstrap', 'cacaoLocalIsoDate', 'journalEntryForm', 'recurringJournalForm', 'fetch', 'FormData']) delete globalThis[name];
+    for (const name of globals) {
+      if (originals[name] === undefined) delete globalThis[name];
+      else globalThis[name] = originals[name];
+    }
   });
 
   for (const [file, name, account] of [
