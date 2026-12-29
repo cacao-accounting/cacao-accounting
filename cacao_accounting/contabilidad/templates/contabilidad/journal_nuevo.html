@@ -263,6 +263,8 @@
           (config.initialJournal && config.initialJournal.transaction_currency) || '',
         exchange_rate: (config.initialJournal && config.initialJournal.exchange_rate) || '',
         is_closing: (config.initialJournal && config.initialJournal.is_closing) ? 'true' : 'false',
+        is_fiscal_year_closing: Boolean(config.initialJournal && config.initialJournal.is_fiscal_year_closing),
+        fiscal_year_id: (config.initialJournal && config.initialJournal.fiscal_year_id) || '',
       },
       bookOptions: [],
       selectedBooks: (config.initialJournal && config.initialJournal.books) || [],
@@ -284,6 +286,14 @@
         fileLoading: false
       },
       payload: '',
+      previewPending: false,
+      previewValid: false,
+      previewError: '',
+      previewSequence: 0,
+      previewTimer: null,
+      submitting: false,
+      submitError: '',
+      submitUnknown: false,
 
       normalizeLine: function (line) {
         var base = this.newLine();
@@ -308,6 +318,10 @@
       init: function () {
         this.lines = (this.lines || []).map(this.normalizeLine.bind(this));
         if (!this.lines.length) this.addMultipleRows(2);
+        document.getElementById('lineDetailModal').addEventListener('hidden.bs.modal', () => {
+          this.activeIndex = null;
+          this.modalLine = null;
+        });
         var companyInput = document.getElementById('company');
         if (companyInput) {
           companyInput.addEventListener('change', () => syncJournalBooksFromCompany(this));
@@ -316,6 +330,80 @@
         }
         this.syncCompanyFilterValue(this.header.company);
         if (this.header.company) this.loadBookOptions(this.header.company);
+        if (typeof this.$watch === 'function') {
+          this.$watch('previewKey', () => this.schedulePreview());
+          this.schedulePreview();
+        }
+      },
+
+      get previewKey() {
+        var header = this.header;
+        var lines = this.lines.map(function (line) {
+          return JSON.stringify([
+            line.account, line.account_label, line.account_type, line.cost_center, line.party_type,
+            line.party, line.debit, line.credit, line.unit, line.project, line.currency,
+            line.reference_type, line.reference_name, line.reference_open_item_id,
+            line.reference_exchange_rate, line.reference1, line.reference2, line.remarks,
+            line.is_advance, line.bank_account
+          ]);
+        });
+        return JSON.stringify([
+          header.company, header.posting_date, header.naming_series_id, header.reference,
+          header.memo, header.transaction_currency, header.exchange_rate, header.is_closing,
+          header.is_fiscal_year_closing, header.fiscal_year_id, this.selectedBooks, lines
+        ]);
+      },
+
+      journalPayload: function () {
+        return {
+          company: this.header.company,
+          posting_date: this.header.posting_date,
+          books: this.allBooksSelected ? [] : this.selectedBooks.slice(),
+          naming_series_id: this.header.naming_series_id,
+          naming_series_label: this.header.naming_series_label,
+          reference: this.header.reference,
+          memo: this.header.memo,
+          transaction_currency: this.header.transaction_currency,
+          transaction_currency_label: this.header.transaction_currency_label,
+          exchange_rate: this.header.exchange_rate,
+          is_closing: this.header.is_closing === 'true',
+          is_fiscal_year_closing: this.header.is_fiscal_year_closing,
+          fiscal_year_id: this.header.fiscal_year_id,
+          lines: this.lines.map((line, index) => ({
+            ...line, order: index + 1, currency: line.currency || this.header.transaction_currency || null
+          })).filter((line) => line.account || Number(line.debit || 0) || Number(line.credit || 0))
+        };
+      },
+
+      schedulePreview: function () {
+        var sequence = ++this.previewSequence;
+        clearTimeout(this.previewTimer);
+        this.previewValid = false;
+        this.previewError = '';
+        this.previewPending = false;
+        if (this.validationErrors.length) return;
+        this.previewPending = true;
+        this.previewTimer = setTimeout(() => this.validatePreview(sequence), 400);
+      },
+
+      validatePreview: async function (sequence) {
+        try {
+          var token = document.querySelector('input[name="csrf_token"]');
+          var response = await fetch('{{ url_for("contabilidad.validar_comprobante") }}', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token ? token.value : '' },
+            body: JSON.stringify({ payload: this.journalPayload(), journal_id: config.journalId || null })
+          });
+          var result = response.ok ? await response.json() : null;
+          if (sequence !== this.previewSequence) return;
+          this.previewValid = Boolean(result && result.valid);
+          this.previewError = this.previewValid ? '' : ((result && result.error) || this.messages.previewUnavailable);
+        } catch (_) {
+          if (sequence !== this.previewSequence) return;
+          this.previewValid = false;
+          this.previewError = this.messages.previewUnavailable;
+        }
+        if (sequence === this.previewSequence) this.previewPending = false;
       },
 
       normalizeCompanyValue: function (value) {
@@ -388,6 +476,32 @@
         return Math.abs(this.totalDebit - this.totalCredit) < 0.0001 && this.totalDebit > 0;
       },
 
+      get validationErrors() {
+        var errors = [];
+        if (!this.header.company) errors.push(this.messages.fieldCompany);
+        if (!this.header.naming_series_id) errors.push(this.messages.fieldSeries);
+        if (!this.header.posting_date) errors.push(this.messages.fieldDate);
+        var entered = this.lines.filter((line) => line.account || line.account_label || line.debit || line.credit);
+        if (!entered.length || entered.some((line) => {
+          var debit = Number(line.debit || 0);
+          var credit = Number(line.credit || 0);
+          return !line.account || !Number.isFinite(debit) || !Number.isFinite(credit) ||
+            debit < 0 || credit < 0 || (debit > 0) === (credit > 0);
+        })) errors.push(this.messages.fieldLines);
+        if (entered.some((line) => line.account_type === 'expense' && !line.cost_center)) {
+          errors.push(this.messages.fieldCostCenter);
+        }
+        if (entered.some((line) => {
+          var expected = ['receivable', 'customer_advance'].includes(line.account_type) ? 'customer' :
+            (['payable', 'supplier_advance'].includes(line.account_type) ? 'supplier' : '');
+          return expected && (line.party_type !== expected || !line.party);
+        })) errors.push(this.messages.fieldParty);
+        if (entered.some((line) => Boolean(line.reference_type) !== Boolean(line.reference_name || line.reference_open_item_id))) {
+          errors.push(this.messages.fieldReference);
+        }
+        return errors;
+      },
+
       get balanceLabel() {
         if (this.isBalanced) return this.messages.balanced;
         return this.messages.unbalanced + ': ' + this.formatMoney(this.totalDebit - this.totalCredit);
@@ -405,6 +519,7 @@
           book: '',
           account: '',
           account_label: '',
+          account_type: '',
           cost_center: '',
           cost_center_label: '',
           party_type: '',
@@ -461,7 +576,8 @@
 
       saveModalLine: function () {
         if (this.activeIndex !== null && this.modalLine) {
-          this.lines[this.activeIndex] = { ...this.modalLine };
+          var updatedLine = { ...this.modalLine, uid: this.newLine().uid };
+          this.lines.splice(this.activeIndex, 1, updatedLine);
         }
         bootstrap.Modal.getOrCreateInstance(document.getElementById('lineDetailModal')).hide();
       },
@@ -471,6 +587,7 @@
           this.referenceOptions = [];
           return;
         }
+        var line = this.modalLine;
         var company = this.resolveCompanyValue();
         var params = new URLSearchParams({
           company: company,
@@ -482,11 +599,15 @@
         fetch('/api/line-import/open-items?' + params.toString(), { credentials: 'same-origin' })
           .then((response) => response.json())
           .then((payload) => {
+            if (this.modalLine !== line || line.party !== params.get('party') ||
+                String(line.party_type || '').toLowerCase() !== params.get('party_type') ||
+                (line.reference_type || '') !== params.get('reference_type') ||
+                (line.reference_name || '') !== params.get('q')) return;
             this.referenceOptions = payload.results || [];
             var selected = this.referenceOptions.find((option) =>
-              option.value === this.modalLine.reference_name || option.document_id === this.modalLine.reference_name
+              option.id === line.reference_name || option.value === line.reference_name || option.document_id === line.reference_name
             );
-            if (selected) this.modalLine.reference_open_item_id = selected.id;
+            line.reference_open_item_id = selected ? selected.id : '';
           })
           .catch(() => { this.referenceOptions = []; });
       },
@@ -785,31 +906,35 @@
           globalThis.alert(this.messages.required + '\n\n• ' + missing.join('\n• '));
           return;
         }
-        var selectedBooks = this.allBooksSelected ? [] : this.selectedBooks.slice();
-        this.payload = JSON.stringify({
-          company: company,
-          posting_date: this.header.posting_date,
-          books: selectedBooks,
-          naming_series_id: document.getElementById('naming_series_id').value,
-          reference: this.header.reference,
-          memo: this.header.memo,
-          transaction_currency: this.header.transaction_currency,
-          is_closing: this.header.is_closing === 'true',
-          lines: this.lines.map(function (line, index) {
-            var account = line.account || line.account_label;
-            return { ...line,
-              order: index + 1,
-              account: account,
-              currency: line.currency || this.header.transaction_currency || null
-            };
-          }, this).filter(function (line) {
-            return line.account || Number(line.debit || 0) || Number(line.credit || 0);
-          })
-        });
+        this.header.company = company;
+        this.payload = JSON.stringify(this.journalPayload());
         const payloadInput = event && event.target
           ? event.target.querySelector('input[name="journal_payload"]')
           : null;
         if (payloadInput) payloadInput.value = this.payload;
+      },
+
+      submitForm: async function (event) {
+        if (this.submitting || !this.previewValid || this.previewPending || this.validationErrors.length) return;
+        this.prepareSubmit(event);
+        this.submitting = true;
+        this.submitError = '';
+        try {
+          const response = await fetch(event.target.action, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new FormData(event.target)
+          });
+          const result = await response.json();
+          if (response.ok && result.redirect) {
+            globalThis.location.assign(result.redirect);
+            return;
+          }
+          this.submitError = result.error || this.messages.submitUnavailable;
+        } catch (_) {
+          this.submitUnknown = true;
+          this.submitError = this.messages.submitUnknown;
+        }
+        this.submitting = false;
       },
 
       formatMoney: function (value) {
@@ -821,18 +946,26 @@
 
 {% set journal_initial_state = {
   'initialJournal': initial_journal,
+  'journalId': journal_id|default(none),
   'messages': {
     'balanced': _('Balanceado'),
     'unbalanced': _('Diferencia'),
     'required': _('Complete los campos requeridos antes de guardar:'),
     'fieldCompany': _('Compañía'),
+    'fieldSeries': _('Secuencia'),
     'fieldDate': _('Fecha de contabilización'),
-    'fieldLines': _('Al menos una línea con cuenta y monto (debe o haber)'),
+    'fieldLines': _('Cada línea requiere cuenta y un importe válido en debe o haber.'),
+    'fieldCostCenter': _('Las cuentas de gasto requieren centro de costo.'),
+    'fieldParty': _('Las cuentas AP/AR requieren tercero del tipo correspondiente.'),
+    'fieldReference': _('La referencia AP/AR requiere tipo y documento.'),
+    'previewUnavailable': _('No se pudo validar el comprobante. Inténtelo de nuevo.'),
+    'submitUnavailable': _('No se pudo guardar. Los datos siguen en el formulario; inténtelo de nuevo.'),
+    'submitUnknown': _('No se pudo confirmar el guardado. Consulte el listado antes de volver a intentar; los datos siguen en el formulario.'),
   },
 } %}
 
 <form class="ca-journal-form" method="post" x-data='journalEntryForm({{ journal_initial_state | tojson }})'
-  @submit="prepareSubmit" action="{{ submit_url }}">
+  @submit.prevent="submitForm" action="{{ submit_url }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="journal_payload" :value="payload">
 
@@ -844,10 +977,17 @@
     <div class="d-flex gap-2">
       <a href="{{ cancel_url or url_for('contabilidad.conta') }}"
         class="btn btn-sm btn-outline-danger"><i class="bi bi-x-lg"></i> {{ _('Cancelar') }}</a>
-      <button class="btn btn-sm btn-primary" type="submit">
+      <button class="btn btn-sm btn-primary" type="submit" :disabled="validationErrors.length > 0 || previewPending || !previewValid || submitting || submitUnknown">
         <i class="bi bi-save"></i> {{ _('Guardar') }}
       </button>
     </div>
+  </div>
+  <div class="alert alert-warning" x-show="validationErrors.length || previewError || submitError" x-cloak role="status">
+    <span>{{ _('Complete los campos requeridos antes de guardar:') }}</span>
+    <ul class="mb-0"><template x-for="error in validationErrors" :key="error"><li x-text="error"></li></template></ul>
+    <span x-show="previewError" x-text="previewError"></span>
+    <span x-show="submitError" x-text="submitError"></span>
+    <button x-show="previewError" type="button" class="btn btn-sm btn-link" @click="schedulePreview()">{{ _('Reintentar') }}</button>
   </div>
 
   <section class="border rounded-2 p-3" id="new-GL-HEADER">
@@ -874,7 +1014,7 @@
               invalid: {{ _('Seleccione una opción válida')|tojson }},
               error: {{ _('No se pudo buscar')|tojson }}
             }
-          })'>
+          })' x-effect="header.company = selectedValue; header.company_label = selectedLabel">
           <input type="hidden" id="company" name="company" x-model="selectedValue">
           <input type="hidden" id="company_filter_value" value="{{ (initial_journal.company if initial_journal else '')|e }}">
           <div class="ca-smart-select-input-wrap">
@@ -919,7 +1059,7 @@
               invalid: {{ _('Seleccione una opción válida')|tojson }},
               error: {{ _('No se pudo buscar')|tojson }}
             }
-          })'>
+          })' x-effect="header.naming_series_id = selectedValue; header.naming_series_label = selectedLabel">
           <input type="hidden" id="naming_series_id" name="naming_series_id" x-model="selectedValue">
           <div class="ca-smart-select-input-wrap">
             <input class="form-control ca-smart-select-input" type="text" x-model="search" @input="onInput"
@@ -1061,6 +1201,8 @@
                       filterSources: ["#company"],
                       initialValue: line.account,
                       initialLabel: line.account_label,
+                      onSelect: function (option) { line.account_type = option.account_type || ""; },
+                      onClear: function () { line.account_type = ""; },
                       messages: {
                         placeholder: {{ _('Buscar cuenta')|tojson }},
                         loading: {{ _('Buscando...')|tojson }},
@@ -1189,11 +1331,11 @@
                     </div>
                   </template>
                   <template x-if="column.field === 'debit'">
-                    <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0"
+                    <input class="form-control form-control-sm text-end" type="number" step="0.00000001" min="0"
                       x-model="line.debit">
                   </template>
                   <template x-if="column.field === 'credit'">
-                    <input class="form-control form-control-sm text-end" type="number" step="0.0001" min="0"
+                    <input class="form-control form-control-sm text-end" type="number" step="0.00000001" min="0"
                       x-model="line.credit">
                   </template>
                 </td>
@@ -1257,6 +1399,8 @@
                   filterSources: ["#company"],
                   initialValue: modalLine.account,
                   initialLabel: modalLine.account_label,
+                  onSelect: function (option) { modalLine.account_type = option.account_type || ""; },
+                  onClear: function () { modalLine.account_type = ""; },
                   messages: {
                     placeholder: {{ _('Buscar cuenta')|tojson }},
                     loading: {{ _('Buscando...')|tojson }},
@@ -1463,11 +1607,11 @@
               </div>
               <div>
                 <label class="form-label">{{ _('Debe') }}</label>
-                <input class="form-control" type="number" step="0.0001" min="0" x-model="modalLine.debit">
+                <input class="form-control" type="number" step="0.00000001" min="0" x-model="modalLine.debit">
               </div>
               <div>
                 <label class="form-label">{{ _('Haber') }}</label>
-                <input class="form-control" type="number" step="0.0001" min="0" x-model="modalLine.credit">
+                <input class="form-control" type="number" step="0.00000001" min="0" x-model="modalLine.credit">
               </div>
               <div>
                 <label class="form-label">{{ _('Tipo de referencia') }}</label>
@@ -1483,7 +1627,7 @@
               <div>
                 <label class="form-label">{{ _('Nombre de referencia') }}</label>
                 <input class="form-control" list="journal-open-item-options" x-model="modalLine.reference_name"
-                  @focus="loadReferenceOptions()" @input="loadReferenceOptions()">
+                  @focus="loadReferenceOptions()" @input="modalLine.reference_open_item_id = ''; loadReferenceOptions()">
                 <datalist id="journal-open-item-options">
                   <template x-for="option in referenceOptions" :key="option.id">
                     <option :value="option.id" x-text="option.display_name"></option>

@@ -63,6 +63,7 @@ describe("journal payload submit sync", function () {
       messages: {},
       initialJournal: {
         company: "cacao",
+        naming_series_id: "SER-2662",
         posting_date: "2026-05-15",
         transaction_currency: "NIO",
         lines: [

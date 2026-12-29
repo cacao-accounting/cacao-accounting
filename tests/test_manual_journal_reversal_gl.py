@@ -293,6 +293,9 @@ def test_asiento_manual_sin_periodo_no_se_contabiliza(app):
     """A balanced journal outside configured periods remains a draft without GL rows."""
     with app.app_context():
         actor_id = database.session.execute(select(User.id).where(User.user == "admin")).scalar_one()
+        if database.session.execute(select(CostCenter).filter_by(code="MAIN", entity="cacao")).scalar_one_or_none() is None:
+            database.session.add(CostCenter(code="MAIN", name="Principal", entity="cacao", active=True, enabled=True))
+            database.session.commit()
         journal = create_journal_draft(
             {
                 "company": "cacao",

@@ -120,6 +120,32 @@ def create_recurring_template(data: Dict[str, Any], items: List[Dict[str, Any]],
     return template
 
 
+def validate_recurring_template_preview(company: str, books: list[str], items: list[dict[str, Any]], user_id: str) -> None:
+    """Validate template lines and access without creating accounting evidence."""
+    from cacao_accounting.contabilidad.journal_service import (
+        JournalValidationError,
+        _normalize_line,
+        _validate_ar_ap_lines,
+        _validate_journal_line,
+    )
+
+    validate_template_balance(items)
+    _authorized_template_books(company, books, user_id, "crear")
+    normalized = [{**item, "account_code": _normalize_account_code(company, item.get("account_code"))} for item in items]
+    _validate_template_projects(company, normalized)
+    try:
+        lines = [
+            _normalize_line({**item, "account": item["account_code"], "party": item.get("party_id")}, index)
+            for index, item in enumerate(normalized, start=1)
+        ]
+        account_cache: dict[str, Accounts | None] = {}
+        for line in lines:
+            _validate_journal_line(company, line, account_cache)
+        _validate_ar_ap_lines(company, lines)
+    except JournalValidationError as exc:
+        raise RecurringJournalError(str(exc)) from exc
+
+
 def _template_amount(value: Any) -> Any:
     """Convierte un importe de plantilla y traduce errores numéricos a negocio."""
     from decimal import Decimal, InvalidOperation

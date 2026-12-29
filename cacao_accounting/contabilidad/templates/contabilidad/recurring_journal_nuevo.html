@@ -81,6 +81,14 @@
       activeIndex: null,
       modalLine: null,
       payload: '',
+      previewPending: false,
+      previewValid: false,
+      previewError: '',
+      previewSequence: 0,
+      previewTimer: null,
+      submitting: false,
+      submitError: '',
+      submitUnknown: false,
       books: [],
       selectedBooks: (config.initialJournal && config.initialJournal.books) || [],
       initialBooksSelectionApplied: false,
@@ -89,6 +97,61 @@
       init: function () {
         if (!this.lines.length) this.addMultipleRows(2);
         if (this.header.company) this.loadBooks(this.header.company);
+        document.getElementById('lineDetailModal').addEventListener('hidden.bs.modal', () => {
+          this.activeIndex = null;
+          this.modalLine = null;
+        });
+        if (typeof this.$watch === 'function') {
+          this.$watch('previewKey', () => this.schedulePreview());
+          this.schedulePreview();
+        }
+      },
+
+      get previewKey() {
+        const header = this.header;
+        const lines = this.lines.map((line) => JSON.stringify([
+          line.account_code, line.account_label, line.account_type, line.debit, line.credit,
+          line.description, line.cost_center, line.unit, line.project, line.party_type, line.party_id
+        ]));
+        return JSON.stringify([
+          header.code, header.name, header.company, header.naming_series_id, header.start_date,
+          header.end_date, header.frequency, header.currency, header.description, this.selectedBooks, lines
+        ]);
+      },
+
+      schedulePreview: function () {
+        const sequence = ++this.previewSequence;
+        clearTimeout(this.previewTimer);
+        this.previewValid = false;
+        this.previewError = '';
+        this.previewPending = false;
+        if (this.validationErrors.length) return;
+        this.previewPending = true;
+        this.previewTimer = setTimeout(() => this.validatePreview(sequence), 400);
+      },
+
+      validatePreview: async function (sequence) {
+        try {
+          const token = document.querySelector('input[name="csrf_token"]');
+          const response = await fetch('{{ url_for("contabilidad.validar_comprobante_recurrente") }}', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token ? token.value : '' },
+            body: JSON.stringify({ company: this.header.company, books: this.selectedBooks, items: this.enteredLines() })
+          });
+          const result = response.ok ? await response.json() : null;
+          if (sequence !== this.previewSequence) return;
+          this.previewValid = Boolean(result && result.valid);
+          this.previewError = this.previewValid ? '' : ((result && result.error) || "{{ _('No se pudo validar el comprobante. Inténtelo de nuevo.') }}");
+        } catch (_) {
+          if (sequence !== this.previewSequence) return;
+          this.previewValid = false;
+          this.previewError = "{{ _('No se pudo validar el comprobante. Inténtelo de nuevo.') }}";
+        }
+        if (sequence === this.previewSequence) this.previewPending = false;
+      },
+
+      enteredLines: function () {
+        return this.lines.filter((line) => line.account_code || Number(line.debit || 0) || Number(line.credit || 0));
       },
 
       newLine: function () {
@@ -96,6 +159,7 @@
           uid: globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now() + Math.random()),
           account_code: '',
           account_label: '',
+          account_type: '',
           debit: 0,
           credit: 0,
           description: '',
@@ -119,7 +183,7 @@
       addMultipleRows: function (n) { for (let i = 0; i < n; i++) this.addRow(); },
       removeRow: function (index) { if (this.lines.length > 1) this.lines.splice(index, 1); else this.lines[0] = this.newLine(); },
       duplicateRow: function (index) {
-        let copy = structuredClone(this.lines[index]);
+        let copy = { ...this.lines[index] };
         copy.uid = globalThis.crypto && globalThis.crypto.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now() + Math.random());
         this.lines.splice(index + 1, 0, copy);
       },
@@ -127,6 +191,31 @@
       get totalDebit() { return this.lines.reduce((sum, line) => sum + (Number.parseFloat(line.debit) || 0), 0); },
       get totalCredit() { return this.lines.reduce((sum, line) => sum + (Number.parseFloat(line.credit) || 0), 0); },
       get isBalanced() { return Math.abs(this.totalDebit - this.totalCredit) < 0.001 && this.totalDebit > 0; },
+
+      get validationErrors() {
+        const errors = [];
+        if (!this.header.code || !this.header.name || !this.header.company || !this.header.naming_series_id ||
+            !this.header.start_date || !this.header.end_date || !this.header.currency) {
+          errors.push({{ _('Complete los campos requeridos antes de guardar:')|tojson }});
+        }
+        if (!this.selectedBooks.length) errors.push({{ _('Seleccione al menos un libro contable.')|tojson }});
+        const entered = this.lines.filter((line) => line.account_code || line.debit || line.credit);
+        if (!entered.length || entered.some((line) => {
+          const debit = Number(line.debit || 0);
+          const credit = Number(line.credit || 0);
+          return !line.account_code || !Number.isFinite(debit) || !Number.isFinite(credit) ||
+            debit < 0 || credit < 0 || (debit > 0) === (credit > 0);
+        })) errors.push({{ _('Cada línea requiere cuenta y un importe válido en debe o haber.')|tojson }});
+        if (entered.some((line) => line.account_type === 'expense' && !line.cost_center)) {
+          errors.push({{ _('Las cuentas de gasto requieren centro de costo.')|tojson }});
+        }
+        if (entered.some((line) => {
+          const expected = ['receivable', 'customer_advance'].includes(line.account_type) ? 'customer' :
+            (['payable', 'supplier_advance'].includes(line.account_type) ? 'supplier' : '');
+          return expected && (line.party_type !== expected || !line.party_id);
+        })) errors.push({{ _('Las cuentas AP/AR requieren tercero del tipo correspondiente.')|tojson }});
+        return errors;
+      },
 
       async loadBooks(company) {
         const requestId = ++this.booksRequestSequence;
@@ -166,23 +255,43 @@
 
       openDetails: function (index) {
         this.activeIndex = index;
-        this.modalLine = structuredClone(this.lines[index]);
+        this.modalLine = { ...this.lines[index] };
         bootstrap.Modal.getOrCreateInstance(document.getElementById('lineDetailModal')).show();
       },
 
       saveModalLine: function () {
-        this.lines[this.activeIndex] = structuredClone(this.modalLine);
+        this.lines.splice(this.activeIndex, 1, { ...this.modalLine, uid: this.newLine().uid });
         bootstrap.Modal.getOrCreateInstance(document.getElementById('lineDetailModal')).hide();
       },
 
       prepareSubmit: function (e) {
-        if (!this.isBalanced) { e.preventDefault(); alert("{{ _('El comprobante debe estar balanceado.') }}"); return; }
         if (!this.selectedBooks.length) { e.preventDefault(); alert("{{ _('Seleccione al menos un libro contable.') }}"); return; }
-        this.payload = JSON.stringify(this.lines.filter(l => l.account_code || l.debit || l.credit).map(l => ({
-          ...l,
-          debit: this.toCurrencyString(l.debit),
-          credit: this.toCurrencyString(l.credit),
-        })));
+        this.payload = JSON.stringify(this.enteredLines());
+        const payloadInput = e.target.querySelector('input[name="items_json"]');
+        if (payloadInput) payloadInput.value = this.payload;
+      },
+
+      submitForm: async function (event) {
+        if (this.submitting || !this.previewValid || this.previewPending || this.validationErrors.length) return;
+        this.prepareSubmit(event);
+        this.submitting = true;
+        this.submitError = '';
+        try {
+          const response = await fetch(event.target.action || globalThis.location.href, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new FormData(event.target)
+          });
+          const result = await response.json();
+          if (response.ok && result.redirect) {
+            globalThis.location.assign(result.redirect);
+            return;
+          }
+          this.submitError = result.error || "{{ _('No se pudo guardar. Los datos siguen en el formulario; inténtelo de nuevo.') }}";
+        } catch (_) {
+          this.submitUnknown = true;
+          this.submitError = "{{ _('No se pudo confirmar el guardado. Consulte el listado antes de volver a intentar; los datos siguen en el formulario.') }}";
+        }
+        this.submitting = false;
       },
 
       toCurrencyString: function (value) {
@@ -199,7 +308,7 @@
   };
 </script>
 
-<form class="ca-journal-form" method="post" x-data='recurringJournalForm({ initialJournal: {{ (initial_journal or {}) | tojson }} })' @submit="prepareSubmit" action="{{ submit_url }}">
+<form class="ca-journal-form" method="post" x-data='recurringJournalForm({ initialJournal: {{ (initial_journal or {}) | tojson }} })' @submit.prevent="submitForm" action="{{ submit_url }}">
   {{ form.csrf_token }}
   <input type="hidden" name="items_json" :value="payload">
   <input type="hidden" name="ledger_id" :value="primarySelectedBook">
@@ -211,8 +320,14 @@
     </div>
     <div class="d-flex gap-2">
       <a href="{{ cancel_url or url_for('contabilidad.comprobantes_recurrentes') }}" class="btn btn-sm btn-outline-danger"><i class="bi bi-x-lg"></i> {{ _('Cancelar') }}</a>
-      <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-floppy me-1"></i>{{ _('Guardar plantilla') }}</button>
+      <button type="submit" class="btn btn-sm btn-primary" :disabled="validationErrors.length > 0 || previewPending || !previewValid || submitting || submitUnknown"><i class="bi bi-floppy me-1"></i>{{ _('Guardar plantilla') }}</button>
     </div>
+  </div>
+  <div class="alert alert-warning" x-show="validationErrors.length || previewError || submitError" x-cloak role="status">
+    <ul class="mb-0"><template x-for="error in validationErrors" :key="error"><li x-text="error"></li></template></ul>
+    <span x-show="previewError" x-text="previewError"></span>
+    <span x-show="submitError" x-text="submitError"></span>
+    <button x-show="previewError" type="button" class="btn btn-sm btn-link" @click="schedulePreview()">{{ _('Reintentar') }}</button>
   </div>
 
   <section class="border rounded-2 p-3">
@@ -271,7 +386,7 @@
             invalid: {{ _('Seleccione una opción válida')|tojson }},
             error: {{ _('No se pudo buscar')|tojson }}
           }
-        })'>
+        })' x-effect="header.naming_series_id = selectedValue; header.naming_series_label = selectedLabel">
           <input type="hidden" id="naming_series_id" name="naming_series_id" x-model="selectedValue">
           <div class="ca-smart-select-input-wrap">
             <input class="form-control form-control-sm ca-smart-select-input" type="text" x-model="search"
@@ -376,8 +491,8 @@
                   filterSources: ["#company"],
                   initialValue: line.account_code,
                   initialLabel: line.account_label,
-                  onSelect: function(opt) { line.account_code = opt.value; line.account_label = opt.display_name; },
-                  onClear: function() { line.account_code = ""; line.account_label = ""; }
+                  onSelect: function(opt) { line.account_code = opt.value; line.account_label = opt.display_name; line.account_type = opt.account_type || ""; },
+                  onClear: function() { line.account_code = ""; line.account_label = ""; line.account_type = ""; }
                 })'>
                   <input type="text" class="form-control form-control-sm ca-smart-select-input" x-model="search" @input="onInput" @blur="closeSoon" placeholder="{{ _('Buscar cuenta') }}">
                   <div class="ca-smart-select-menu" x-show="open" x-cloak>
@@ -385,8 +500,8 @@
                   </div>
                 </div>
               </td>
-              <td><input type="number" step="0.01" class="form-control form-control-sm text-end" x-model="line.debit"></td>
-              <td><input type="number" step="0.01" class="form-control form-control-sm text-end" x-model="line.credit"></td>
+              <td><input type="number" step="0.00000001" min="0" class="form-control form-control-sm text-end" x-model="line.debit"></td>
+              <td><input type="number" step="0.00000001" min="0" class="form-control form-control-sm text-end" x-model="line.credit"></td>
               <td><input type="text" class="form-control form-control-sm" x-model="line.description"></td>
               <td>
                 <div class="ca-journal-actions">
@@ -437,8 +552,9 @@
                 filters: { company: function() { return header.company; } },
                 filterSources: ["#company"],
                 initialValue: modalLine.cost_center,
-                onSelect: function(opt) { modalLine.cost_center = opt.value; },
-                onClear: function() { modalLine.cost_center = ""; }
+                initialLabel: modalLine.cost_center_label || modalLine.cost_center,
+                onSelect: function(opt) { modalLine.cost_center = opt.value; modalLine.cost_center_label = opt.display_name; },
+                onClear: function() { modalLine.cost_center = ""; modalLine.cost_center_label = ""; }
               })'>
                 <input type="text" class="form-control form-control-sm ca-smart-select-input" x-model="search" @input="onInput" @blur="closeSoon">
                 <div class="ca-smart-select-menu" x-show="open" x-cloak>

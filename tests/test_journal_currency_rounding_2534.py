@@ -20,6 +20,7 @@ from cacao_accounting.contabilidad.journal_service import (
     list_journal_lines,
     submit_journal,
     update_journal_draft,
+    validate_journal_preview,
 )
 from cacao_accounting.database import (
     Accounts,
@@ -107,7 +108,10 @@ def test_diario_agrega_corrector_por_libro_y_posting_balancea(
     app = entorno_contable_aislado.app
     with app.app_context():
         actor_id, rounding_id = _prepare_environment(decimal_places, currency_code)
-        journal = create_journal_draft(_payload(amounts), user_id=actor_id, assign_identifier=False)
+        payload = _payload(amounts)
+        validate_journal_preview(payload, user_id=actor_id)
+        assert not database.session.scalars(select(GLEntry)).all()
+        journal = create_journal_draft(payload, user_id=actor_id, assign_identifier=False)
         rounding_lines = _rounding_lines(journal.id)
         assert len(rounding_lines) == 1
         rounding_line = rounding_lines[0]

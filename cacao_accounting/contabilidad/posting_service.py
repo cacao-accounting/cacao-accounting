@@ -5753,6 +5753,12 @@ def _validate_manual_journal_dimensions(company: str, lines: Sequence[Any]) -> N
         _validate_manual_journal_bank_account(company, bank_account_id)
         _validate_journal_dimension(
             company,
+            getattr(line, "cost_center", None),
+            CostCenter,
+            _("El centro de costo no existe."),
+        )
+        _validate_journal_dimension(
+            company,
             getattr(line, "unit_code", None) or getattr(line, "unit", None),
             Unit,
             _("La unidad no existe o no pertenece a la compañía del comprobante."),
@@ -5775,11 +5781,11 @@ def _validate_manual_journal_bank_account(company: str, bank_account_id: str | N
 
 
 def _validate_journal_dimension(company: str, code: str | None, model: Any, error_message: str) -> None:
-    """Validate a journal's unit or project against the owning company."""
+    """Validate a journal dimension against the owning company."""
     if not code:
         return
-    dimension = database.session.query(model).filter_by(code=code).first()
-    if not dimension or dimension.entity != company:
+    dimension = database.session.query(model).filter_by(code=code, entity=company).first()
+    if not dimension:
         raise PostingError(error_message)
 
 
