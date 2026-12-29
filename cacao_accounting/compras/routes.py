@@ -15,6 +15,7 @@ from sqlalchemy import and_
 from logging import getLogger
 
 
+from cacao_accounting.compras import submission
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
 from cacao_accounting.currency_precision import quantize_currency_amount
@@ -26,7 +27,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from flask_login import current_user, login_required
 
 from cacao_accounting.compras.purchase_reconciliation_service import (
-    ensure_physical_return_is_approved,
     get_purchase_order_status_report,
     get_purchase_reconciliation_panel_groups,
     get_purchase_reconciliation_pending,
@@ -218,11 +218,6 @@ from cacao_accounting.compras.services import (
     _handle_purchase_receipt_edit_post,
     _set_purchase_document_totals,
     _set_purchase_receipt_totals,
-    _validate_receipt_quantities_against_po,
-    _lock_receipt_purchase_orders,
-    _validate_purchase_order_source_capacity,
-    _validate_invoice_quantities_against_receipt,
-    _validate_invoice_requires_supplier_link,
     _purchase_invoice_selected_company,
     _purchase_invoice_source_ids,
     _purchase_invoice_document_type,
@@ -230,11 +225,6 @@ from cacao_accounting.compras.services import (
     _purchase_invoice_catalogs,
     _purchase_invoice_transaction_config,
     _capture_purchase_state,
-    _validate_supplier_invoice_flags,
-    _validated_purchase_supplier,
-    _validate_duplicate_supplier_invoice,
-    _validate_purchase_reversal_of,
-    _persist_purchase_reversal_relation,
     _has_active_purchase_reversal_notes,
     _create_purchase_invoice_from_request,
     _handle_purchase_invoice_edit_post,
@@ -243,7 +233,6 @@ from cacao_accounting.compras.services import (
     _update_import_landed_cost_from_request,
     _get_import_landed_cost_items,
     _get_import_landed_cost_charges,
-    check_budget_control,
 )
 
 from cacao_accounting.i18n import LazyText, _, _l
@@ -686,27 +675,13 @@ def compras_solicitud_compra_submit(request_id: str):
     if registro.docstatus != 0:
         abort(400)
     try:
-        items = (
-            database.session.execute(database.select(PurchaseRequestItem).filter_by(purchase_request_id=registro.id))
-            .scalars()
-            .all()
-        )
-        validate_submit_prerequisites(registro, items=items, require_party=False, require_rate_positive=False)
-        check_budget_control(
-            company=registro.company,
-            posting_date=registro.posting_date,
-            supplier_id=None,
-            document_id=registro.id,
-            document_type="purchase_request",
-            items=items,
-        )
+        submission.validate_purchase_request_submission(registro)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Solicitud de compra"):
             return redirect(url_for(ROUTE_COMPRAS_SOLICITUD_COMPRA, request_id=request_id))
 
-        registro.docstatus = 1
-        log_submit(registro)
+        submission.apply_purchase_request_submission(registro, log_submit)
         database.session.commit()
     except (ValueError, BudgetError) as exc:
         database.session.rollback()
@@ -2780,33 +2755,13 @@ def compras_orden_compra_submit(order_id: str):
         flash(_("No se puede aprobar la orden de compra porque su Solicitud de Compra ya está cerrada."), "danger")
         return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
     try:
-        items = (
-            database.session.execute(database.select(PurchaseOrderItem).filter_by(purchase_order_id=registro.id))
-            .scalars()
-            .all()
-        )
-        for item in items:
-            item_obj = database.session.execute(database.select(Item).filter_by(code=item.item_code)).scalar_one_or_none()
-            if not item_obj or not item_obj.is_active or not item_obj.is_purchase_item:
-                raise ValueError(_("El item %(item)s no está habilitado para compra.") % {"item": item.item_code})
-        _validated_purchase_supplier(registro.supplier_id, registro.company)
-        validate_submit_prerequisites(registro, items=items, require_party=True, require_rate_positive=True)
-        _validate_purchase_order_source_capacity(registro.id)
-        check_budget_control(
-            company=registro.company,
-            posting_date=registro.posting_date,
-            supplier_id=registro.supplier_id,
-            document_id=registro.id,
-            document_type="purchase_order",
-            items=items,
-        )
+        submission.validate_purchase_order_submission(registro)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Orden de compra"):
             return redirect(url_for(COMPRAS_COMPRAS_ORDEN_COMPRA, order_id=order_id))
 
-        registro.docstatus = 1
-        log_submit(registro)
+        submission.apply_purchase_order_submission(registro, log_submit)
         database.session.commit()
     except (ValueError, BudgetError) as exc:
         database.session.rollback()
@@ -3413,35 +3368,13 @@ def compras_recepcion_submit(receipt_id: str):
     if registro.docstatus != 0:
         abort(400)
     try:
-        items = (
-            database.session.execute(
-                database.select(PurchaseReceiptItem).filter_by(purchase_receipt_id=registro.id, is_superseded=False)
-            )
-            .scalars()
-            .all()
-        )
-        _lock_receipt_purchase_orders(receipt_id, registro.purchase_order_id, registro.is_return)
-        validate_submit_prerequisites(registro, items=items, require_party=True, require_rate_positive=True)
-        from cacao_accounting.inventario.service import validate_batch_serial_draft
-
-        validate_batch_serial_draft(items)
-        if not registro.is_return:
-            _validate_receipt_quantities_against_po(receipt_id)
-        check_budget_control(
-            company=registro.company,
-            posting_date=registro.posting_date,
-            supplier_id=registro.supplier_id,
-            document_id=registro.id,
-            document_type="purchase_receipt",
-            items=items,
-        )
+        submission.validate_purchase_receipt_submission(registro)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Recepción de compra"):
             return redirect(url_for(COMPRAS_COMPRAS_RECEPCION, receipt_id=receipt_id))
 
-        submit_document(registro)  # type: ignore[misc]
-        log_submit(registro)
+        submission.apply_purchase_receipt_submission(registro, log_submit)
         database.session.commit()
         flash(_("Recepción de compra aprobada."), "success")
     except (ValueError, BudgetError) as exc:
@@ -3995,55 +3928,13 @@ def compras_factura_compra_submit(invoice_id: str):
         flash(_("Nota monetaria aprobada y contabilizada."), "success")
         return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
     try:
-        _validated_purchase_supplier(registro.supplier_id, registro.company)
-        # #2421: el guard de la devolución física debe tomar su lock antes de
-        # las validaciones genéricas del enlace documental; así una
-        # cancelación concurrente se observa con el rechazo canónico.
-        ensure_physical_return_is_approved(registro)
-        items = (
-            database.session.execute(
-                database.select(PurchaseInvoiceItem).filter_by(purchase_invoice_id=registro.id, is_superseded=False)
-            )
-            .scalars()
-            .all()
-        )
-        validate_submit_prerequisites(registro, items=items, require_party=True, require_rate_positive=True)
-        _validate_invoice_quantities_against_receipt(invoice_id)
-        _validate_invoice_requires_supplier_link(invoice_id)
-        _validate_supplier_invoice_flags(
-            getattr(registro, "supplier_id", None),
-            getattr(registro, "company", None),
-            getattr(registro, "purchase_order_id", None),
-            getattr(registro, "purchase_receipt_id", None),
-            getattr(registro, "document_type", None),
-            import_landed_cost_id=getattr(registro, "import_landed_cost_id", None),
-        )
-        _validate_duplicate_supplier_invoice(
-            getattr(registro, "supplier_id", None),
-            getattr(registro, "supplier_invoice_no", None),
-            exclude_id=registro.id,
-        )
-        if registro.document_type in {"purchase_credit_note", "purchase_debit_note"}:
-            _validate_purchase_reversal_of(
-                registro.reversal_of or "",
-                registro.supplier_id,
-                registro.company,
-                note_amount=Decimal(str(registro.grand_total or "0")),
-                document_type=registro.document_type,
-                posting_date=registro.posting_date,
-                lock_source=True,
-                transaction_currency=registro.transaction_currency,
-                order_id=registro.purchase_order_id,
-                receipt_id=registro.purchase_receipt_id,
-            )
+        submission.validate_purchase_invoice_submission(registro)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Factura de compra"):
             return redirect(url_for(COMPRAS_COMPRAS_FACTURA_COMPRA, invoice_id=invoice_id))
 
-        submit_document(registro)  # type: ignore[misc]
-        _persist_purchase_reversal_relation(registro)
-        log_submit(registro)
+        submission.apply_purchase_invoice_submission(registro, log_submit)
         database.session.commit()
     except ValueError as exc:
         database.session.rollback()
