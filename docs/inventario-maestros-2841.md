@@ -179,3 +179,26 @@ compañía, intentos cruzados entre compañías, rollback y auditoría. Los cont
 de formato, lint, tipos, docstrings, complejidad y pruebas se ejecutaron con el
 entorno `.venv` del proyecto; SQLite es la verificación local y PostgreSQL Cloud
 queda sujeto a la disponibilidad del motor en CI.
+
+## Confirmación de borradores operativos
+
+Las vistas de Compras, Ventas e Inventario comparten las validaciones y los
+efectos de confirmación con los servicios de cada módulo en `submission.py`.
+La vista conserva el control de sesión, CSRF, mensajes y revisión humana.
+Los consumidores autorizados del canal MCP llaman a
+`document_flow.operational_submission.submit_operational_draft` con tipo,
+identificador, compañía y una función de revalidación de la credencial.
+El consumidor debe confirmar el resultado y la reserva de idempotencia en
+la misma transacción, y revertir ambos ante cualquier excepción.
+
+La confirmación admite solicitudes, órdenes y facturas ordinarias de compra
+y venta, recepciones de compra, notas de entrega y movimientos de entrada,
+salida y traslado. No procesa solicitudes de aprobación pendientes, ajustes,
+devoluciones, cobros, pagos, comprobantes manuales ni operaciones bancarias.
+La contabilización automática asociada sigue a cargo del motor del core.
+
+Al habilitar el motor de revisión desde la matriz de aprobaciones, se
+renueva `approval_delegation_epoch_<compañía>` dentro de la misma transacción.
+Los consumidores deben asociar la activación a esa versión y volver a
+solicitarla si cambia. La versión no otorga permisos ni reemplaza la
+verificación de elegibilidad. La persistencia usa la configuración existente.

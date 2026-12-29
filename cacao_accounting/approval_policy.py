@@ -184,7 +184,10 @@ def approval_engine_explicit_state(company: str | None) -> bool | None:
     ).scalar_one_or_none()
     if stored is None:
         return None
-    return str(stored).strip().lower() in _CONFIG_TRUTHY
+    value = str(stored).strip().lower()
+    if value in {"0", "false", "no", "off", "disabled"}:
+        return False
+    return True if value in _CONFIG_TRUTHY else None
 
 
 def four_eyes_explicitly_disabled(company: str | None) -> bool:
@@ -194,7 +197,16 @@ def four_eyes_explicitly_disabled(company: str | None) -> bool:
     ausencia de la clave o el motor activado devuelven ``False`` para que la
     elegibilidad falle cerrado.
     """
-    return approval_engine_explicit_state(company) is False
+    if approval_engine_explicit_state(company) is not False:
+        return False
+    from cacao_accounting.database import CacaoConfig
+
+    # Legacy installations may omit the secondary flag. A contradictory
+    # or unrecognized persisted setting must never enable delegation.
+    independent = database.session.execute(
+        select(CacaoConfig.value).filter_by(key=f"approval_require_different_approver_{company}")
+    ).one_or_none()
+    return independent is None or str(independent[0]).strip().lower() in {"0", "false", "no", "off", "disabled"}
 
 
 def _effective_company_access(user: Any, company: str) -> bool:

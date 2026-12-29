@@ -652,7 +652,13 @@ def _handle_approval_matrix_post(set_setup_value, selected_company: str):
         if request.form.get("require_different_approver") == "on" and request.form.get("enabled") != "on":
             flash(_("Debe habilitar las aprobaciones para exigir cuatro ojos."), "danger")
             return redirect(url_for(ADMIN_APPROVAL_MATRIX_ENDPOINT, company=company))
-        set_setup_value(f"approval_engine_enabled_{company}", "1" if request.form.get("enabled") == "on" else "0")
+        enabled = request.form.get("enabled") == "on"
+        set_setup_value(f"approval_engine_enabled_{company}", "1" if enabled else "0")
+        if enabled:
+            # Invalidate prior delegations even if no client connects before the next change.
+            from uuid import uuid4
+
+            set_setup_value(f"approval_delegation_epoch_{company}", uuid4().hex)
         set_setup_value(
             f"approval_require_different_approver_{company}",
             "1" if request.form.get("require_different_approver") == "on" else "0",
