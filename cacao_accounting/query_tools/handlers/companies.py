@@ -38,7 +38,16 @@ def list_companies(
     """Lista las compañías accesibles para el usuario."""
     _page, _page_size = paginate(page, page_size)
 
-    query = database.select(Entity)
+    query = database.select(
+        Entity.code,
+        Entity.company_name,
+        Entity.name,
+        Entity.tax_id,
+        Entity.currency,
+        Entity.country,
+        Entity.entity_type,
+        Entity.enabled,
+    )
 
     # #1338: el listado expone únicamente compañías habilitadas, incluso cuando
     # el contexto usa una allowlist específica.
@@ -46,13 +55,11 @@ def list_companies(
     if not context.allow_all_companies:
         query = query.where(Entity.code.in_(context.company_ids))
 
-    total = database.session.execute(database.select(database.func.count()).select_from(query.subquery())).scalar() or 0
+    total = database.session.execute(query.with_only_columns(database.func.count(), maintain_column_froms=True)).scalar() or 0
 
-    rows = (
-        database.session.execute(query.order_by(Entity.company_name).offset((_page - 1) * _page_size).limit(_page_size))
-        .scalars()
-        .all()
-    )
+    rows = database.session.execute(
+        query.order_by(Entity.company_name).offset((_page - 1) * _page_size).limit(_page_size)
+    ).all()
 
     items = [
         {

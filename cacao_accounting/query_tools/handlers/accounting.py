@@ -69,22 +69,26 @@ def list_accounting_periods(
 
     _page, _page_size = paginate(page, page_size)
 
-    query = database.select(AccountingPeriod).where(AccountingPeriod.entity == company_id)
+    query = database.select(
+        AccountingPeriod.id,
+        AccountingPeriod.name,
+        AccountingPeriod.status,
+        AccountingPeriod.is_closed,
+        AccountingPeriod.start,
+        AccountingPeriod.end,
+        AccountingPeriod.fiscal_year_id,
+    ).where(AccountingPeriod.entity == company_id)
 
     if status == "open":
         query = query.where(AccountingPeriod.is_closed == False)  # noqa: E712
     elif status == "closed":
         query = query.where(AccountingPeriod.is_closed == True)  # noqa: E712
 
-    total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
+    total = database.session.execute(query.with_only_columns(func.count(), maintain_column_froms=True)).scalar() or 0
 
-    rows = (
-        database.session.execute(
-            query.order_by(AccountingPeriod.start.desc()).offset((_page - 1) * _page_size).limit(_page_size)
-        )
-        .scalars()
-        .all()
-    )
+    rows = database.session.execute(
+        query.order_by(AccountingPeriod.start.desc()).offset((_page - 1) * _page_size).limit(_page_size)
+    ).all()
 
     items = [
         {
@@ -146,7 +150,18 @@ def search_accounts(
 
     _page, _page_size = paginate(page, page_size)
 
-    q = database.select(Accounts).where(Accounts.entity == company_id)
+    q = database.select(
+        Accounts.id,
+        Accounts.code,
+        Accounts.name,
+        Accounts.classification,
+        Accounts.type_,
+        Accounts.account_type,
+        Accounts.group,
+        Accounts.parent,
+        Accounts.currency,
+        Accounts.active,
+    ).where(Accounts.entity == company_id)
 
     if query:
         like = f"%{query}%"
@@ -155,11 +170,9 @@ def search_accounts(
         values = account_classification_filter_values(classification)
         q = q.where(func.lower(func.trim(Accounts.classification)).in_(values))
 
-    total = database.session.execute(database.select(func.count()).select_from(q.subquery())).scalar() or 0
+    total = database.session.execute(q.with_only_columns(func.count(), maintain_column_froms=True)).scalar() or 0
 
-    rows = (
-        database.session.execute(q.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).scalars().all()
-    )
+    rows = database.session.execute(q.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).all()
 
     items = [
         {

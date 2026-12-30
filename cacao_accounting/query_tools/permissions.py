@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from cacao_accounting.auth.permisos import Permisos
 from cacao_accounting.database import database, Entity, Modules
-from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.errors import ErrorCode, QueryToolError
 from cacao_accounting.i18n import _
@@ -24,7 +23,7 @@ def validate_company_access(context: QueryContext, company_id: str) -> None:
             request_id=context.request_id,
         )
 
-    entity = database.session.execute(database.select(Entity).where(Entity.code == company_id)).scalars().first()
+    entity = database.session.execute(database.select(Entity.enabled).where(Entity.code == company_id)).one_or_none()
 
     if not entity:
         raise QueryToolError(
@@ -43,20 +42,22 @@ def validate_company_access(context: QueryContext, company_id: str) -> None:
         )
 
 
-def validate_module_active(module_name: str) -> None:
+def validate_module_active(module_name: str) -> str:
     """Verifica que el módulo indicado exista y se encuentre habilitado."""
-    module_id = obtener_id_modulo_por_nombre(module_name)
-    if not module_id:
+    module = database.session.execute(
+        database.select(Modules.id, Modules.enabled).where(Modules.module == module_name)
+    ).one_or_none()
+    if module is None:
         raise QueryToolError(
             code=ErrorCode.MODULE_DISABLED,
             message=_("El módulo '%(module_name)s' no está disponible.") % {"module_name": module_name},
         )
-    module = database.session.get(Modules, module_id)
-    if not module or not module.enabled:
+    if not module.enabled:
         raise QueryToolError(
             code=ErrorCode.MODULE_DISABLED,
             message=_("El módulo '%(module_name)s' se encuentra deshabilitado.") % {"module_name": module_name},
         )
+    return str(module.id)
 
 
 def validate_permission(
@@ -74,16 +75,7 @@ def validate_permission(
         )
 
     if required_module:
-        validate_module_active(required_module)
-
-        module_id = obtener_id_modulo_por_nombre(required_module)
-        if not module_id:
-            raise QueryToolError(
-                code=ErrorCode.MODULE_DISABLED,
-                message=_("El módulo '%(module_name)s' no está disponible.") % {"module_name": required_module},
-                request_id=context.request_id,
-            )
-
+        module_id = validate_module_active(required_module)
         if not context.is_service_principal:
             permisos = Permisos(modulo=module_id, usuario=context.user_id)
             if not permisos.autorizado:
