@@ -327,3 +327,24 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - El hallazgo de fecha de rendici?n ya estaba corregido en HEAD: la fecha persistida coincide con la usada para el diario; la prueba dirigida lo verifica.
 - SonarCloud report? Quality Gate Passed y 8 issues de mantenibilidad abiertos. No se encontr? par?metro ledger_code sin uso en posting_service.py; todos los par?metros de ese nombre se usan en sus funciones.
 - Verificaci?n dirigida: tests/test_cancel_purchase_invoice_own_landed_cost.py y tests/test_petty_cash_expense_draft_2825.py, 11 passed. Flake8, Ruff, pydocstyle, mypy, Black, complexipy y Bandit pasaron.
+
+## Limpieza de deuda de analisis estatico en el core (2026-12-30)
+- `77a9a063`: retirados parámetros muertos en `_consume_outgoing_layers`,
+  `_flush_petty_cash_edit` y `_validate_currency_edit`; retornado único en
+  `_persist_petty_cash_expense` (commit dentro del bloqueo de liquidación);
+  mensaje de tasa en cadena simple. Pruebas focales: 62 caja chica + maestros,
+  19 valuación; gates verdes.
+- Reexports del servicio de cobro unificados: eliminados los shims de
+  reenvío puro de `create_payment`, `submit_payment` y
+  `create_customer_collection` en `bancos/services.py` (nacieron sin
+  llamadores en f1001a60 y se actualizaban a mano en cada feature, riesgo de
+  deriva). `bancos/services.py` los reexporta vía `__getattr__` perezoso
+  (PEP 562) desde `collection_service` como fuente única; la ruta de import
+  documentada se conserva. Verificado: identidad de símbolos, 11 passed en
+  `test_customer_collection_service.py`; black, ruff, flake8, mypy,
+  pydocstyle y complexipy verdes.
+- Deuda restante de parámetros (>13), a cerrar antes del release:
+  `post_petty_cash_expense_journal` (18), `_save_petty_cash_expense_record`
+  (19), `_persist_petty_cash_expense` (22),
+  `collection_service.create_customer_collection` (18),
+  `mapper._build_line` (14), `payment._create_advance_settlement_lines` (14).

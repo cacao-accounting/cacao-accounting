@@ -6317,91 +6317,25 @@ def _refresh_bank_transaction_reconciliation(transaction: BankTransaction) -> No
 register_payment_cancellation_hook(_apply_payment_cancellation_hooks)
 
 
-def create_payment(
-    payload,
-    *,
-    actor_id: str,
-    actor_name: str | None = None,
-    authorization: str = "cash",
-    post: bool = False,
-    idempotency_key: str | None = None,
-    destination_account_id: str | None = None,
-    mode_of_payment_code: str | None = None,
-):
-    """Publica el servicio de creación de pagos sin dependencia HTTP."""
-    from cacao_accounting.bancos.collection_service import create_payment as _create_payment
-
-    return _create_payment(
-        payload,
-        actor_id=actor_id,
-        actor_name=actor_name,
-        authorization=authorization,
-        post=post,
-        idempotency_key=idempotency_key,
-        destination_account_id=destination_account_id,
-        mode_of_payment_code=mode_of_payment_code,
-    )
+_LAZY_COLLECTION_REEXPORTS = {
+    "create_payment",
+    "submit_payment",
+    "create_customer_collection",
+}
 
 
-def submit_payment(
-    payment: PaymentEntry,
-    *,
-    actor_id: str,
-    actor_name: str | None = None,
-    authorization: str = "cash",
-):
-    """Publica el servicio de posteo de pagos sin dependencia HTTP."""
-    from cacao_accounting.bancos.collection_service import submit_payment as _submit_payment
+def __getattr__(name: str) -> Any:
+    """Reexporta el servicio público de cobros desde ``collection_service``.
 
-    return _submit_payment(
-        payment,
-        actor_id=actor_id,
-        actor_name=actor_name,
-        authorization=authorization,
-    )
+    El módulo ``collection_service`` importa este módulo a nivel de módulo, así
+    que la vinculación debe ser perezosa. La firma y el contrato viven en una
+    sola fuente: aquí solo se publica la ruta de importación documentada en
+    ``docs/servicio-cobro-bancos.md``, sin copiar parámetros ni lógica.
+    """
+    if name not in _LAZY_COLLECTION_REEXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from cacao_accounting.bancos import collection_service
 
-
-def create_customer_collection(
-    *,
-    company: str,
-    actor_id: str,
-    bank_account_id: str,
-    currency: str,
-    amount,
-    invoice_id: str,
-    reference_no: str | None = None,
-    reference: str | None = None,
-    external_reference: str | None = None,
-    posting_date=None,
-    mode_of_payment: str | None = None,
-    mode_of_payment_code: str | None = None,
-    destination_account_id: str | None = None,
-    remarks: str | None = None,
-    actor_name: str | None = None,
-    authorization: str = "cash",
-    idempotency_key: str | None = None,
-    allocated_amount=None,
-):
-    """Publica el servicio de cobro de facturas sobre cuenta bancaria/caja."""
-    from cacao_accounting.bancos.collection_service import create_customer_collection as _create_collection
-
-    return _create_collection(
-        company=company,
-        actor_id=actor_id,
-        bank_account_id=bank_account_id,
-        currency=currency,
-        amount=amount,
-        invoice_id=invoice_id,
-        reference_no=reference_no,
-        reference=reference,
-        external_reference=external_reference,
-        posting_date=posting_date,
-        mode_of_payment=mode_of_payment,
-        mode_of_payment_code=mode_of_payment_code,
-        destination_account_id=destination_account_id,
-        remarks=remarks,
-        actor_name=actor_name,
-        authorization=authorization,
-        idempotency_key=idempotency_key,
-        allocated_amount=allocated_amount,
-    )
+    value = getattr(collection_service, name)
+    globals()[name] = value
+    return value
