@@ -4,14 +4,15 @@
 cobros fuera de una petición HTTP. También se reexporta desde
 `cacao_accounting.bancos.services`:
 
-- `create_customer_collection(...) -> PaymentEntry`
+- `create_customer_collection(CollectionRequest(...)) -> PaymentEntry`
 - `create_payment(payload, ...) -> PaymentEntry`
 - `submit_payment(payment, ...) -> PaymentEntry`
 
 ## Contrato de cobro
 
-`create_customer_collection` recibe compañía, actor, una `BankAccount` activa y
-autorizada (`bank` o `cash`), moneda, importe, referencia y la factura de venta
+`create_customer_collection` recibe un `CollectionRequest` con compañía, actor,
+una `BankAccount` activa y autorizada (`bank` o `cash`), moneda, importe,
+referencia y la factura de venta
 aplicada. Opcionalmente acepta `destination_account_id` para una cuenta contable
 explícita validada (por ejemplo el puente de tarjetas del POS) y
 `mode_of_payment_code` para conservar el código del medio POS en el documento,
