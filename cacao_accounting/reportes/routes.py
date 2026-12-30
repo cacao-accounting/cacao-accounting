@@ -62,6 +62,7 @@ from cacao_accounting.reportes.cash_flow import (
 from cacao_accounting.version import APPNAME
 
 from cacao_accounting.reportes.helpers import (
+    _SUPPORTED_EXPORT_FORMATS,
     _resolve_view_context,
     _resolve_company,
     _default_ledger_for_company,
@@ -594,8 +595,10 @@ def kardex():
         date_to=date_to,
         period_from=request.args.get("accounting_period_from") or request.args.get("period_from"),
         period_to=request.args.get("accounting_period_to") or request.args.get("period_to"),
+        page=max(request.args.get("page", 1, type=int) or 1, 1),
+        page_size=min(max(request.args.get("page_size", 100, type=int) or 100, 1), 500),
     )
-    report = get_kardex(filters)
+    report = get_kardex(filters, paged=request.args.get("export") not in _SUPPORTED_EXPORT_FORMATS)
     return _render_operational_framework(
         "kardex",
         _("Kardex"),
@@ -631,8 +634,10 @@ def inventory_existence():
         item_code=request.args.get("item_code") or None,
         warehouse=request.args.get("warehouse") or None,
         date_to=as_of_date,
+        page=max(request.args.get("page", 1, type=int) or 1, 1),
+        page_size=min(max(request.args.get("page_size", 100, type=int) or 100, 1), 500),
     )
-    report = get_inventory_existence(filters)
+    report = get_inventory_existence(filters, paged=request.args.get("export") not in _SUPPORTED_EXPORT_FORMATS)
     return _render_operational_framework(
         "inventory-existence",
         _("Existencia de Inventario"),

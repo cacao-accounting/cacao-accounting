@@ -11,7 +11,8 @@ from threading import Thread
 
 import pytest
 
-from cacao_accounting.printing.service import PrintService, _PrintPDFURLFetcher
+from cacao_accounting.printing.service import PrintService
+from cacao_accounting.printing.pdf_worker import _PrintPDFURLFetcher
 
 DATA_SVG_URI = (
     "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxIiBoZWlnaHQ9IjEiPjwvc3ZnPg=="
@@ -120,3 +121,17 @@ def test_pdf_fetcher_rechaza_symlink_que_escapa_de_static(tmp_path):
 
     with pytest.raises(ValueError, match="outside the application static assets"):
         fetcher("http://localhost/static/escape.txt")
+
+
+def test_failed_pdf_child_releases_slot(app, monkeypatch):
+    """Un fallo del hijo no deja ocupada la única plaza de impresión."""
+    from cacao_accounting.printing import pdf
+    from cacao_accounting.printing.exceptions import TemplateValidationError
+
+    with app.test_request_context("/"):
+        with monkeypatch.context() as patch:
+            patch.setattr(pdf, "_COMMAND", (sys.executable, "-I", "-c", "raise SystemExit(1)"))
+            with pytest.raises(TemplateValidationError):
+                pdf.render_pdf("<p>Fallará</p>")
+        assert pdf.pdf_available()
+        assert pdf.render_pdf("<p>Segundo documento</p>").startswith(b"%PDF-")

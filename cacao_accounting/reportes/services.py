@@ -1743,12 +1743,13 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
     )
 
 
-def _batch_no_map() -> dict[str, str]:
+def _batch_no_map(entries: Sequence[Any]) -> dict[str, str]:
     """Devuelve un mapa de id de lote a numero de lote legible."""
-    return {
-        str(batch_id): str(batch_no or "")
-        for batch_id, batch_no in database.session.execute(select(Batch.id, Batch.batch_no)).all()
-    }
+    ids = {entry.batch_id for entry in entries if entry.batch_id}
+    if not ids:
+        return {}
+    query = select(Batch.id, Batch.batch_no).where(Batch.id.in_(ids))
+    return {str(batch_id): str(batch_no or "") for batch_id, batch_no in database.session.execute(query)}
 
 
 def _stock_voucher_document_nos(entries: Sequence[Any]) -> dict[tuple[str, str], str]:
@@ -1855,19 +1856,51 @@ def _kardex_report_row(
     )
 
 
-def get_kardex(filters: KardexFilters) -> PaginatedReport:
+def _kardex_rows(selected: list[tuple[Any, ...]]) -> list[ReportRow]:
+    """Resuelve documentos y lotes de un bloque acotado de movimientos."""
+    entries = [record[0] for record in selected]
+    batch_names = _batch_no_map(entries)
+    voucher_labels = _stock_voucher_document_nos(entries)
+    return [
+        _kardex_report_row(
+            entry,
+            batch_names=batch_names,
+            voucher_labels=voucher_labels,
+            incoming=incoming,
+            outgoing=outgoing,
+            running_qty=running_qty,
+            running_value=running_value,
+            value_change=value_change,
+            qty=qty,
+        )
+        for entry, incoming, outgoing, running_qty, running_value, value_change, qty in selected
+    ]
+
+
+def get_kardex(filters: KardexFilters, *, paged: bool = False) -> PaginatedReport:
     """Devuelve Kardex desde StockLedgerEntry."""
     window_start, window_end = _report_window(filters)
     query = _kardex_query(filters, window_start, window_end)
-    batch_names = _batch_no_map()
-    entries = list(database.session.execute(query).scalars())
-    voucher_labels = _stock_voucher_document_nos(entries)
-    rows: list[ReportRow] = []
+    query = query.with_only_columns(
+        StockLedgerEntry.item_code,
+        StockLedgerEntry.warehouse,
+        StockLedgerEntry.qty_change,
+        StockLedgerEntry.stock_value_difference,
+        StockLedgerEntry.posting_date,
+        StockLedgerEntry.batch_id,
+        StockLedgerEntry.serial_no,
+        StockLedgerEntry.voucher_type,
+        StockLedgerEntry.voucher_id,
+    )
+    offset = (filters.page - 1) * filters.page_size
+    selected: list[tuple[Any, ...]] = []
+    rows = []
+    total_rows = 0
     total_in = Decimal("0")
     total_out = Decimal("0")
     total_value = Decimal("0")
     running = _kardex_opening_balance(filters, window_start)
-    for entry in entries:
+    for entry in database.session.execute(query.execution_options(yield_per=250)):
         qty = _decimal_value(entry.qty_change)
         incoming = qty if qty > 0 else Decimal("0")
         outgoing = abs(qty) if qty < 0 else Decimal("0")
@@ -1877,25 +1910,21 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
         running_qty = current_qty + qty
         running_value = current_value + value_change
         running[key] = (running_qty, running_value)
-        if window_start and entry.posting_date < window_start:
-            continue
         total_in += incoming
         total_out += outgoing
         total_value += value_change
-        rows.append(
-            _kardex_report_row(
-                entry,
-                batch_names=batch_names,
-                voucher_labels=voucher_labels,
-                incoming=incoming,
-                outgoing=outgoing,
-                running_qty=running_qty,
-                running_value=running_value,
-                value_change=value_change,
-                qty=qty,
-            )
-        )
+        if not paged or offset <= total_rows < offset + filters.page_size:
+            selected.append((entry, incoming, outgoing, running_qty, running_value, value_change, qty))
+            if len(selected) == 250:
+                rows.extend(_kardex_rows(selected))
+                selected.clear()
+        total_rows += 1
+    if selected:
+        rows.extend(_kardex_rows(selected))
     return PaginatedReport(
+        total_rows=total_rows if paged else 0,
+        page=filters.page if paged else 1,
+        page_size=filters.page_size if paged else 0,
         rows=rows,
         totals={"incoming_qty": total_in, "outgoing_qty": total_out, "value_change": total_value},
         columns=[
@@ -1918,7 +1947,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
     )
 
 
-def get_inventory_existence(filters: KardexFilters) -> PaginatedReport:
+def get_inventory_existence(filters: KardexFilters, *, paged: bool = False) -> PaginatedReport:
     """Devuelve existencias de inventario a una fecha clave desde stock ledger."""
     _, window_end = _report_window(filters)
     as_of_date = filters.date_to or filters.date_from or window_end
@@ -1933,36 +1962,50 @@ def get_inventory_existence(filters: KardexFilters) -> PaginatedReport:
     if as_of_date is not None:
         query = query.where(StockLedgerEntry.posting_date <= as_of_date)
 
-    item_names = {item.code: item.name for item in database.session.execute(select(Item)).scalars().all()}
-    grouped: dict[tuple[str, str], dict[str, Decimal | str]] = {}
-    for entry in database.session.execute(
-        query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.created, StockLedgerEntry.id)
-    ).scalars():
-        key = (entry.item_code, entry.warehouse)
-        row = grouped.setdefault(
-            key,
-            {
-                "item_code": entry.item_code,
-                "item_name": item_names.get(entry.item_code, entry.item_code),
-                "warehouse": entry.warehouse,
-                "balance_qty": Decimal("0"),
-                "valuation_rate": Decimal("0"),
-                "stock_value": Decimal("0"),
-            },
+    qty = func.sum(StockLedgerEntry.qty_change).label("balance_qty")
+    grouped = (
+        query.with_only_columns(
+            StockLedgerEntry.item_code,
+            StockLedgerEntry.warehouse,
+            qty,
+            func.sum(StockLedgerEntry.stock_value_difference).label("stock_value"),
         )
-        row["balance_qty"] = _decimal_value(row["balance_qty"]) + _decimal_value(entry.qty_change)
-        row["stock_value"] = _decimal_value(row["stock_value"]) + _decimal_value(entry.stock_value_difference)
-        balance_qty = _decimal_value(row["balance_qty"])
-        row["valuation_rate"] = _decimal_value(row["stock_value"]) / balance_qty if balance_qty > 0 else Decimal("0")
-
-    rows = [ReportRow(values=row) for row in grouped.values() if _decimal_value(row["balance_qty"]) != Decimal("0")]
-    rows.sort(key=lambda row: (str(row.values["item_code"]), str(row.values["warehouse"])))
+        .group_by(StockLedgerEntry.item_code, StockLedgerEntry.warehouse)
+        .having(qty != 0)
+        .subquery()
+    )
+    summary = database.session.execute(
+        select(func.count(), func.sum(grouped.c.balance_qty), func.sum(grouped.c.stock_value)).select_from(grouped)
+    ).one()
+    statement = (
+        select(grouped, Item.name.label("item_name"))
+        .outerjoin(Item, Item.code == grouped.c.item_code)
+        .order_by(grouped.c.item_code, grouped.c.warehouse)
+    )
+    if paged:
+        statement = statement.offset((filters.page - 1) * filters.page_size).limit(filters.page_size)
+    rows = []
+    for entry in database.session.execute(statement):
+        balance = _decimal_value(entry.balance_qty)
+        value = _decimal_value(entry.stock_value)
+        rows.append(
+            ReportRow(
+                values={
+                    "item_code": entry.item_code,
+                    "item_name": entry.item_name or entry.item_code,
+                    "warehouse": entry.warehouse,
+                    "balance_qty": balance,
+                    "stock_value": value,
+                    "valuation_rate": value / balance if balance > 0 else Decimal("0"),
+                }
+            )
+        )
     return PaginatedReport(
         rows=rows,
-        totals={
-            "balance_qty": sum((_decimal_value(row.values["balance_qty"]) for row in rows), Decimal("0")),
-            "stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0")),
-        },
+        total_rows=summary[0] if paged else 0,
+        page=filters.page if paged else 1,
+        page_size=filters.page_size if paged else 0,
+        totals={"balance_qty": _decimal_value(summary[1]), "stock_value": _decimal_value(summary[2])},
         columns=["item_code", "item_name", "warehouse", "balance_qty", "valuation_rate", "stock_value"],
         ledger_currency=company_primary_currency(filters.company),
     )

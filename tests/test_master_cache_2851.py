@@ -113,3 +113,43 @@ def test_private_connector_cache_owns_its_pages(catalog, monkeypatch):
     agent = replace(principal, source="mcp")
     assert query(agent) == query(agent) == "Córdoba"
     assert len(calls) == 2
+
+
+def test_report_cache(catalog):
+    """El informe compartido exige permisos y se invalida al confirmar cambios."""
+    app, _, currency, _, principal = catalog
+    url = os.getenv("CACAO_TEST_MASTER_REDIS_URL")
+    if not url:
+        pytest.skip("Se requiere Redis temporal")
+    app.config.update(CACHE_REDIS_URL=url)
+    init_cache(app)
+    tool = registry.get("inventory.get_existence")
+    database.session.add(Modules(module="inventory", default=False, enabled=True))
+    database.session.commit()
+    reader = replace(principal, permissions={tool.required_permission})
+    reads = []
+
+    @event.listens_for(database.engine, "after_cursor_execute")
+    def capture(_conn, _cursor, sql, *_args):
+        """Cuenta agregaciones del inventario."""
+        if "sum(" in sql.lower():
+            reads.append(sql)
+
+    def query(context=reader, page=1):
+        """Consulta una página mediante la herramienta pública."""
+        return tool.handler(context=context, company_id="A", page=page)
+
+    first = query()
+    count = len(reads)
+    assert count > 0
+    assert query() == first
+    assert len(reads) == count
+    with pytest.raises(QueryToolError):
+        query(replace(principal, permissions=set()))
+    assert query(page=2)["page"]["number"] == 2
+    assert len(reads) > count
+    count = len(reads)
+    currency.name = "Córdoba Nicaragüense"
+    database.session.commit()
+    query()
+    assert len(reads) > count

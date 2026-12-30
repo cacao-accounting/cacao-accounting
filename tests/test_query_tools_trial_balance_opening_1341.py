@@ -150,3 +150,45 @@ def test_mayor_reutiliza_consulta_sin_retener_saldos_ni_filtros(entorno_contable
                 query(context=denied, **args)
         finally:
             event.remove(GLEntry, "load", track_load)
+
+
+def test_balanza_redis_actualiza_saldo(entorno_contable_aislado):
+    """Un asiento confirmado invalida la balanza aunque no haya vencido el TTL."""
+    import os
+
+    import pytest
+    from sqlalchemy import event
+
+    from cacao_accounting.cache import init_cache
+
+    url = os.getenv("CACAO_TEST_MASTER_REDIS_URL")
+    if not url:
+        pytest.skip("Se requiere Redis temporal")
+    app = entorno_contable_aislado.app
+    app.config.update(MODO_ESCRITORIO=False, CACHE_REDIS_URL=url)
+    init_cache(app)
+    with app.app_context():
+        if database.session.execute(database.select(Modules.id).filter_by(module="accounting")).scalar_one_or_none() is None:
+            database.session.add(Modules(module="accounting", default=False, enabled=True))
+        book = database.session.execute(database.select(Book).filter_by(entity="cacao")).scalars().first()
+        account = database.session.execute(database.select(Accounts).order_by(Accounts.code)).scalars().first()
+        args = dict(context=_context(), company_id="cacao", ledger_id=book.id, date_from="2026-05-01", date_to="2026-05-31")
+        _add_entry(ledger_id=book.id, account=account, posting_date=date(2026, 5, 1), debit="12", credit="0", suffix="P")
+        database.session.commit()
+        reads = []
+
+        @event.listens_for(database.engine, "after_cursor_execute")
+        def capture(_conn, _cursor, sql, *_args):
+            """Observa los cálculos de la balanza."""
+            if "sum(" in sql.lower():
+                reads.append(sql)
+
+        original = get_trial_balance.handler(**args)
+        count = len(reads)
+        assert count > 0
+        assert get_trial_balance.handler(**args) == original
+        assert len(reads) == count
+        _add_entry(ledger_id=book.id, account=account, posting_date=date(2026, 5, 2), debit="3", credit="0", suffix="Q")
+        database.session.commit()
+        updated = get_trial_balance.handler(**args)
+        assert Decimal(updated["items"][0]["ending_balance"]) == Decimal("15")

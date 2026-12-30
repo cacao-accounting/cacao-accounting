@@ -98,12 +98,9 @@ def _pdf_support_available() -> bool:
 
     if is_desktop_mode():
         return False
-    try:  # practica de defensa: no fallar si WeasyPrint no está instalado.
-        import flask_weasyprint  # noqa: F401
+    from cacao_accounting.printing.pdf import pdf_available
 
-        return True
-    except ImportError:
-        return False
+    return pdf_available()
 
 
 def _write_report_pdf(
@@ -119,7 +116,8 @@ def _write_report_pdf(
 ) -> bytes:
     """Renderiza la matriz de un reporte como PDF mediante Jinja2 + WeasyPrint."""
     del report_code
-    from flask_weasyprint import HTML
+    from cacao_accounting.printing.pdf import render_pdf
+    from cacao_accounting.printing.exceptions import TemplateValidationError
 
     try:
         from flask_babel import get_locale as _babel_get_locale
@@ -141,7 +139,10 @@ def _write_report_pdf(
         generated_on=date.today().isoformat(),
         lang=lang,
     )
-    return bytes(HTML(string=html_string).write_pdf())
+    try:
+        return render_pdf(html_string)
+    except TemplateValidationError as error:
+        abort(503, description=str(error))
 
 
 _COLUMN_LABELS = {

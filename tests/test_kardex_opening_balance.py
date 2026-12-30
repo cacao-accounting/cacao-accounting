@@ -201,3 +201,21 @@ def test_kardex_backdated_preserves_posted_cost_and_shows_movement_rate(kardex_e
     assert outbound["valuation_rate"] == Decimal("15")
     assert outbound["movement_valuation_rate"] == Decimal("10")
     assert outbound["value_change"] == Decimal("-50")
+
+
+def test_kardex_page_preserves_opening_and_totals(kardex_entorno):
+    """La segunda página conserva movimientos previos y totales del rango completo."""
+    from cacao_accounting.reportes.services import get_inventory_existence
+
+    with kardex_entorno.app_context():
+        filters = KardexFilters(company="cacao", page=2, page_size=1)
+        report = get_kardex(filters, paged=True)
+        assert report.total_rows == 2
+        assert len(report.rows) == 1
+        assert report.rows[0].values["balance_qty"] == Decimal("15")
+        assert report.totals["value_change"] == Decimal("160")
+        assert len(get_kardex(filters).rows) == 2
+        inventory = get_inventory_existence(filters, paged=True)
+        assert inventory.total_rows == 1
+        assert inventory.rows == []
+        assert inventory.totals == {"balance_qty": Decimal("15"), "stock_value": Decimal("160")}

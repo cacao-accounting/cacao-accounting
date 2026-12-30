@@ -8,11 +8,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import cached_property
 from html import escape
-from pathlib import Path
 from typing import Any
-from urllib.parse import SplitResult, unquote, urlsplit
 
-from flask import abort, current_app, has_request_context, request
+from flask import abort
 from werkzeug.exceptions import HTTPException
 from jinja2 import BaseLoader, StrictUndefined, TemplateError
 from jinja2.sandbox import SandboxedEnvironment
@@ -32,6 +30,7 @@ from cacao_accounting.printing.models import (
     PrintTemplateVersion,
     PublicDocumentValidation,
 )
+from cacao_accounting.printing.pdf import render_pdf
 from cacao_accounting.printing.registry import PRINTABLE_DOCUMENTS, get_printable_document
 from cacao_accounting.printing.settings import external_validation_base_url, external_validation_enabled
 from cacao_accounting.printing.validation import ValidationService
@@ -41,64 +40,6 @@ from cacao_accounting.printing.validators import validate_css_safety, validate_t
 from cacao_accounting.i18n import _
 
 DOCUMENT_IS_NOT_AVAILABLE_FOR_THIS_COMPANY = "Document is not available for this company."
-
-
-class _PrintPDFURLFetcher:
-    """Fetch inline data and app-owned static files, never network resources."""
-
-    # WeasyPrint 70 reads this flag when its URL wrapper handles fetch errors.
-    # Errors stay non-fatal so rejected remote assets cannot break PDF output.
-    _fail_on_errors = False
-
-    def __init__(self, base_url: str, static_folder: str | None) -> None:
-        from weasyprint.urls import URLFetcher, path2url
-
-        self._data_fetcher = URLFetcher(allowed_protocols={"data"})
-        self.base = urlsplit(base_url)
-        self.static_root = Path(static_folder).resolve() if static_folder else None
-        self.file_fetcher = URLFetcher(allowed_protocols={"file"})
-        self._path2url = path2url
-
-    def __call__(self, url: str) -> Any:
-        """Resolve an approved resource or reject the request before I/O."""
-        parts = urlsplit(url)
-        if parts.scheme.lower() == "data":
-            return self._data_fetcher(url)
-        if not self._has_application_origin(parts):
-            raise ValueError("PDF resource is outside the application static assets")
-
-        static_path = self._static_path(parts.path)
-        if static_path is None:
-            raise ValueError("PDF resource is outside the application static assets")
-        return self.file_fetcher(self._path2url(str(static_path)))
-
-    def _has_application_origin(self, parts: SplitResult) -> bool:
-        """Return whether a resource URL shares the request origin."""
-        if parts.scheme.lower() not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
-            return False
-        return self._origin(parts) == self._origin(self.base)
-
-    @staticmethod
-    def _origin(parts: SplitResult) -> tuple[str, str, int]:
-        """Normalize the default HTTP port when comparing origins."""
-        scheme = parts.scheme.lower()
-        try:
-            port = parts.port
-        except ValueError:
-            return scheme, (parts.hostname or "").lower(), -1
-        if port is None:
-            port = 443 if scheme == "https" else 80
-        return scheme, (parts.hostname or "").lower(), port
-
-    def _static_path(self, url_path: str) -> Path | None:
-        """Map only contained files beneath Flask's `/static/` directory."""
-        static_prefix = "/static/"
-        if self.static_root is None or not url_path.startswith(static_prefix):
-            return None
-        candidate = (self.static_root / unquote(url_path[len(static_prefix) :])).resolve()
-        if not candidate.is_relative_to(self.static_root) or not candidate.is_file():
-            return None
-        return candidate
 
 
 class PrintService:
@@ -808,23 +749,9 @@ class PrintService:
             }
         )
 
-    def _base_url(self) -> str:
-        if has_request_context():
-            return request.url_root
-        return current_app.config.get("SERVER_NAME") or "http://localhost/"
-
     def _render_pdf_document(self, html_string: str) -> bytes:
         """Render a PDF without allowing WeasyPrint to make network requests."""
-        try:
-            from weasyprint import HTML
-        except (ImportError, OSError) as exc:
-            raise TemplateValidationError(
-                _("La generación de PDF no está disponible en este entorno; verifique WeasyPrint y sus dependencias.")
-            ) from exc
-
-        base_url = self._base_url()
-        fetcher = _PrintPDFURLFetcher(base_url, current_app.static_folder)
-        return bytes(HTML(string=html_string, base_url=base_url, url_fetcher=fetcher).write_pdf())
+        return render_pdf(html_string)
 
     def _empty_validation_context(self) -> dict[str, str | bool | None]:
         return {"enabled": False, "public_url": None, "qr_data_uri": None, "token": None}
