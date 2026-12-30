@@ -22,6 +22,7 @@ from cacao_accounting.auth import proteger_passwd
 from cacao_accounting.auth.permisos import cargar_permisos_predeterminados
 from cacao_accounting.auth.roles import asigna_rol_a_usuario, crea_roles_predeterminados
 from cacao_accounting.bancos.services import (
+    PettyCashExpensePostingData,
     petty_cash_expenses_available_for_replenishment,
     post_petty_cash_expense_journal,
 )
@@ -218,13 +219,18 @@ def caja_multicompania():
         database.session.add(RolesUser(user_id="contador", role_id=rol_contador.id, active=True))
         database.session.flush()
         asiento_gasto_alpha = post_petty_cash_expense_journal(
+            PettyCashExpensePostingData(
+                fund=fondos["alpha"],
+                voucher=None,
+                rendition_lines=(),
+                expense_account_code="5.01.01.001",
+                cost_center_code="ADM-ALPHA",
+                posted_date=FECHA,
+                overdraft_authorized_by=None,
+            ),
             company="alpha",
-            petty_cash=fondos["alpha"],
-            expense_account_code="5.01.01.001",
             concept="Cafe alpha",
             amount=Decimal("10"),
-            cost_center_code="ADM-ALPHA",
-            posted_date=FECHA,
             actor_id="contador",
         )
         database.session.add_all(

@@ -1550,32 +1550,37 @@ def _petty_cash_expense_journal_lines(
 
 
 def post_petty_cash_expense_journal(
+    posting: "PettyCashExpensePostingData",
     *,
     company: str,
-    petty_cash: PettyCashAccount,
-    expense_account_code: str,
     concept: str,
     amount: Decimal,
-    cost_center_code: str,
-    posted_date,
     actor_id: str | None = None,
     reference: str | None = None,
     commit: bool = True,
-    expense_lines: Sequence[PettyCashExpenseLine] | None = None,
-    withholding_account_id: str | None = None,
-    withholding_amount: Decimal = Decimal("0"),
-    net_cash_amount: Decimal | None = None,
-    transaction_currency: str | None = None,
-    exchange_rate: Decimal = Decimal("1"),
     fund_amount: Decimal | None = None,
     tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
 ) -> "ComprobanteContable":
     """Genera y postea el asiento, permitiendo integrarlo en una transacción mayor.
 
-    ``expense_lines`` permite que una rendición consolide varias líneas de gasto
-    en un solo comprobante; sin ellas se conserva el asiento simple histórico.
+    ``posting`` aporta el fondo, la cuenta de gasto, el centro de costo, la
+    fecha y los datos de retención y moneda ya validados; sus
+    ``rendition_lines`` permiten que una rendición consolide varias líneas de
+    gasto en un solo comprobante. Sin ellas se conserva el asiento simple
+    histórico.
     """
     from cacao_accounting.contabilidad.journal_service import JournalValidationError, create_journal_draft, submit_journal
+
+    petty_cash = posting.fund
+    expense_account_code = posting.expense_account_code
+    cost_center_code = posting.cost_center_code
+    posted_date = posting.posted_date
+    expense_lines = posting.rendition_lines or None
+    withholding_account_id = posting.withholding_account_id
+    withholding_amount = posting.withholding_amount
+    net_cash_amount = posting.net_cash_amount
+    transaction_currency = posting.transaction_currency
+    exchange_rate = posting.exchange_rate
 
     if not _active_book(company):
         raise ValueError(_("La compañía no tiene un libro contable activo para postear el gasto."))
@@ -1848,8 +1853,12 @@ def _petty_cash_withholding(
 
 
 @dataclass(frozen=True)
-class _PettyCashExpensePostingData:
-    """Valores validados que alimentan el posteo contable de un gasto."""
+class PettyCashExpensePostingData:
+    """Valores validados que alimentan el posteo contable de un gasto.
+
+    Los campos con defaults conservan exactamente los neutros que la ruta de
+    liquidación pasaba antes a ``_persist_petty_cash_expense`` sin validador.
+    """
 
     fund: PettyCashAccount
     voucher: PettyCashVoucher | None
@@ -1858,12 +1867,12 @@ class _PettyCashExpensePostingData:
     cost_center_code: str
     posted_date: date
     overdraft_authorized_by: str | None
-    withholding_amount: Decimal
-    net_cash_amount: Decimal
-    withholding_account_id: str | None
-    withholding_tax_rule_id: str | None
-    transaction_currency: str
-    exchange_rate: Decimal
+    withholding_amount: Decimal = Decimal("0")
+    net_cash_amount: Decimal | None = None
+    withholding_account_id: str | None = None
+    withholding_tax_rule_id: str | None = None
+    transaction_currency: str | None = None
+    exchange_rate: Decimal = Decimal("1")
 
 
 def _validate_petty_cash_expense_posting(
@@ -1875,7 +1884,7 @@ def _validate_petty_cash_expense_posting(
     amount: Decimal,
     cost_center_code: str,
     details: PettyCashExpenseDetails,
-) -> _PettyCashExpensePostingData:
+) -> PettyCashExpensePostingData:
     """Valida un gasto completo contra las reglas vigentes antes de contabilizarlo."""
     from cacao_accounting.approval_preflight import ensure_approval_flow_supported
 
@@ -1928,7 +1937,7 @@ def _validate_petty_cash_expense_posting(
         actor_id=details.actor_id,
     )
     _validate_expense_naming_series(company, details.naming_series_id)
-    return _PettyCashExpensePostingData(
+    return PettyCashExpensePostingData(
         fund=fund,
         voucher=voucher,
         rendition_lines=rendition_lines,
@@ -1970,23 +1979,10 @@ def create_petty_cash_expense(
         return _persist_petty_cash_expense(
             company=company,
             petty_cash_id=petty_cash_id,
-            fund=posting.fund,
-            details=details,
-            voucher=posting.voucher,
-            rendition_lines=posting.rendition_lines,
-            expense_account_code=posting.expense_account_code,
-            cost_center_code=posting.cost_center_code,
             concept=concept,
             amount=amount,
-            posted_date=posting.posted_date,
-            overdraft_authorized_by=posting.overdraft_authorized_by,
-            withholding_amount=posting.withholding_amount,
-            net_cash_amount=posting.net_cash_amount,
-            withholding_account_id=posting.withholding_account_id,
-            withholding_tax_rule_id=posting.withholding_tax_rule_id,
-            transaction_currency=posting.transaction_currency,
-            exchange_rate=posting.exchange_rate,
-            fund_amount=posting.net_cash_amount,
+            details=details,
+            posting=posting,
             tax_lines=details.tax_lines,
         )
     except Exception:
@@ -2098,28 +2094,29 @@ def _rendition_remarks(
 
 
 def _save_petty_cash_expense_record(
+    posting: PettyCashExpensePostingData,
     *,
     company: str,
     petty_cash_id: str,
-    fund: PettyCashAccount,
-    details: PettyCashExpenseDetails,
-    expense: PettyCashExpense | None,
-    expense_account_code: str,
-    cost_center_code: str,
     concept: str,
     amount: Decimal,
-    posted_date: date,
+    details: PettyCashExpenseDetails,
     remarks: str | None,
-    overdraft_authorized_by: str | None,
-    withholding_amount: Decimal,
-    net_cash_amount: Decimal | None,
-    withholding_account_id: str | None,
-    withholding_tax_rule_id: str | None,
-    transaction_currency: str | None,
-    exchange_rate: Decimal,
     journal_id: str,
+    expense: PettyCashExpense | None = None,
 ) -> PettyCashExpense:
     """Crea o actualiza el gasto antes de asignar su identificador documental."""
+    fund = posting.fund
+    expense_account_code = posting.expense_account_code
+    cost_center_code = posting.cost_center_code
+    posted_date = posting.posted_date
+    overdraft_authorized_by = posting.overdraft_authorized_by
+    withholding_amount = posting.withholding_amount
+    net_cash_amount = posting.net_cash_amount
+    withholding_account_id = posting.withholding_account_id
+    withholding_tax_rule_id = posting.withholding_tax_rule_id
+    transaction_currency = posting.transaction_currency
+    exchange_rate = posting.exchange_rate
     if expense is None:
         expense = PettyCashExpense(
             company=company,
@@ -2194,69 +2191,39 @@ def _persist_petty_cash_expense(
     *,
     company: str,
     petty_cash_id: str,
-    fund: PettyCashAccount,
-    details: PettyCashExpenseDetails,
-    voucher: PettyCashVoucher | None,
-    rendition_lines: tuple[PettyCashExpenseLine, ...],
-    expense_account_code: str,
-    cost_center_code: str,
     concept: str,
     amount: Decimal,
-    posted_date: date,
-    overdraft_authorized_by: str | None,
-    withholding_amount: Decimal = Decimal("0"),
-    net_cash_amount: Decimal | None = None,
-    withholding_account_id: str | None = None,
-    withholding_tax_rule_id: str | None = None,
-    transaction_currency: str | None = None,
-    exchange_rate: Decimal = Decimal("1"),
-    fund_amount: Decimal | None = None,
+    details: PettyCashExpenseDetails,
+    posting: PettyCashExpensePostingData,
     tax_lines: Sequence[PettyCashExpenseTaxLineInput] | None = None,
     expense: PettyCashExpense | None = None,
     persist_tax_lines: bool = True,
 ) -> PettyCashExpense:
     """Postea el asiento y persiste el gasto consolidado con su vale."""
+    fund = posting.fund
+    voucher = posting.voucher
+    posted_date = posting.posted_date
     journal = post_petty_cash_expense_journal(
+        posting,
         company=company,
-        petty_cash=fund,
-        expense_account_code=expense_account_code,
         concept=concept,
         amount=amount,
-        cost_center_code=cost_center_code,
-        posted_date=posted_date,
         actor_id=details.actor_id,
-        reference="",
         commit=False,
-        expense_lines=rendition_lines or None,
-        withholding_account_id=withholding_account_id,
-        withholding_amount=withholding_amount,
-        net_cash_amount=net_cash_amount,
-        transaction_currency=transaction_currency,
-        exchange_rate=exchange_rate,
-        fund_amount=fund_amount,
+        fund_amount=posting.net_cash_amount,
         tax_lines=tax_lines,
     )
-    remarks = _rendition_remarks(details, voucher, rendition_lines, amount, fund, company, posted_date)
+    remarks = _rendition_remarks(details, voucher, posting.rendition_lines, amount, fund, company, posted_date)
     expense = _save_petty_cash_expense_record(
+        posting,
         company=company,
         petty_cash_id=petty_cash_id,
-        fund=fund,
-        details=details,
-        expense=expense,
-        expense_account_code=expense_account_code,
-        cost_center_code=cost_center_code,
         concept=concept,
         amount=amount,
-        posted_date=posted_date,
+        details=details,
         remarks=remarks,
-        overdraft_authorized_by=overdraft_authorized_by,
-        withholding_amount=withholding_amount,
-        net_cash_amount=net_cash_amount,
-        withholding_account_id=withholding_account_id,
-        withholding_tax_rule_id=withholding_tax_rule_id,
-        transaction_currency=transaction_currency,
-        exchange_rate=exchange_rate,
         journal_id=str(journal.id),
+        expense=expense,
     )
     database.session.flush()
     if tax_lines and persist_tax_lines:
@@ -2565,23 +2532,10 @@ def post_petty_cash_expense_draft(expense_id: str, *, actor_id: str | None = Non
         return _persist_petty_cash_expense(
             company=str(expense.company or ""),
             petty_cash_id=str(expense.petty_cash_id or ""),
-            fund=posting.fund,
-            details=details,
-            voucher=posting.voucher,
-            rendition_lines=posting.rendition_lines,
-            expense_account_code=posting.expense_account_code,
-            cost_center_code=posting.cost_center_code,
             concept=expense.concept,
             amount=amount,
-            posted_date=posting.posted_date,
-            overdraft_authorized_by=posting.overdraft_authorized_by,
-            withholding_amount=posting.withholding_amount,
-            net_cash_amount=posting.net_cash_amount,
-            withholding_account_id=posting.withholding_account_id,
-            withholding_tax_rule_id=posting.withholding_tax_rule_id,
-            transaction_currency=posting.transaction_currency,
-            exchange_rate=posting.exchange_rate,
-            fund_amount=posting.net_cash_amount,
+            details=details,
+            posting=posting,
             tax_lines=tax_lines,
             expense=expense,
             persist_tax_lines=False,
@@ -2811,19 +2765,22 @@ def post_petty_cash_rendition_draft(expense_id: str, *, actor_id: str | None = N
             remainder_confirmed_by=draft.remainder_confirmed_by,
             remainder_confirmed_at=draft.remainder_confirmed_at,
         )
-        return _persist_petty_cash_expense(
-            company=company,
-            petty_cash_id=petty_cash_id,
+        posting = PettyCashExpensePostingData(
             fund=fund,
-            details=details,
             voucher=voucher,
             rendition_lines=draft.lines,
             expense_account_code=draft.lines[0].expense_account_code,
             cost_center_code=draft.lines[0].cost_center_code,
-            concept=expense.concept,
-            amount=Decimal(str(expense.amount or 0)),
             posted_date=posted_date,
             overdraft_authorized_by=overdraft_authorized_by,
+        )
+        return _persist_petty_cash_expense(
+            company=company,
+            petty_cash_id=petty_cash_id,
+            concept=expense.concept,
+            amount=Decimal(str(expense.amount or 0)),
+            details=details,
+            posting=posting,
             expense=expense,
         )
     except Exception:
