@@ -343,8 +343,11 @@ Esta política fue aprobada por la persona responsable durante la investigación
   documentada se conserva. Verificado: identidad de símbolos, 11 passed en
   `test_customer_collection_service.py`; black, ruff, flake8, mypy,
   pydocstyle y complexipy verdes.
-- Deuda restante de parámetros (>13), a cerrar antes del release:
-  `post_petty_cash_expense_journal` (18), `_save_petty_cash_expense_record`
-  (19), `_persist_petty_cash_expense` (22),
-  `collection_service.create_customer_collection` (18),
-  `mapper._build_line` (14), `payment._create_advance_settlement_lines` (14).
+- Deuda de parámetros (>13) cerrada en esta sesión:
+  `bancos/services.py` 561916db reduce caja chica 22/19/18 a 9 mediante
+  `PettyCashExpensePostingData`; `collection_service.py` b1aea66a pasa a
+  `create_customer_collection(CollectionRequest)` (POS adaptado en su
+  repositorio, commit fbfa05d); `mapper.py` y `document_flow/payment.py`
+  7f25fb0f agrupan `_LineFx` y `exchange_difference_account_ids`.
+  Suites: 64 caja chica + 11 cobranzas + 64 motor + 100 anticipos/neteo +
+  16 flujo anticipo cloud, todos verdes; linters y complexipy sin hallazgos.
