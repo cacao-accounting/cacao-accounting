@@ -587,7 +587,7 @@ def nueva_moneda(values: Mapping[str, Any]) -> Currency:
     return currency
 
 
-def _validate_currency_edit(currency: Currency, *, name: str, decimals: int, active: bool, default: bool) -> None:
+def _validate_currency_edit(currency: Currency, *, decimals: int, active: bool, default: bool) -> None:
     """Valida reglas de edición antes de mutar la moneda o sus pares."""
     if default and not active:
         raise ValueError(_("La moneda predeterminada del sistema debe permanecer activa."))
@@ -615,7 +615,7 @@ def editar_moneda(code: str, values: Mapping[str, Any], *, partial: bool = False
     currency.name = name
     currency.decimals = decimals
     try:
-        _validate_currency_edit(currency, name=name, decimals=decimals, active=active, default=default)
+        _validate_currency_edit(currency, decimals=decimals, active=active, default=default)
         CurrencyGuard().apply_currency_edit(currency, active=active, default=default)
     except (CurrencyGuardError, ValueError) as exc:
         currency.name, currency.decimals, currency.active, currency.default = saved
@@ -1672,7 +1672,7 @@ def editar_tasa_cambio(
     rate = _parse_exchange_rate(params["rate_raw"])
     if _exchange_rate_is_used_in_accounting(exchange_rate):
         raise ValueError(
-            _("No se puede editar una tasa que ya fue utilizada en contabilidad; " "registre una nueva tasa correctiva.")
+            _("No se puede editar una tasa que ya fue utilizada en contabilidad; registre una nueva tasa correctiva.")
         )
     if _exchange_rate_conflicts(params["origin"], params["destination"], params["date"], exclude_id=rate_id):
         raise ValueError(_("Ya existe una tasa de cambio para ese par de monedas y fecha."))

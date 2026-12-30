@@ -1006,7 +1006,7 @@ def _audit_petty_cash_custodian_change(petty_cash: PettyCashAccount, previous_cu
     )
 
 
-def _flush_petty_cash_edit(petty_cash: PettyCashAccount, *, _commit: bool) -> None:
+def _flush_petty_cash_edit(*, _commit: bool) -> None:
     """Persistir el fondo y traducir el conflicto de nombre."""
     try:
         database.session.flush()
@@ -1053,7 +1053,7 @@ def update_petty_cash_account(
         actor_id=actor_id,
     )
     _audit_petty_cash_custodian_change(petty_cash, previous_custodian)
-    _flush_petty_cash_edit(petty_cash, _commit=_commit)
+    _flush_petty_cash_edit(_commit=_commit)
     return petty_cash
 
 
@@ -2274,14 +2274,14 @@ def _persist_petty_cash_expense(
     # The journal is posted in this same transaction; mark the subledger
     # document posted only after its numbering fields are finalized.
     expense.docstatus = 1
-    if voucher is None:
-        database.session.commit()
-        return expense
-    from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
+    if voucher is not None:
+        from cacao_accounting.internal_control_service import petty_cash_voucher_liquidation
 
-    with petty_cash_voucher_liquidation(voucher):
-        voucher.voucher_status = "liquidado"
-        voucher.expense_id = expense.id
+        with petty_cash_voucher_liquidation(voucher):
+            voucher.voucher_status = "liquidado"
+            voucher.expense_id = expense.id
+            database.session.commit()
+    else:
         database.session.commit()
     return expense
 

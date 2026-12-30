@@ -3200,8 +3200,6 @@ def _consume_outgoing_layers(
     line: Any,
     warehouse: str,
     qty_change: Decimal,
-    valuation_rate: Decimal,
-    value_change: Decimal,
 ) -> tuple[Decimal, Decimal, Any, str | None]:
     """Consume capas para una salida y resuelve su costo publicado.
 
@@ -3319,7 +3317,7 @@ def _create_stock_movement(
     consumed_layers = None
     if qty_change < 0 and not _skip_layer_consumption:
         valuation_rate, value_change, consumed_layers, source_layer_id = _consume_outgoing_layers(
-            document, line, warehouse, qty_change, valuation_rate, value_change
+            document, line, warehouse, qty_change
         )
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
