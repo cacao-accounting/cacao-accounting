@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import cached_property
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -106,15 +107,17 @@ class PrintService:
     PAGE_SIZES = {"letter": "letter", "a4": "A4"}
     ORIENTATIONS = frozenset({"portrait", "landscape"})
 
-    def __init__(self) -> None:
+    @cached_property
+    def env(self) -> SandboxedEnvironment:
         """Create a sandboxed Jinja environment for print templates."""
-        self.env = SandboxedEnvironment(
+        environment = SandboxedEnvironment(
             loader=BaseLoader(),
             autoescape=True,
             undefined=StrictUndefined,
         )
-        self.env.globals["_"] = _
-        self._setup_filters()
+        environment.globals["_"] = _
+        self._setup_filters(environment)
+        return environment
 
     def render_preview_html(
         self,
@@ -758,7 +761,7 @@ class PrintService:
             "token": val_record.public_token,
         }
 
-    def _setup_filters(self) -> None:
+    def _setup_filters(self, environment: SandboxedEnvironment) -> None:
         from cacao_accounting import format_money_with_currency, format_quantity
         from flask_babel import format_date, format_datetime
 
@@ -793,7 +796,7 @@ class PrintService:
             }
             return labels.get(str(value).lower(), _("Estado desconocido"))
 
-        self.env.filters.update(
+        environment.filters.update(
             {
                 "money": format_money_with_currency,
                 "number": format_quantity,

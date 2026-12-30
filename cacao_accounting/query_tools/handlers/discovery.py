@@ -26,17 +26,13 @@ from cacao_accounting.database import (
 from cacao_accounting.dimension_service import dimension_values_statement
 from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.decorators import query_tool
-from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
-from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.pagination import PaginatedResult
+from cacao_accounting.query_tools.master_cache import authorized_master_page
 from cacao_accounting.i18n import _l
 
 _PERM_ACCOUNTING_REPORTS_READ = "accounting.reports.read"
 _PERM_INVENTORY_REPORTS_READ = "inventory.reports.read"
 _PERM_BANKING_REPORTS_READ = "banking.reports.read"
-
-
-def _page(page: int, page_size: int) -> tuple[int, int]:
-    return paginate(page, page_size)
 
 
 def _count(statement: Any) -> int:
@@ -70,11 +66,11 @@ _SCHEMA: dict[str, Any] = {
     required_permission=_PERM_ACCOUNTING_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_ACCOUNTING_REPORTS_READ, "accounting")
 def list_ledgers(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(Book.id, Book.code, Book.name, Book.currency).where(Book.entity == company_id)
     if query:
         pattern = f"%{query}%"
@@ -100,6 +96,7 @@ def list_ledgers(
         "properties": {**_SCHEMA["properties"], "party_type": {"type": "string", "enum": ["customer", "supplier", "all"]}},
     },
 )
+@authorized_master_page("documents.reports.read", "accounting")
 def search_parties(
     *,
     context: QueryContext,
@@ -109,8 +106,7 @@ def search_parties(
     page: int = 1,
     page_size: int = 100,
 ) -> dict[str, Any]:
-    validate_permission(context, "documents.reports.read", "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = (
         database.select(Party.id, Party.code, Party.name, Party.is_customer, Party.is_supplier)
         .join(CompanyParty, CompanyParty.party_id == Party.id)
@@ -139,11 +135,11 @@ def search_parties(
     required_permission=_PERM_INVENTORY_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_INVENTORY_REPORTS_READ, "inventory")
 def search_items(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_INVENTORY_REPORTS_READ, "inventory", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(Item.id, Item.code, Item.name, Item.item_type, Item.is_stock_item).where(
         Item.is_active.is_(True)
     )
@@ -171,11 +167,11 @@ def search_items(
     required_permission=_PERM_INVENTORY_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_INVENTORY_REPORTS_READ, "inventory")
 def list_warehouses(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_INVENTORY_REPORTS_READ, "inventory", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(Warehouse.id, Warehouse.code, Warehouse.name, Warehouse.company).where(
         Warehouse.company == company_id, Warehouse.is_active.is_(True)
     )
@@ -200,11 +196,11 @@ def list_warehouses(
     required_permission=_PERM_BANKING_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_BANKING_REPORTS_READ, "cash")
 def search_bank_accounts(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_BANKING_REPORTS_READ, "cash", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(BankAccount.id, BankAccount.account_name, BankAccount.account_no, BankAccount.currency).where(
         BankAccount.company == company_id, BankAccount.is_active.is_(True)
     )
@@ -236,9 +232,9 @@ def search_bank_accounts(
         "required": ["company_id"],
     },
 )
+@authorized_master_page(_PERM_ACCOUNTING_REPORTS_READ, "accounting")
 def list_currencies(*, context: QueryContext, company_id: str, page: int = 1, page_size: int = 100) -> dict[str, Any]:
-    validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(Currency.code, Currency.name, Currency.decimals, Currency.default).where(
         Currency.active.is_(True)
     )
@@ -260,11 +256,11 @@ def list_currencies(*, context: QueryContext, company_id: str, page: int = 1, pa
     required_permission=_PERM_ACCOUNTING_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_ACCOUNTING_REPORTS_READ, "accounting")
 def list_dimensions(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(DimensionType.id, DimensionType.name).where(DimensionType.is_active.is_(True))
     if query:
         statement = statement.where(DimensionType.name.ilike(f"%{query}%"))
@@ -284,6 +280,7 @@ def list_dimensions(
         "required": ["company_id", "dimension_type_id"],
     },
 )
+@authorized_master_page(_PERM_ACCOUNTING_REPORTS_READ, "accounting")
 def search_dimension_values(
     *,
     context: QueryContext,
@@ -293,8 +290,7 @@ def search_dimension_values(
     page: int = 1,
     page_size: int = 100,
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = dimension_values_statement(
         company_id=company_id,
         dimension_type_id=dimension_type_id,
@@ -318,11 +314,11 @@ def search_dimension_values(
     required_permission=_PERM_ACCOUNTING_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_ACCOUNTING_REPORTS_READ, "accounting")
 def list_cost_centers(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_ACCOUNTING_REPORTS_READ, "accounting", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(CostCenter.id, CostCenter.code, CostCenter.name).where(
         CostCenter.entity == company_id,
         CostCenter.active.is_(True),
@@ -342,11 +338,11 @@ def list_cost_centers(
     required_permission=_PERM_INVENTORY_REPORTS_READ,
     parameters_schema=_SCHEMA,
 )
+@authorized_master_page(_PERM_INVENTORY_REPORTS_READ, "inventory")
 def list_uoms(
     *, context: QueryContext, company_id: str, query: str | None = None, page: int = 1, page_size: int = 100
 ) -> dict[str, Any]:
-    validate_permission(context, _PERM_INVENTORY_REPORTS_READ, "inventory", company_id)
-    current, size = _page(page, page_size)
+    current, size = page, page_size
     statement = database.select(UOM.id, UOM.code, UOM.name).where(UOM.is_active.is_(True))
     if query:
         statement = statement.where(or_(UOM.code.ilike(f"%{query}%"), UOM.name.ilike(f"%{query}%")))

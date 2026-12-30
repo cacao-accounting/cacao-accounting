@@ -21,7 +21,6 @@ from flask import Blueprint, jsonify, request
 from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 from sqlalchemy import or_
-from openpyxl import load_workbook
 
 from cacao_accounting.api.line_import_registry import LineImportSchemaRegistry
 from cacao_accounting.auth.permisos import Permisos
@@ -395,6 +394,8 @@ def _xlsx_rows(path: str, schema: dict[str, Any]) -> tuple[list[dict[str, Any]],
     El libro se cierra siempre para liberar el descriptor del archivo; en
     Windows el archivo temporal no se puede eliminar mientras siga abierto.
     """
+    from openpyxl import load_workbook
+
     workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
     try:
         return _read_xlsx_workbook(workbook, schema)

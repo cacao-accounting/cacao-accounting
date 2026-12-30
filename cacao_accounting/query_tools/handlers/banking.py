@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+from datetime import date
+from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import case, func
+from sqlalchemy import bindparam, case, func
 
 from cacao_accounting.database import BankAccount, BankTransaction, Bank, GLEntry, database
 from cacao_accounting.ledger_queries import exclude_cancelled_gl_entries, primary_ledger_id
@@ -154,6 +156,40 @@ def get_banking_accounts(
     return response
 
 
+@lru_cache(maxsize=8)
+def _transaction_statements(bank_account_id: bool, date_from: bool, date_to: bool) -> tuple[Any, Any]:
+    """Reutiliza las ocho combinaciones de filtros sin almacenar movimientos bancarios."""
+    query = (
+        database.select(
+            BankTransaction.id,
+            BankTransaction.posting_date,
+            BankTransaction.description,
+            BankTransaction.deposit,
+            BankTransaction.withdrawal,
+            BankTransaction.reference_number,
+            BankTransaction.is_reconciled,
+            BankAccount.currency,
+        )
+        .join(BankAccount, BankTransaction.bank_account_id == BankAccount.id)
+        .where(BankAccount.company == bindparam("company_id"))
+    )
+
+    if bank_account_id:
+        query = query.where(BankTransaction.bank_account_id == bindparam("account"))
+    if date_from:
+        query = query.where(BankTransaction.posting_date >= bindparam("start_date"))
+    if date_to:
+        query = query.where(BankTransaction.posting_date <= bindparam("end_date"))
+
+    count = query.with_only_columns(func.count(), maintain_column_froms=True)
+    page = (
+        query.order_by(BankTransaction.posting_date.desc(), BankTransaction.id)
+        .offset(bindparam("skip"))
+        .limit(bindparam("size"))
+    )
+    return count, page
+
+
 @query_tool(
     name="banking.get_transactions",
     description=_l("Consulta movimientos bancarios."),
@@ -193,36 +229,28 @@ def get_banking_transactions(
 
     _page, _page_size = paginate(page, page_size)
 
-    query = (
-        database.select(BankTransaction, BankAccount.currency.label("currency"))
-        .join(BankAccount, BankTransaction.bank_account_id == BankAccount.id)
-        .where(BankAccount.company == company_id)
-    )
-
+    count, statement = _transaction_statements(bool(bank_account_id), bool(date_from), bool(date_to))
+    params: dict[str, Any] = {"company_id": company_id}
     if bank_account_id:
-        query = query.where(BankTransaction.bank_account_id == bank_account_id)
+        params["account"] = bank_account_id
     if date_from:
-        query = query.where(BankTransaction.posting_date >= date_from)
+        params["start_date"] = date.fromisoformat(date_from)
     if date_to:
-        query = query.where(BankTransaction.posting_date <= date_to)
-
-    total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
-
-    rows = database.session.execute(
-        query.order_by(BankTransaction.posting_date.desc()).offset((_page - 1) * _page_size).limit(_page_size)
-    ).all()
+        params["end_date"] = date.fromisoformat(date_to)
+    total = database.session.scalar(count, params) or 0
+    rows = database.session.execute(statement, {**params, "skip": (_page - 1) * _page_size, "size": _page_size})
 
     items = [
         {
-            "id": r.BankTransaction.id,
-            "posting_date": r.BankTransaction.posting_date.isoformat() if r.BankTransaction.posting_date else None,
-            "description": r.BankTransaction.description,
-            "debit": str(r.BankTransaction.deposit) if r.BankTransaction.deposit else None,
-            "credit": str(r.BankTransaction.withdrawal) if r.BankTransaction.withdrawal else None,
+            "id": r.id,
+            "posting_date": r.posting_date.isoformat() if r.posting_date else None,
+            "description": r.description,
+            "debit": str(r.deposit) if r.deposit else None,
+            "credit": str(r.withdrawal) if r.withdrawal else None,
             "currency": r.currency,
             "exchange_rate": None,
-            "reference": r.BankTransaction.reference_number,
-            "reconciled": r.BankTransaction.is_reconciled,
+            "reference": r.reference_number,
+            "reconciled": r.is_reconciled,
         }
         for r in rows
     ]

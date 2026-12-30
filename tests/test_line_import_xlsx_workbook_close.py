@@ -31,7 +31,7 @@ def _crear_xlsx(encabezados: list[str]) -> bytes:
 def cierres_de_workbook(monkeypatch):
     """Registra el cierre real de cada workbook abierto por la ruta pública."""
     estados = []
-    abrir = line_import.load_workbook
+    abrir = openpyxl.load_workbook
 
     def abrir_y_registrar(*args, **kwargs):
         libro = abrir(*args, **kwargs)
@@ -46,7 +46,7 @@ def cierres_de_workbook(monkeypatch):
         estados.append(estado)
         return libro
 
-    monkeypatch.setattr(line_import, "load_workbook", abrir_y_registrar)
+    monkeypatch.setattr(openpyxl, "load_workbook", abrir_y_registrar)
     return estados
 
 

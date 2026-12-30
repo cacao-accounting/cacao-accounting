@@ -105,3 +105,48 @@ def test_balanza_query_tools_excluye_actividad_posterior(entorno_contable_aislad
         )
 
     assert all(item["account_code"] != account_code for item in result["items"])
+
+
+def test_mayor_reutiliza_consulta_sin_retener_saldos_ni_filtros(entorno_contable_aislado):
+    """Las páginas del mayor reflejan nuevas líneas y respetan cuenta, corte y acceso."""
+    import pytest
+    from sqlalchemy import event
+
+    from cacao_accounting.query_tools.errors import QueryToolError
+    from cacao_accounting.query_tools.handlers.accounting import get_general_ledger
+
+    with entorno_contable_aislado.app.app_context():
+        book = database.session.scalars(database.select(Book).filter_by(entity="cacao", status="activo")).first()
+        first, second = database.session.scalars(database.select(Accounts).order_by(Accounts.code).limit(2)).all()
+        args = dict(company_id="cacao", ledger_id=book.id, date_from="2026-05-01", date_to="2026-05-31", page_size=1)
+        loaded = []
+
+        def track_load(entry, context):
+            """Detecta la materialización de entidades completas."""
+            loaded.append(entry.id)
+
+        event.listen(GLEntry, "load", track_load)
+        try:
+            _add_entry(ledger_id=book.id, account=first, posting_date=date(2026, 5, 2), debit="10", credit="0", suffix="1")
+            database.session.flush()
+            query = get_general_ledger.handler
+            initial = query(context=_context(), **args)
+            assert initial["total_items"] == 1
+            assert Decimal(initial["items"][0]["debit"]) == 10
+            _add_entry(ledger_id=book.id, account=second, posting_date=date(2026, 5, 3), debit="0", credit="10", suffix="2")
+            database.session.flush()
+            latest = query(context=_context(), page=2, **args)
+            assert latest["total_items"] == 2
+            assert latest["items"][0]["account_id"] == second.id
+            assert latest["currency"] == book.currency
+            assert query(context=_context(), account_id=first.id, **args)["total_items"] == 1
+            assert query(context=_context(), account_id=second.id, **args)["items"] == latest["items"]
+            assert not loaded
+            args["date_to"] = "2026-05-01"
+            assert not query(context=_context(), **args)["items"]
+            denied = _context()
+            denied.company_ids.clear()
+            with pytest.raises(QueryToolError):
+                query(context=denied, **args)
+        finally:
+            event.remove(GLEntry, "load", track_load)

@@ -6,10 +6,7 @@
 import os
 import csv
 import io
-import openpyxl
 from uuid import uuid4
-from odf import opendocument, table as odf_table
-from odf.text import P as odf_paragraph
 from cacao_accounting.exceptions import flash_error
 from flask import (
     Blueprint,
@@ -501,11 +498,16 @@ def _plantilla_en_memoria(adapter, extension: str) -> tuple[io.BytesIO, str]:
     cuerpo = io.BytesIO()
     match extension:
         case "xlsx":
+            import openpyxl
+
             libro = openpyxl.Workbook()
             libro.active.append(columnas)
             libro.save(cuerpo)
             mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         case "ods":
+            from odf import opendocument, table as odf_table
+            from odf.text import P as odf_paragraph
+
             doc = opendocument.OpenDocumentSpreadsheet()
             tabla = odf_table.Table(name="Template")
             doc.spreadsheet.addElement(tabla)
