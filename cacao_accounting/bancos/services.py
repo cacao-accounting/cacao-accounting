@@ -1549,6 +1549,39 @@ def _petty_cash_expense_journal_lines(
     return lines
 
 
+def _apply_petty_cash_withholding(
+    journal_lines: list[dict],
+    *,
+    petty_cash: PettyCashAccount,
+    amount: Decimal,
+    withholding_amount: Decimal,
+    withholding_account_id: str | None,
+    net_cash_amount: Decimal | None,
+) -> list[dict]:
+    """Ajusta el crédito del fondo y añade la fila de retención fiscal si procede."""
+    if withholding_amount <= 0:
+        return journal_lines
+    if not withholding_account_id:
+        raise ValueError(_("La retención requiere una cuenta de pasivo fiscal."))
+    net_cash = net_cash_amount if net_cash_amount is not None else amount - withholding_amount
+    gl_code = _petty_cash_gl_account_code(petty_cash)
+    for line in journal_lines:
+        if line["account"] == gl_code and line.get("credit"):
+            line["credit"] = str(net_cash)
+    journal_lines.append(
+        {
+            "order": len(journal_lines) + 1,
+            "account": database.session.get(Accounts, withholding_account_id).code,
+            "debit": "",
+            "credit": str(withholding_amount),
+            "currency": petty_cash.currency,
+            "exchange_rate": "1",
+            "remarks": "Retención fiscal",
+        }
+    )
+    return journal_lines
+
+
 def post_petty_cash_expense_journal(
     posting: "PettyCashExpensePostingData",
     *,
@@ -1612,24 +1645,14 @@ def post_petty_cash_expense_journal(
             exchange_rate=exchange_rate,
             fund_amount=fund_amount,
         )
-    if withholding_amount > 0:
-        if not withholding_account_id:
-            raise ValueError(_("La retención requiere una cuenta de pasivo fiscal."))
-        net_cash = net_cash_amount if net_cash_amount is not None else amount - withholding_amount
-        for line in journal_lines:
-            if line["account"] == _petty_cash_gl_account_code(petty_cash) and line.get("credit"):
-                line["credit"] = str(net_cash)
-        journal_lines.append(
-            {
-                "order": len(journal_lines) + 1,
-                "account": database.session.get(Accounts, withholding_account_id).code,
-                "debit": "",
-                "credit": str(withholding_amount),
-                "currency": petty_cash.currency,
-                "exchange_rate": "1",
-                "remarks": "Retención fiscal",
-            }
-        )
+    journal_lines = _apply_petty_cash_withholding(
+        journal_lines,
+        petty_cash=petty_cash,
+        amount=amount,
+        withholding_amount=withholding_amount,
+        withholding_account_id=withholding_account_id,
+        net_cash_amount=net_cash_amount,
+    )
     journal_currency = petty_cash.currency or _company_currency(company)
 
     payload = {
