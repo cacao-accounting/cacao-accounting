@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func
@@ -24,6 +24,8 @@ from cacao_accounting.query_tools.permissions import validate_permission
 from cacao_accounting.i18n import _l
 
 
+# Los parámetros públicos del handler reflejan el contrato del QueryTool.
+# pylint: disable=too-many-arguments
 @query_tool(
     name="audit.get_document_timeline",
     description=_l("Obtiene la auditoría de un documento específico."),
@@ -92,6 +94,8 @@ def get_document_timeline_handler(
     return result.to_dict()
 
 
+# Los parámetros públicos del handler reflejan el contrato del QueryTool.
+# pylint: disable=too-many-arguments
 @query_tool(
     name="audit.get_user_activity_summary",
     description=_l("Resume eventos de auditoría por usuario y acción, sin exponer payloads internos."),
@@ -119,6 +123,7 @@ def get_user_activity_summary(
     page: int = 1,
     page_size: int = 100,
 ) -> dict[str, Any]:
+    """Resume eventos de auditoría de una compañía en un rango inclusivo UTC."""
     validate_permission(context, "audit.reports.read", None, company_id)
     current_page, size = paginate(page, page_size)
     query = database.select(
@@ -128,17 +133,11 @@ def get_user_activity_summary(
         AuditTrail.document_type,
         func.count(AuditTrail.id).label("event_count"),
     ).where(AuditTrail.company == company_id)
-    inicio = parse_iso_date(date_from)
-    fin = parse_iso_date(date_to)
-    if inicio and fin and inicio > fin:
-        raise QueryToolError(
-            code=ErrorCode.INVALID_PARAMETER,
-            message=_l("La fecha inicial no puede ser posterior a la fecha final."),
-        )
-    if inicio:
-        query = query.where(AuditTrail.timestamp >= inicio)
-    if fin:
-        query = query.where(AuditTrail.timestamp < fin + timedelta(days=1))
+    start_at, end_at = _utc_activity_bounds(date_from, date_to)
+    if start_at is not None:
+        query = query.where(AuditTrail.timestamp >= start_at)
+    if end_at is not None:
+        query = query.where(AuditTrail.timestamp < end_at)
     if actor_user_id:
         query = query.where(AuditTrail.actor_user_id == actor_user_id)
     query = query.group_by(AuditTrail.actor_user_id, AuditTrail.actor_name, AuditTrail.action, AuditTrail.document_type)
@@ -164,3 +163,20 @@ def get_user_activity_summary(
             "completeness": {"truncated": current_page * size < total, "returned_items": len(rows), "total_items": total},
         },
     }
+
+
+def _utc_activity_bounds(date_from: str | None, date_to: str | None) -> tuple[datetime | None, datetime | None]:
+    """Valida fechas ISO inclusivas y devuelve límites de medianoche UTC para filtrar SQL."""
+    start_date = parse_iso_date(date_from)
+    end_date = parse_iso_date(date_to)
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise QueryToolError(
+            code=ErrorCode.INVALID_PARAMETER,
+            message=_l("La fecha inicial no puede ser posterior a la fecha final."),
+        )
+
+    start_at = datetime.combine(start_date, time.min, tzinfo=timezone.utc) if start_date is not None else None
+    end_at = None
+    if end_date is not None and end_date < date.max:
+        end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    return start_at, end_at

@@ -40,6 +40,7 @@ def banking_purchase_scope_scenario(monkeypatch):
         purchase_receipt_id=f"PR-{suffix}",
         purchase_receipt_item_id=f"PRI-{suffix}",
         pending_amount=Decimal("75"),
+        transaction_currency="NIO",
         status="pending",
     )
 

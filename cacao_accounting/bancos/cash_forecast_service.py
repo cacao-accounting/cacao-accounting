@@ -588,6 +588,7 @@ def get_cash_forecast_matrix(company, forecast_id, today_date=None):
                 "start_date": start_date,
                 "end_date": end_date,
                 "zone": zone,
+                "currency": company_currency,
                 "real_inflow": real_inflow,
                 "real_outflow": real_outflow,
                 "real_other": real_other,
@@ -653,6 +654,7 @@ def get_forecast_comparison(company, base_id, compare_id, today_date=None):
             {
                 "period": period,
                 "zone": brow["zone"],
+                "currency": brow["currency"],
                 "base_projected": base_proj,
                 "compare_projected": comp_proj,
                 "variance": variance,
@@ -662,6 +664,9 @@ def get_forecast_comparison(company, base_id, compare_id, today_date=None):
                 "base_manual_outflow": base_manual_out,
                 "compare_manual_outflow": comp_manual_out,
                 "variance_manual_outflow": var_manual_out,
+                "base_is_incomplete": bool(brow.get("is_incomplete")),
+                "compare_is_incomplete": bool(crow.get("is_incomplete")),
+                "is_incomplete": bool(brow.get("is_incomplete") or crow.get("is_incomplete")),
             }
         )
 

@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -482,35 +483,59 @@ def _collection_payload(
     }
 
 
-def create_customer_collection(
-    *,
-    company: str,
-    actor_id: str,
-    bank_account_id: str,
-    currency: str,
-    amount: Decimal | str | int,
-    invoice_id: str,
-    reference_no: str | None = None,
-    reference: str | None = None,
-    external_reference: str | None = None,
-    posting_date: date | str | None = None,
-    mode_of_payment: str | None = None,
-    mode_of_payment_code: str | None = None,
-    destination_account_id: str | None = None,
-    remarks: str | None = None,
-    actor_name: str | None = None,
-    authorization: str = "cash",
-    idempotency_key: str | None = None,
-    allocated_amount: Decimal | str | int | None = None,
-) -> PaymentEntry:
+@dataclass(frozen=True)
+class CollectionRequest:
+    """Entrada completa de un cobro: identidad, instrumento y referencias."""
+
+    company: str
+    actor_id: str
+    bank_account_id: str
+    invoice_id: str
+    currency: str
+    amount: Decimal | str | int
+    allocated_amount: Decimal | str | int | None = None
+    posting_date: date | str | None = None
+    reference_no: str | None = None
+    reference: str | None = None
+    external_reference: str | None = None
+    mode_of_payment: str | None = None
+    mode_of_payment_code: str | None = None
+    destination_account_id: str | None = None
+    remarks: str | None = None
+    actor_name: str | None = None
+    authorization: str = "cash"
+    idempotency_key: str | None = None
+
+
+def create_customer_collection(request: CollectionRequest) -> PaymentEntry:
     """Crear y contabilizar un cobro de factura sobre una cuenta Banco/Efectivo.
 
-    Acepta una ``BankAccount`` activa de la compañía y valida su identidad,
-    tipo, moneda y cuenta GL mediante el mismo contrato de Bancos. La factura
-    debe existir, estar contabilizada y corresponder al cliente. No confirma la
-    transacción: la factura, el cobro, la referencia, el asiento y el subledger
-    quedan en la transacción del llamador.
+    ``CollectionRequest`` agrupa compañía, actor, cuenta, factura, moneda e
+    importes, junto con las referencias y opciones de posteo. Acepta una
+    ``BankAccount`` activa de la compañía y valida su identidad, tipo, moneda y
+    cuenta GL mediante el mismo contrato de Bancos. La factura debe existir,
+    estar contabilizada y corresponder al cliente. No confirma la transacción:
+    la factura, el cobro, la referencia, el asiento y el subledger quedan en la
+    transacción del llamador.
     """
+    company = request.company
+    actor_id = request.actor_id
+    bank_account_id = request.bank_account_id
+    invoice_id = request.invoice_id
+    currency = request.currency
+    amount = request.amount
+    allocated_amount = request.allocated_amount
+    posting_date = request.posting_date
+    reference_no = request.reference_no
+    reference = request.reference
+    external_reference = request.external_reference
+    mode_of_payment = request.mode_of_payment
+    mode_of_payment_code = request.mode_of_payment_code
+    destination_account_id = request.destination_account_id
+    remarks = request.remarks
+    actor_name = request.actor_name
+    authorization = request.authorization
+    idempotency_key = request.idempotency_key
     if not isinstance(invoice_id, str) or not invoice_id.strip():
         raise CollectionError(_("Debe indicar la factura a cobrar."))
     if not isinstance(bank_account_id, str) or not bank_account_id.strip():

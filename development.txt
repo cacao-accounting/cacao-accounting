@@ -13,6 +13,7 @@ flake8==7.3.0
 ruff==0.15.22
 bandit==1.9.4
 pydocstyle==6.3.0
+pylint==4.2.1
 
 # Cobertura de código
 coverage==7.15.2

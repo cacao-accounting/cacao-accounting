@@ -2469,8 +2469,7 @@ def _post_advance_settlement_journal(
         payment_amount=payment_amount,
         allocation_date=allocation_date,
         books=books,
-        exchange_gain_account_id=exchange_gain_account_id,
-        exchange_loss_account_id=exchange_loss_account_id,
+        exchange_difference_account_ids=(exchange_gain_account_id, exchange_loss_account_id),
     )
     from cacao_accounting.approval_engine import approved_child_execution
     from cacao_accounting.contabilidad.posting_service import post_document_to_gl
@@ -2642,10 +2641,14 @@ def _create_advance_settlement_lines(
     payment_amount: Decimal,
     allocation_date: date,
     books: list[Book],
-    exchange_gain_account_id: str | None,
-    exchange_loss_account_id: str | None,
+    exchange_difference_account_ids: tuple[str | None, str | None],
 ) -> None:
-    """Crea el neteo por libro y reconoce la diferencia cambiaria realizada."""
+    """Crea el neteo por libro y reconoce la diferencia cambiaria realizada.
+
+    ``exchange_difference_account_ids`` aporta ``(cuenta de ganancia, cuenta de
+    perdida)`` para el resultado cambiario realizado del neteo.
+    """
+    exchange_gain_account_id, exchange_loss_account_id = exchange_difference_account_ids
     accounts = {
         account.id: account
         for account in database.session.execute(

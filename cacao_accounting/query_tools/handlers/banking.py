@@ -18,6 +18,7 @@ from cacao_accounting.query_tools.pagination import (
     paginate,
 )
 from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.report_currency import currency_completeness
 from cacao_accounting.i18n import _l
 
 _PERM_BANKING_REPORTS_READ = "banking.reports.read"
@@ -35,7 +36,9 @@ def _get_gl_balances(company_id: str, bank_account_ids: list[str]) -> dict[str, 
 
     account_currencies: dict[str, str | None] = dict(
         database.session.execute(
-            database.select(BankAccount.id, BankAccount.currency).where(BankAccount.id.in_(bank_account_ids))
+            database.select(BankAccount.id, BankAccount.currency).where(
+                BankAccount.id.in_(bank_account_ids), BankAccount.company == company_id
+            )
         ).all()
     )
     entry_currency = case(
@@ -139,7 +142,16 @@ def get_banking_accounts(
         total_items=total,
         items=items,
     )
-    return result.to_dict()
+    response = result.to_dict()
+    response["provenance"] = {
+        "company_id": company_id,
+        "completeness": currency_completeness(
+            items,
+            (("balance", "currency"),),
+            truncated=response["has_next_page"],
+        ),
+    }
+    return response
 
 
 @query_tool(
@@ -221,4 +233,14 @@ def get_banking_transactions(
         total_items=total,
         items=items,
     )
-    return result.to_dict()
+    response = result.to_dict()
+    response["provenance"] = {
+        "company_id": company_id,
+        "filters": {"bank_account_id": bank_account_id, "date_from": date_from, "date_to": date_to},
+        "completeness": currency_completeness(
+            items,
+            (("debit", "currency"), ("credit", "currency")),
+            truncated=response["has_next_page"],
+        ),
+    }
+    return response

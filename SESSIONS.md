@@ -312,8 +312,42 @@ Esta política fue aprobada por la persona responsable durante la investigación
 - Se eliminó la migración del árbol de Git según la decisión Pre-Alpha; la base conserva la tabla y el stamp quedó en el único baseline publicado `20260809_0001`.
 - `verificar_esquema_base_datos(permitir_migrar=False)` informó `current`; Waitress inició con `DATABASE_URL` cargada desde `env` y `/` respondió HTTP 200 en el puerto 8080.
 
+## Canal de cancelación POS (2026-12-27)
+- `cancel_document` acepta `authorization="pos"` para cancelar documentos de
+  ventas POS, siguiendo el alcance explícito usado para el posting de cobros.
+- La autorización exige usuario activo, permiso POS `anular`, acceso a la
+  compañía y vínculo del documento con una factura POS; para pagos se verifica
+  la clave de idempotencia POS de la referencia.
+- El servicio no hace commit. POS coordina pagos, entrega y factura dentro de
+  su transacción; no se alteran autorizaciones generales del core.
+- Pruebas y CI quedan pendientes de ejecución para este cambio.
+
 ## Preparaci?n PR #2830 (2026-12-24)
 - Se conserva CAPITALIZED_INVENTORY_REFERENCE al crear reversas GL para permitir la cancelaci?n de facturas con cargos capitalizados.
 - El hallazgo de fecha de rendici?n ya estaba corregido en HEAD: la fecha persistida coincide con la usada para el diario; la prueba dirigida lo verifica.
 - SonarCloud report? Quality Gate Passed y 8 issues de mantenibilidad abiertos. No se encontr? par?metro ledger_code sin uso en posting_service.py; todos los par?metros de ese nombre se usan en sus funciones.
 - Verificaci?n dirigida: tests/test_cancel_purchase_invoice_own_landed_cost.py y tests/test_petty_cash_expense_draft_2825.py, 11 passed. Flake8, Ruff, pydocstyle, mypy, Black, complexipy y Bandit pasaron.
+
+## Limpieza de deuda de analisis estatico en el core (2026-12-30)
+- `77a9a063`: retirados parámetros muertos en `_consume_outgoing_layers`,
+  `_flush_petty_cash_edit` y `_validate_currency_edit`; retornado único en
+  `_persist_petty_cash_expense` (commit dentro del bloqueo de liquidación);
+  mensaje de tasa en cadena simple. Pruebas focales: 62 caja chica + maestros,
+  19 valuación; gates verdes.
+- Reexports del servicio de cobro unificados: eliminados los shims de
+  reenvío puro de `create_payment`, `submit_payment` y
+  `create_customer_collection` en `bancos/services.py` (nacieron sin
+  llamadores en f1001a60 y se actualizaban a mano en cada feature, riesgo de
+  deriva). `bancos/services.py` los reexporta vía `__getattr__` perezoso
+  (PEP 562) desde `collection_service` como fuente única; la ruta de import
+  documentada se conserva. Verificado: identidad de símbolos, 11 passed en
+  `test_customer_collection_service.py`; black, ruff, flake8, mypy,
+  pydocstyle y complexipy verdes.
+- Deuda de parámetros (>13) cerrada en esta sesión:
+  `bancos/services.py` 561916db reduce caja chica 22/19/18 a 9 mediante
+  `PettyCashExpensePostingData`; `collection_service.py` b1aea66a pasa a
+  `create_customer_collection(CollectionRequest)` (POS adaptado en su
+  repositorio, commit fbfa05d); `mapper.py` y `document_flow/payment.py`
+  7f25fb0f agrupan `_LineFx` y `exchange_difference_account_ids`.
+  Suites: 64 caja chica + 11 cobranzas + 64 motor + 100 anticipos/neteo +
+  16 flujo anticipo cloud, todos verdes; linters y complexipy sin hallazgos.

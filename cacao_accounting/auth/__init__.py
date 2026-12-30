@@ -600,6 +600,13 @@ def mcp_consent():
         current_user.mcp_autoapproval_consent = new_value
         log_consent_change(current_user, previous=previous_value, current=new_value)
         try:
+            if not new_value:
+                from uuid import uuid4
+
+                from cacao_accounting.setup.repository import set_setup_value
+
+                # A later opt-in must not restore any prior delegation.
+                set_setup_value(f"mcp_consent_epoch_{current_user.id}", uuid4().hex)
             database.session.commit()
         except Exception:
             database.session.rollback()

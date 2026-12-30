@@ -23,6 +23,7 @@ from cacao_accounting.reportes.analytics import (
     get_kpi_snapshot,
     get_trend,
 )
+from cacao_accounting.reportes.services import company_primary_currency
 from cacao_accounting.i18n import _, _l
 
 _PERM_ACCOUNTING_REPORTS_READ = "accounting.reports.read"
@@ -60,6 +61,7 @@ def _validate(context: QueryContext, company_id: str) -> None:
 def _envelope(payload: dict[str, Any], company_id: str, **filters: Any) -> dict[str, Any]:
     payload["provenance"] = {
         "company_id": company_id,
+        "currency": payload.get("currency"),
         "filters": {key: value for key, value in filters.items() if value is not None},
         "complete": bool(payload.get("complete", True)),
     }
@@ -161,7 +163,11 @@ def get_trend_tool(*, context: QueryContext, company_id: str, metric: str, date_
     _validate(context, company_id)
     start, end = _date_range(context, date_from, date_to)
     return _envelope(
-        {"items": _json(get_trend(company_id, metric, start, end)), "complete": True},
+        {
+            "items": _json(get_trend(company_id, metric, start, end)),
+            "currency": company_primary_currency(company_id),
+            "complete": True,
+        },
         company_id,
         metric=metric,
         date_from=date_from,
@@ -190,7 +196,11 @@ def get_concentration_tool(
     _validate(context, company_id)
     start, end = _date_range(context, date_from, date_to)
     return _envelope(
-        {"items": _json(get_concentration(company_id, dimension, start, end, limit)), "complete": True},
+        {
+            "items": _json(get_concentration(company_id, dimension, start, end, limit)),
+            "currency": company_primary_currency(company_id),
+            "complete": True,
+        },
         company_id,
         dimension=dimension,
         date_from=date_from,

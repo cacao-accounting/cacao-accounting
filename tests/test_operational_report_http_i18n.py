@@ -33,6 +33,9 @@ def factura_venta(app, entorno_contable):
             docstatus=1,
             document_no=documento,
             customer_name="Cliente de Prueba",
+            transaction_currency="NIO",
+            base_currency="NIO",
+            exchange_rate=Decimal("1"),
             grand_total=Decimal("50"),
             base_grand_total=Decimal("50"),
         )
@@ -53,7 +56,7 @@ def test_la_tabla_operativa_muestra_encabezados_en_espanol(authenticated_client)
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     assert ">Cliente<" in cuerpo
-    assert ">Importe<" in cuerpo
+    assert ">Importe (NIO)<" in cuerpo
     assert "50.00" in cuerpo
     assert "customer_id" not in cuerpo
     assert ">amount<" not in cuerpo
@@ -79,7 +82,7 @@ def test_la_tabla_operativa_muestra_encabezados_en_ingles(app, authenticated_cli
     assert response.status_code == 200
     cuerpo = response.get_data(as_text=True)
     assert ">Customer<" in cuerpo
-    assert ">Amount<" in cuerpo
+    assert ">Amount (NIO)<" in cuerpo
     assert "50.00" in cuerpo
     assert "customer_id" not in cuerpo
     assert ">amount<" not in cuerpo

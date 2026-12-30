@@ -465,12 +465,11 @@ def _require_document_read_access(document_type: str, document_id: str) -> Any:
         abort(404)
     module = _module_for_document_type(normalized_type)
     if module:
+        company = getattr(document, "company", None) or getattr(document, "entity", None)
         if normalized_type in {"purchase_order", "purchase_receipt", "delivery_note"}:
-            exige_acceso_compania_cualquiera(
-                _document_read_access_modules(normalized_type), getattr(document, "company", None), "consultar"
-            )
+            exige_acceso_compania_cualquiera(_document_read_access_modules(normalized_type), company, "consultar")
         else:
-            exige_acceso_compania(module, getattr(document, "company", None), "consultar")
+            exige_acceso_compania(module, company, "consultar")
     return document
 
 

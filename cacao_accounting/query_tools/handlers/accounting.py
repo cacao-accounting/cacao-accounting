@@ -13,6 +13,7 @@ from sqlalchemy import and_, case, func, or_
 from cacao_accounting.database import (
     AccountingPeriod,
     Accounts,
+    Book,
     GLEntry,
     database,
 )
@@ -25,7 +26,7 @@ from cacao_accounting.query_tools.pagination import (
 from cacao_accounting.query_tools.permissions import (
     validate_permission,
 )
-from cacao_accounting.i18n import _l
+from cacao_accounting.i18n import _, _l
 from cacao_accounting.reportes.services import account_classification_filter_values
 
 _PERM_ACCOUNTING_REPORTS_READ = "accounting.reports.read"
@@ -222,6 +223,16 @@ def get_trial_balance(
         company_id=company_id,
     )
 
+    ledger_currency = database.session.execute(
+        database.select(Book.currency).where(
+            Book.id == ledger_id,
+            Book.entity == company_id,
+            Book.status == "activo",
+        )
+    ).scalar_one_or_none()
+    if not ledger_currency:
+        raise ValueError(_("El libro contable requiere una moneda funcional configurada."))
+
     _page, _page_size = paginate(page, page_size)
     from cacao_accounting.cancellation_scope import effective_gl_scope
 
@@ -296,7 +307,17 @@ def get_trial_balance(
         total_items=total,
         items=items,
     )
-    return result.to_dict()
+    response = result.to_dict()
+    response["currency"] = ledger_currency
+    response["provenance"] = {
+        "company_id": company_id,
+        "ledger_id": ledger_id,
+        "currency": ledger_currency,
+        "date_from": date_from,
+        "date_to": date_to,
+        "completeness": {"truncated": response["has_next_page"]},
+    }
+    return response
 
 
 @query_tool(
@@ -337,6 +358,16 @@ def get_general_ledger(
         required_module="accounting",
         company_id=company_id,
     )
+
+    ledger_currency = database.session.execute(
+        database.select(Book.currency).where(
+            Book.id == ledger_id,
+            Book.entity == company_id,
+            Book.status == "activo",
+        )
+    ).scalar_one_or_none()
+    if not ledger_currency:
+        raise ValueError(_("El libro contable requiere una moneda funcional configurada."))
 
     _page, _page_size = paginate(page, page_size)
     from cacao_accounting.cancellation_scope import effective_gl_scope
@@ -394,4 +425,14 @@ def get_general_ledger(
         total_items=total,
         items=items,
     )
-    return result.to_dict()
+    response = result.to_dict()
+    response["currency"] = ledger_currency
+    response["provenance"] = {
+        "company_id": company_id,
+        "ledger_id": ledger_id,
+        "currency": ledger_currency,
+        "date_from": date_from,
+        "date_to": date_to,
+        "completeness": {"truncated": response["has_next_page"]},
+    }
+    return response

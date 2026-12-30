@@ -201,6 +201,21 @@ def _tree_path(ids) -> str:
     return f"/api/document-flow/tree?document_type=payment_entry&document_id={ids['payment']}&direction=upstream"
 
 
+def test_journal_tree_uses_journal_company_and_enforces_access(document_tree_scope_scenario):
+    """A journal's entity grants access only to an accounting reader of that company."""
+    app, ids = document_tree_scope_scenario
+    path = f"/api/document-flow/tree?document_type=journal_entry&document_id={ids['journal']}"
+    assert _authenticated_client(app, ids["sales_cash"]).get(path).status_code == 200
+    assert _authenticated_client(app, ids["cash_only"]).get(path).status_code == 403
+    with app.app_context():
+        access = database.session.execute(
+            database.select(UserCompanyAccess).filter_by(user_id=ids["sales_cash"], company_code="alpha")
+        ).scalar_one()
+        database.session.delete(access)
+        database.session.commit()
+    assert _authenticated_client(app, ids["sales_cash"]).get(path).status_code == 403
+
+
 def test_tree_hides_invoice_nodes_without_module_permission(document_tree_scope_scenario):
     """A cash-only reader does not receive invoice metadata from the tree."""
     app, ids = document_tree_scope_scenario

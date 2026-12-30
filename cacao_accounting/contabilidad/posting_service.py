@@ -44,6 +44,7 @@ from cacao_accounting.database import (
     LandedCostAllocation,
     PartyAccount,
     PaymentEntry,
+    PaymentReference,
     PurchaseInvoice,
     PurchaseInvoiceItem,
     PurchaseReceipt,
@@ -61,6 +62,7 @@ from cacao_accounting.database import (
     Unit,
     Project,
     Entity,
+    User,
     Warehouse,
     database,
 )
@@ -3198,8 +3200,6 @@ def _consume_outgoing_layers(
     line: Any,
     warehouse: str,
     qty_change: Decimal,
-    valuation_rate: Decimal,
-    value_change: Decimal,
 ) -> tuple[Decimal, Decimal, Any, str | None]:
     """Consume capas para una salida y resuelve su costo publicado.
 
@@ -3317,7 +3317,7 @@ def _create_stock_movement(
     consumed_layers = None
     if qty_change < 0 and not _skip_layer_consumption:
         valuation_rate, value_change, consumed_layers, source_layer_id = _consume_outgoing_layers(
-            document, line, warehouse, qty_change, valuation_rate, value_change
+            document, line, warehouse, qty_change
         )
     if qty_change < 0 and consumed_layers is None:
         consumed_layers = getattr(line, "_consumed_layers", None)
@@ -5751,6 +5751,12 @@ def _validate_manual_journal_dimensions(company: str, lines: Sequence[Any]) -> N
         _validate_manual_journal_bank_account(company, bank_account_id)
         _validate_journal_dimension(
             company,
+            getattr(line, "cost_center", None),
+            CostCenter,
+            _("El centro de costo no existe."),
+        )
+        _validate_journal_dimension(
+            company,
             getattr(line, "unit_code", None) or getattr(line, "unit", None),
             Unit,
             _("La unidad no existe o no pertenece a la compañía del comprobante."),
@@ -5773,11 +5779,11 @@ def _validate_manual_journal_bank_account(company: str, bank_account_id: str | N
 
 
 def _validate_journal_dimension(company: str, code: str | None, model: Any, error_message: str) -> None:
-    """Validate a journal's unit or project against the owning company."""
+    """Validate a journal dimension against the owning company."""
     if not code:
         return
-    dimension = database.session.query(model).filter_by(code=code).first()
-    if not dimension or dimension.entity != company:
+    dimension = database.session.query(model).filter_by(code=code, entity=company).first()
+    if not dimension:
         raise PostingError(error_message)
 
 
@@ -6234,20 +6240,89 @@ def cancel_document(
     actor_user_id: str | None = None,
     cancellation_date: Any = None,
     requested_at: Any = None,
+    authorization: str | None = None,
 ) -> list[GLEntry]:
     """Cancela un documento aprobado mediante reversos append-only.
 
     La fecha, periodo y tasas de las contrapartidas se toman de cada asiento
     original. ``reason`` y ``actor_user_id`` permiten registrar la transición
-    de negocio sin alterar el documento ni el ledger histórico.
+    de negocio sin alterar el documento ni el ledger histórico. La autorización
+    ``pos`` permite al servicio POS cancelar facturas, entregas y cobros POS
+    después de validar el permiso explícito ``anular`` y la compañía.
     """
-    return _cancel_document(
-        document,
-        reason=reason,
-        actor_user_id=actor_user_id,
-        cancellation_date=cancellation_date,
-        requested_at=requested_at,
-    )
+    if authorization is None:
+        return _cancel_document(
+            document,
+            reason=reason,
+            actor_user_id=actor_user_id,
+            cancellation_date=cancellation_date,
+            requested_at=requested_at,
+        )
+    if authorization != "pos":
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+
+    _authorize_pos_cancellation(document, actor_user_id)
+    from cacao_accounting.approval_engine import approved_execution
+
+    with approved_execution(document, str(actor_user_id)):
+        return _cancel_document(
+            document,
+            reason=reason,
+            actor_user_id=actor_user_id,
+            cancellation_date=cancellation_date,
+            requested_at=requested_at,
+        )
+
+
+def _authorize_pos_cancellation(document: Any, actor_user_id: str | None) -> None:
+    """Authorize the explicit POS cancellation channel for a POS sale document."""
+    from cacao_accounting.auth.permisos import Permisos
+    from cacao_accounting.database.helpers import obtener_id_modulo_por_nombre
+
+    company = str(getattr(document, "company", None) or "")
+    module_id = obtener_id_modulo_por_nombre("pos")
+    actor = database.session.get(User, actor_user_id) if actor_user_id else None
+    permissions = Permisos(modulo=module_id, usuario=str(actor.id)) if module_id and actor else None
+    if (
+        actor is None
+        or actor.active is not True
+        or permissions is None
+        or not permissions.autorizado
+        or not permissions.anular
+        or not permissions.tiene_acceso_compania(company)
+    ):
+        raise PermissionError(_("No se encuentra autorizado para ejecutar esta acción."))
+    if not _is_pos_cancellation_document(document, company):
+        raise PostingError(_("No se encuentra autorizado para ejecutar esta acción."))
+
+
+def _is_pos_cancellation_document(document: Any, company: str) -> bool:
+    """Confirm the document is an invoice, delivery, or POS-created payment."""
+    if isinstance(document, SalesInvoice):
+        return bool(document.is_pos) and str(document.company or "") == company
+    if isinstance(document, DeliveryNote):
+        invoice_id = database.session.execute(
+            select(SalesInvoice.id).where(
+                SalesInvoice.company == company,
+                SalesInvoice.is_pos.is_(True),
+                SalesInvoice.delivery_note_id == document.id,
+            )
+        ).scalar_one_or_none()
+        return invoice_id is not None
+    if isinstance(document, PaymentEntry):
+        reference_id = database.session.execute(
+            select(PaymentReference.id)
+            .join(SalesInvoice, SalesInvoice.id == PaymentReference.reference_id)
+            .where(
+                PaymentReference.payment_id == document.id,
+                PaymentReference.reference_type == "sales_invoice",
+                SalesInvoice.company == company,
+                SalesInvoice.is_pos.is_(True),
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        return reference_id is not None and str(document.company or "") == company
+    return False
 
 
 def assert_purchase_receipt_cancellation_allowed(document: PurchaseReceipt) -> None:

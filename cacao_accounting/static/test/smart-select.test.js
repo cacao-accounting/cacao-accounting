@@ -428,7 +428,7 @@ describe('smart-select', function () {
     let watchSelectedValue;
     component.$root = {
       classList: { toggle() {} },
-      querySelector: () => hiddenInput,
+      querySelector: (selector) => selector.startsWith('input[type="hidden"]') ? hiddenInput : null,
     };
     component.$watch = (property, callback) => {
       if (property === 'selectedValue') watchSelectedValue = callback;
@@ -492,7 +492,7 @@ describe('smart-select', function () {
     };
     const create = loadSmartSelect();
     const component = create({ doctype: 'party', name: 'party_id', initialValue: 'cust-old' });
-    component.$root = { classList: { toggle() {} }, querySelector: () => hiddenInput };
+    component.$root = { classList: { toggle() {} }, querySelector: (selector) => selector.startsWith('input[type="hidden"]') ? hiddenInput : null };
     component.init();
 
     component.onInput({ target: { value: '' } });
@@ -537,7 +537,7 @@ describe('smart-select', function () {
       },
     });
     const company = create({ doctype: 'company', name: 'company', initialValue: 'cacao' });
-    company.$root = { querySelector: () => companyInput, classList: { toggle() {} } };
+    company.$root = { querySelector: (selector) => selector.startsWith('input[type="hidden"]') ? companyInput : null, classList: { toggle() {} } };
     company.selectedLabel = 'Cacao SA';
     company.search = 'Cacao SA';
     const sequence = create({

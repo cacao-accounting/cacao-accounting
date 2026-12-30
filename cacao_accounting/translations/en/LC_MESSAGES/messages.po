@@ -31788,8 +31788,34 @@ msgstr "The invoice to collect has no customer."
 msgid "Debe indicar la factura a cobrar."
 msgstr "You must specify the invoice to collect."
 
+msgid "La recepción requiere una moneda base explícita."
+msgstr "The receipt requires an explicit base currency."
+
+msgid "La recepción requiere monedas explícitas para calcular el importe base."
+msgstr "The receipt requires explicit currencies to calculate the base amount."
+
+msgid "La recepción requiere un tipo de cambio positivo para calcular el importe base."
+msgstr "The receipt requires a positive exchange rate to calculate the base amount."
+
+
 msgid "La cuenta contable de destino no es válida para la compañía."
 msgstr "The destination accounting account is not valid for the company."
 
 msgid "El medio de pago seleccionado no es válido."
 msgstr "The selected payment method is not valid."
+#: cacao_accounting/contabilidad/templates/contabilidad/journal_nuevo.html
+#: cacao_accounting/contabilidad/templates/contabilidad/recurring_journal_nuevo.html
+msgid "Cada línea requiere cuenta y un importe válido en debe o haber."
+msgstr "Each line requires an account and a valid debit or credit amount."
+
+msgid "No se pudo validar el comprobante. Inténtelo de nuevo."
+msgstr "The journal could not be validated. Please try again."
+
+msgid "No se pudo guardar. Los datos siguen en el formulario; inténtelo de nuevo."
+msgstr "Could not save. Your data remains in the form; please try again."
+
+msgid "No se pudo confirmar el guardado. Consulte el listado antes de volver a intentar; los datos siguen en el formulario."
+msgstr "The save could not be confirmed. Check the list before trying again; your data remains in the form."
+
+msgid "Revise los datos del formulario de la plantilla recurrente."
+msgstr "Review the recurring template form data."

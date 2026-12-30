@@ -237,8 +237,9 @@ class AgingReport:
     """Reporte aging con buckets fijos."""
 
     rows: list[ReportRow]
-    totals: dict[str, Decimal]
+    totals: dict[str, Any]
     columns: list[str] | None = None
+    ledger_currency: str | None = None
 
 
 def _decimal_value(value: Any) -> Decimal:
@@ -249,14 +250,163 @@ def _decimal_value(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
-def _invoice_report_amount(invoice: Any) -> Decimal:
-    """Return the most precise available base amount for an invoice."""
-    amount = invoice.base_grand_total
-    if amount is None:
-        amount = invoice.base_total
-    if amount is None:
-        amount = invoice.grand_total or invoice.total
-    return _decimal_value(amount)
+def _currency_totals(rows: Sequence[ReportRow], fields: Sequence[str]) -> dict[str, Any]:
+    """Return amount totals grouped by each row's explicit currency."""
+    grouped: dict[str, dict[str, Decimal]] = {}
+    unresolved = {field: Decimal("0") for field in fields}
+    for row in rows:
+        currency = row.values.get("currency")
+        target = grouped.setdefault(str(currency), {field: Decimal("0") for field in fields}) if currency else None
+        for field in fields:
+            amount = _decimal_value(row.values.get(field))
+            if target is None:
+                unresolved[field] += amount
+            else:
+                target[field] += amount
+    result: dict[str, Any] = {"by_currency": grouped}
+    if any(unresolved.values()):
+        result["unresolved_currency"] = unresolved
+    known_currencies = {str(row.values["currency"]) for row in rows if row.values.get("currency")}
+    if len(known_currencies) == 1 and not any(unresolved.values()):
+        result.update(grouped[next(iter(known_currencies))])
+    elif not rows:
+        result.update({field: Decimal("0") for field in fields})
+    return result
+
+
+def _single_row_currency(rows: Sequence[ReportRow]) -> str | None:
+    """Return a report currency only when every monetary row agrees on one code."""
+    currencies = {str(row.values["currency"]) for row in rows if row.values.get("currency")}
+    unresolved = any(row.values.get("currency") is None for row in rows)
+    return next(iter(currencies)) if len(currencies) == 1 and not unresolved else None
+
+
+def company_primary_currency(company: str) -> str:
+    """Return the configured functional currency for an operational report."""
+    currency = database.session.execute(select(Entity.currency).where(Entity.code == company)).scalar_one_or_none()
+    if not currency:
+        raise ValueError(_("La compañía requiere una moneda funcional configurada."))
+    return str(currency)
+
+
+def company_primary_ledger_currency(company: str) -> str:
+    """Return the currency in which the primary book stores its GL amounts."""
+    ledger_id = primary_ledger_id(company)
+    ledger_currency = database.session.execute(select(Book.currency).where(Book.id == ledger_id)).scalar_one_or_none()
+    return str(ledger_currency) if ledger_currency else company_primary_currency(company)
+
+
+def _invoice_item_amount_source(item: Any, invoice: Any) -> tuple[Decimal, str | None]:
+    """Resolve a line amount and the currency explicitly attached to that amount."""
+    base_amount = getattr(item, "base_amount", None)
+    base_currency = getattr(invoice, "base_currency", None)
+    if base_amount is not None and base_currency:
+        return _decimal_value(base_amount), str(base_currency)
+
+    transaction_amount = getattr(item, "amount", None)
+    if transaction_amount is None:
+        if base_amount is not None:
+            raise ValueError(_("El comprobante requiere moneda base para convertir sus líneas."))
+        return Decimal("0"), None
+
+    transaction_currency = getattr(invoice, "transaction_currency", None)
+    if not transaction_currency:
+        raise ValueError(_("La factura requiere una moneda transaccional explícita."))
+    return _decimal_value(transaction_amount), str(transaction_currency)
+
+
+def _apply_invoice_exchange_rate(
+    amount: Decimal, source_currency: str, invoice: Any, target_currency: str
+) -> tuple[Decimal, str]:
+    """Use the exchange rate persisted on the invoice when converting a transaction amount."""
+    transaction_currency = getattr(invoice, "transaction_currency", None)
+    base_currency = getattr(invoice, "base_currency", None)
+    exchange_rate = getattr(invoice, "exchange_rate", None)
+    if not transaction_currency or not base_currency or exchange_rate is None:
+        return amount, source_currency
+    is_transaction_to_base = source_currency == transaction_currency
+    is_base_to_transaction = source_currency == base_currency and target_currency == transaction_currency
+    if not is_transaction_to_base and not is_base_to_transaction:
+        return amount, source_currency
+    rate = _decimal_value(exchange_rate)
+    if rate <= 0:
+        raise ValueError(_("El tipo de cambio debe ser positivo."))
+    if is_transaction_to_base:
+        return amount * rate, str(base_currency)
+    return amount / rate, str(transaction_currency)
+
+
+def _convert_report_amount(amount: Decimal, source: str, target: str, base: str | None, posting_date: Any) -> Decimal:
+    """Convert a report amount with registered historical rates or fail explicitly."""
+    from cacao_accounting.document_flow.currency_resolver import (
+        CurrencyResolverError,
+        MissingConversionRateError,
+        convert_currency_amount,
+        convert_currency_amount_via_base,
+    )
+
+    if not posting_date:
+        raise ValueError(_("La fecha de contabilización es inválida."))
+    try:
+        return convert_currency_amount(amount, source, target, posting_date)
+    except MissingConversionRateError as direct_error:
+        if not base:
+            raise ValueError(str(direct_error)) from direct_error
+        try:
+            return convert_currency_amount_via_base(amount, source, target, base, posting_date)
+        except CurrencyResolverError as base_error:
+            raise ValueError(str(base_error)) from base_error
+
+
+def invoice_item_amount_in_currency(item: Any, invoice: Any, target_currency: str) -> Decimal:
+    """Return an invoice item amount in one explicit currency using its historical rate."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    amount, source_currency = _invoice_item_amount_source(item, invoice)
+    if source_currency is not None and source_currency != target_currency:
+        amount, source_currency = _apply_invoice_exchange_rate(amount, source_currency, invoice, target_currency)
+        if source_currency != target_currency:
+            amount = _convert_report_amount(
+                amount,
+                source_currency,
+                target_currency,
+                getattr(invoice, "base_currency", None),
+                getattr(invoice, "posting_date", None),
+            )
+    return quantize_currency_amount(amount, target_currency)
+
+
+def invoice_amount_in_currency(invoice: Any, target_currency: str) -> Decimal:
+    """Return an invoice total in one explicit currency using its historical rate."""
+    from cacao_accounting.currency_precision import quantize_currency_amount
+
+    base_amount = getattr(invoice, "base_grand_total", None)
+    if base_amount is None:
+        base_amount = getattr(invoice, "base_total", None)
+    if base_amount is not None:
+        amount = _decimal_value(base_amount)
+        source_currency = getattr(invoice, "base_currency", None)
+        if not source_currency:
+            raise ValueError(_("La factura requiere moneda base para interpretar su total base."))
+        source_currency = str(source_currency)
+    else:
+        amount = _decimal_value(getattr(invoice, "grand_total", None) or getattr(invoice, "total", None))
+        source_currency = getattr(invoice, "transaction_currency", None)
+        if not source_currency:
+            raise ValueError(_("La factura requiere una moneda transaccional explÃ­cita."))
+        source_currency = str(source_currency)
+
+    if source_currency != target_currency:
+        amount, source_currency = _apply_invoice_exchange_rate(amount, source_currency, invoice, target_currency)
+        if source_currency != target_currency:
+            amount = _convert_report_amount(
+                amount,
+                source_currency,
+                target_currency,
+                getattr(invoice, "base_currency", None),
+                getattr(invoice, "posting_date", None),
+            )
+    return quantize_currency_amount(amount, target_currency)
 
 
 _CLASSIFICATION_ALIASES = {
@@ -743,13 +893,30 @@ def _payment_subledger_row(
     return row, original, paid, outstanding
 
 
-def _subledger_totals(rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]]) -> dict[str, Decimal]:
-    """Sum the signed amounts across invoices and payments."""
-    return {
-        "original_amount": sum((amounts[1] for amounts in rows), Decimal("0")),
-        "paid_amount": sum((amounts[2] for amounts in rows), Decimal("0")),
-        "outstanding_amount": sum((amounts[3] for amounts in rows), Decimal("0")),
-    }
+def _subledger_totals(rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]]) -> dict[str, Any]:
+    """Aggregate signed subledger values without adding unlike currencies."""
+    report_rows = [row for row, _original, _paid, _outstanding in rows]
+    grouped: dict[str, dict[str, Decimal]] = {}
+    unresolved = {field: Decimal("0") for field in ("original_amount", "paid_amount", "outstanding_amount")}
+    for row, original, paid, outstanding in rows:
+        currency = row.values.get("currency")
+        amounts = {"original_amount": original, "paid_amount": paid, "outstanding_amount": outstanding}
+        if not currency:
+            for field, amount in amounts.items():
+                unresolved[field] += amount
+            continue
+        target = grouped.setdefault(str(currency), {field: Decimal("0") for field in amounts})
+        for field, amount in amounts.items():
+            target[field] += amount
+    totals: dict[str, Any] = {"by_currency": grouped}
+    if any(unresolved.values()):
+        totals["unresolved_currency"] = unresolved
+    currency = _single_row_currency(report_rows)
+    if currency:
+        totals.update(grouped[currency])
+    elif not rows:
+        totals.update(unresolved)
+    return totals
 
 
 def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
@@ -784,6 +951,7 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
             "transaction_currency",
             "currency",
         ],
+        ledger_currency=_single_row_currency([row for row, _original, _paid, _outstanding in amounts]),
     )
 
 
@@ -1041,12 +1209,16 @@ def _reconcile_grni_row(context: _ReconciliationContext) -> ReportRow:
     defaults = context.defaults
     as_of_date = context.as_of_date
     bridge_account = str(defaults.bridge_account_id) if defaults and defaults.bridge_account_id else None
-    pending_receipts = get_purchase_reconciliation_pending(company=filters.company, as_of_date=as_of_date)
-    pending_grni = sum((pending.pending_amount for pending in pending_receipts), Decimal("0"))
+    pending_receipts = get_purchase_reconciliation_pending(
+        company=filters.company, as_of_date=as_of_date, include_base_amounts=True
+    )
+    pending_grni = Decimal("0")
+    for pending in pending_receipts:
+        pending_grni += context.convert(cast(Decimal, pending.pending_base_amount), cast(str, pending.base_currency))
     return _reconciliation_row(
         "GRNI/AP 3-way",
         [bridge_account] if bridge_account else [],
-        context.convert(-pending_grni, context.company_currency),
+        -pending_grni,
         _reconciliation_gl_amount(
             filters.company,
             context.ledger.id,
@@ -1318,6 +1490,58 @@ def get_reconciliation_matrix(filters: ReconciliationFilters) -> PaginatedReport
     )
 
 
+def _aging_report_row(
+    row: ReportRow,
+    party_terms: dict[str, int],
+    as_of_date: date,
+) -> ReportRow | None:
+    """Add due date and bucket fields to one nonzero subledger balance."""
+    outstanding = _decimal_value(row.values["outstanding_amount"])
+    if outstanding == 0:
+        return None
+    party_id = row.values.get("party_reference_id") or row.values["party_id"]
+    posting_date = row.values["posting_date"]
+    due_date = posting_date if outstanding < 0 else posting_date + timedelta(days=party_terms.get(party_id or "", 0))
+    days = (as_of_date - due_date).days
+    bucket = "over_90" if days > 90 else "61_90" if days > 60 else "31_60" if days > 30 else "0_30"
+    values = dict(row.values)
+    values.update({"due_date": due_date, "days": days, "bucket": bucket})
+    return ReportRow(values=values, source_id=row.source_id)
+
+
+def _aging_report_totals(rows: list[ReportRow]) -> tuple[dict[str, Any], str | None]:
+    """Aggregate aging buckets by currency and expose a scalar only when safe."""
+    bucket_names = ("0_30", "31_60", "61_90", "over_90")
+    bucket_totals_by_currency: dict[str, dict[str, Decimal]] = {}
+    unresolved_totals = {key: Decimal("0") for key in bucket_names}
+    unresolved_count = 0
+    for row in rows:
+        currency = row.values.get("currency")
+        totals = (
+            bucket_totals_by_currency.setdefault(str(currency), {key: Decimal("0") for key in bucket_names})
+            if currency
+            else unresolved_totals
+        )
+        amount = _decimal_value(row.values["outstanding_amount"])
+        if not currency and amount:
+            unresolved_count += 1
+        totals[str(row.values["bucket"])] += amount
+    for totals in bucket_totals_by_currency.values():
+        totals["total"] = sum((totals[key] for key in bucket_names), Decimal("0"))
+    unresolved_totals["total"] = sum((unresolved_totals[key] for key in bucket_names), Decimal("0"))
+
+    currency = _single_row_currency(rows)
+    report_totals: dict[str, Any] = {"by_currency": bucket_totals_by_currency}
+    if unresolved_count:
+        # Nonzero documents can cancel within a bucket without resolving their currency.
+        report_totals["unresolved_currency"] = {**unresolved_totals, "document_count": unresolved_count}
+    if currency:
+        report_totals.update(bucket_totals_by_currency[currency])
+    elif not rows:
+        report_totals.update(unresolved_totals)
+    return report_totals, currency
+
+
 def get_aging_report(filters: AgingFilters) -> AgingReport:
     """Devuelve aging AR/AP con buckets fijos."""
     party_terms = _load_party_payment_terms(filters.company)
@@ -1330,38 +1554,14 @@ def get_aging_report(filters: AgingFilters) -> AgingReport:
             include_returns=filters.include_returns,
         )
     )
-    bucket_totals = {
-        "0_30": Decimal("0"),
-        "31_60": Decimal("0"),
-        "61_90": Decimal("0"),
-        "over_90": Decimal("0"),
-    }
     rows: list[ReportRow] = []
     for row in subledger.rows:
-        outstanding = _decimal_value(row.values["outstanding_amount"])
-        if outstanding == 0:
-            continue
-        party_id = row.values.get("party_reference_id") or row.values["party_id"]
-        posting_date = row.values["posting_date"]
-        is_credit = outstanding < 0
-        due_date = posting_date if is_credit else posting_date + timedelta(days=party_terms.get(party_id or "", 0))
-        days = (filters.as_of_date - due_date).days
-        bucket = "0_30"
-        if days > 90:
-            bucket = "over_90"
-        elif days > 60:
-            bucket = "61_90"
-        elif days > 30:
-            bucket = "31_60"
-        bucket_totals[bucket] += outstanding
-        values = dict(row.values)
-        values["due_date"] = due_date
-        values["days"] = days
-        values["bucket"] = bucket
-        rows.append(ReportRow(values=values, source_id=row.source_id))
-    bucket_totals["total"] = sum(bucket_totals.values(), Decimal("0"))
-    columns = [key for key in rows[0].values if key not in {"document_id"} and not key.startswith("__")] if rows else []
-    return AgingReport(rows=rows, totals=bucket_totals, columns=columns)
+        aged_row = _aging_report_row(row, party_terms, filters.as_of_date)
+        if aged_row is not None:
+            rows.append(aged_row)
+    report_totals, ledger_currency = _aging_report_totals(rows)
+    columns = [key for key in rows[0].values if key != "document_id" and not key.startswith("__")] if rows else []
+    return AgingReport(rows=rows, totals=report_totals, columns=columns, ledger_currency=ledger_currency)
 
 
 def _compute_maturity_bucket(days: int) -> str:
@@ -1423,6 +1623,74 @@ def _load_party_payment_terms(company: str) -> dict[str, int]:
     return terms_by_party
 
 
+def _maturity_report_row(
+    document: Any,
+    party_type: str,
+    party_id: str | None,
+    party_terms: dict[str, int],
+    party_labels: dict[str, tuple[str, str]],
+    as_of_date: date,
+    cutoff: date,
+) -> ReportRow | None:
+    """Build one maturity row with transaction and base currency provenance."""
+    outstanding_original = compute_outstanding_amount(document, as_of_date=as_of_date)
+    sign = _document_sign(document)
+    outstanding = sign * outstanding_original * _document_base_factor(document)
+    if outstanding <= 0 or not document.posting_date:
+        return None
+    due_date = document.posting_date + timedelta(days=party_terms.get(party_id or "", 0))
+    if due_date > cutoff:
+        return None
+    document_label = document.document_no or "—"
+    party_label = party_labels.get(str(party_id), ("—", "—"))[1] if party_id else "—"
+    return ReportRow(
+        values={
+            "document_type": "sales_invoice" if party_type == "customer" else "purchase_invoice",
+            "document_id": document_label,
+            "document_no": document_label,
+            "party_type": party_type,
+            "party_id": party_label,
+            "posting_date": document.posting_date,
+            "due_date": due_date,
+            "days_to_due": (due_date - as_of_date).days,
+            "bucket": _compute_maturity_bucket((due_date - as_of_date).days),
+            "outstanding_amount": outstanding,
+            "transaction_outstanding_amount": sign * outstanding_original,
+            "transaction_currency": document.transaction_currency,
+            "currency": document.base_currency or document.transaction_currency,
+            "__voucher_id": str(document.id),
+        }
+    )
+
+
+def _maturity_totals(rows: list[ReportRow]) -> tuple[dict[str, Any], str | None]:
+    """Aggregate AR, AP and net maturity amounts independently by currency."""
+    summary_fields = ("receivable_outstanding", "payable_outstanding", "net_outstanding")
+    totals_by_currency: dict[str, dict[str, Decimal]] = {}
+    unresolved = {field: Decimal("0") for field in summary_fields}
+    for row in rows:
+        currency = row.values.get("currency")
+        totals = (
+            totals_by_currency.setdefault(str(currency), {field: Decimal("0") for field in summary_fields})
+            if currency
+            else unresolved
+        )
+        field = "receivable_outstanding" if row.values["party_type"] == "customer" else "payable_outstanding"
+        totals[field] += _decimal_value(row.values["outstanding_amount"])
+    for totals in (*totals_by_currency.values(), unresolved):
+        totals["net_outstanding"] = totals["receivable_outstanding"] - totals["payable_outstanding"]
+
+    currency = _single_row_currency(rows)
+    summary: dict[str, Any] = {"by_currency": totals_by_currency}
+    if any(unresolved.values()):
+        summary["unresolved_currency"] = unresolved
+    if currency:
+        summary.update(totals_by_currency[currency])
+    elif not rows:
+        summary.update(unresolved)
+    return summary, currency
+
+
 def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
     """Calcula vencimientos de cartera usando términos de pago por tercero."""
     if filters.horizon_days < 0 or filters.horizon_days > 3650:
@@ -1434,44 +1702,26 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
     party_labels = _party_labels_by_ids({str(party_id) for _doc, _kind, party_id in documents if party_id})
     rows: list[ReportRow] = []
     for document, party_type, party_id in documents:
-        outstanding_original_currency = compute_outstanding_amount(document, as_of_date=filters.as_of_date)
-        outstanding = _document_sign(document) * outstanding_original_currency * _document_base_factor(document)
-        if outstanding <= 0 or not document.posting_date:
-            continue
-        due_date = document.posting_date + timedelta(days=party_terms.get(party_id or "", 0))
-        if due_date > cutoff:
-            continue
-        days = (due_date - filters.as_of_date).days
-        bucket = _compute_maturity_bucket(days)
-        document_label = document.document_no or "—"
-        party_label = party_labels.get(str(party_id), ("—", "—"))[1] if party_id else "—"
-        rows.append(
-            ReportRow(
-                values={
-                    "document_type": "sales_invoice" if party_type == "customer" else "purchase_invoice",
-                    "document_id": document_label,
-                    "document_no": document_label,
-                    "party_type": party_type,
-                    "party_id": party_label,
-                    "posting_date": document.posting_date,
-                    "due_date": due_date,
-                    "days_to_due": days,
-                    "bucket": bucket,
-                    "outstanding_amount": outstanding,
-                    "transaction_currency": document.transaction_currency,
-                    "currency": document.base_currency or document.transaction_currency,
-                    "__voucher_id": str(document.id),
-                }
-            )
+        maturity_row = _maturity_report_row(
+            document,
+            party_type,
+            party_id,
+            party_terms,
+            party_labels,
+            filters.as_of_date,
+            cutoff,
         )
+        if maturity_row is not None:
+            rows.append(maturity_row)
     rows.sort(key=lambda row: (row.values["due_date"], str(row.values["document_no"])))
     page = max(filters.page, 1)
     size = max(filters.page_size, 1)
     total = len(rows)
     page_rows = rows[(page - 1) * size : page * size]
+    summary, currency = _maturity_totals(rows)
     return PaginatedReport(
         rows=page_rows,
-        totals={"outstanding_amount": sum((_decimal_value(row.values["outstanding_amount"]) for row in rows), Decimal("0"))},
+        totals=summary,
         columns=[
             "document_type",
             "document_no",
@@ -1482,12 +1732,14 @@ def get_maturity_schedule(filters: MaturityFilters) -> PaginatedReport:
             "days_to_due",
             "bucket",
             "outstanding_amount",
+            "transaction_outstanding_amount",
             "transaction_currency",
             "currency",
         ],
         total_rows=total,
         page=page,
         page_size=size,
+        ledger_currency=currency,
     )
 
 
@@ -1662,6 +1914,7 @@ def get_kardex(filters: KardexFilters) -> PaginatedReport:
             "value_change",
             "stock_value",
         ],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -1711,6 +1964,7 @@ def get_inventory_existence(filters: KardexFilters) -> PaginatedReport:
             "stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0")),
         },
         columns=["item_code", "item_name", "warehouse", "balance_qty", "valuation_rate", "stock_value"],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -1738,6 +1992,7 @@ def get_negative_stock(filters: OperationalReportFilters) -> PaginatedReport:
         rows=rows,
         totals={"shortage_qty": sum((row.values["shortage_qty"] for row in rows), Decimal("0"))},
         columns=["item_code", "warehouse", "actual_qty", "shortage_qty", "valuation_rate", "stock_value"],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -1777,6 +2032,7 @@ def get_reorder_alerts(filters: OperationalReportFilters) -> PaginatedReport:
         rows=rows,
         totals={"shortage_qty": sum((row.values["shortage_qty"] for row in rows), Decimal("0"))},
         columns=["item_code", "item_name", "warehouse", "actual_qty", "min_stock_qty", "shortage_qty", "stock_value"],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -1946,6 +2202,7 @@ def get_slow_moving_items(
         rows=rows,
         totals={"stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0"))},
         columns=["item_code", "warehouse", "actual_qty", "stock_value", "last_outgoing_date", "inactive_days"],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -2079,6 +2336,59 @@ def _bank_diagnostic_row(
             "status": status,
         }
     )
+
+
+def _bank_reference_currency(reference_type: str | None, reference_id: str | None, company: str | None) -> str | None:
+    """Resolve the currency of a diagnostic bank reference from its source record."""
+    if not reference_type or not reference_id:
+        return None
+    if reference_type == "bank_transaction":
+        query = (
+            select(BankAccount.currency)
+            .join(BankTransaction, BankTransaction.bank_account_id == BankAccount.id)
+            .where(BankTransaction.id == reference_id)
+        )
+        if company:
+            query = query.where(BankAccount.company == company)
+        return database.session.execute(query).scalar_one_or_none()
+    if reference_type == "payment_entry":
+        payment = database.session.get(PaymentEntry, reference_id)
+        if payment is None or (company and payment.company != company):
+            return None
+        if payment.bank_account_id:
+            currency = database.session.execute(
+                select(BankAccount.currency).where(
+                    BankAccount.id == payment.bank_account_id,
+                    BankAccount.company == payment.company,
+                )
+            ).scalar_one_or_none()
+            if currency:
+                return str(currency)
+        return str(payment.currency) if payment.currency else None
+    return None
+
+
+def _reconciliation_item_currency(item: ReconciliationItem, company: str | None = None) -> str | None:
+    """Resolve an allocation currency without inventing one for legacy rows."""
+    if item.currency:
+        return str(item.currency)
+    company = item.company or company
+    if item.bank_account_id:
+        query = select(BankAccount.currency).where(BankAccount.id == item.bank_account_id)
+        if company:
+            query = query.where(BankAccount.company == company)
+        currency = database.session.execute(query).scalar_one_or_none()
+        if currency:
+            return str(currency)
+    for reference_type, reference_id in (
+        (item.source_type, item.source_id),
+        (item.target_type, item.target_id),
+        (item.reference_type, item.reference_id),
+    ):
+        currency = _bank_reference_currency(reference_type, reference_id, company)
+        if currency:
+            return currency
+    return None
 
 
 def _transaction_bank_diagnostics(company: str, as_of_date: date | None) -> tuple[list[ReportRow], set[str]]:
@@ -2274,6 +2584,7 @@ def _reconciliation_report_rows(query: Any, cancel_dates: dict[str, date], as_of
                     "target_type": item.target_type,
                     "target_id": item.target_id,
                     "amount": _decimal_value(item.allocated_amount or item.amount),
+                    "currency": _reconciliation_item_currency(item, reconciliation.company),
                     "status": status,
                 }
             )
@@ -2391,7 +2702,6 @@ def get_reconciliation_report(
 
     rows = _reconciliation_report_rows(query, _reconciliation_cancel_dates(as_of_date), as_of_date)
 
-    bank_total = sum((_decimal_value(row.values["amount"]) for row in rows), Decimal("0"))
     purchase_pending = (
         get_purchase_reconciliation_pending(company=company, as_of_date=as_of_date) if include_purchase_pending else []
     )
@@ -2407,20 +2717,44 @@ def get_reconciliation_report(
                     "target_type": None,
                     "target_id": None,
                     "amount": pending.pending_amount,
+                    "currency": pending.transaction_currency,
                     "status": pending.status,
                 }
             )
         )
     orphan_rows = _bank_orphan_diagnostics(company, as_of_date)
+    for row in orphan_rows:
+        row.values["currency"] = _bank_reference_currency(
+            str(row.values.get("source_type") or ""),
+            str(row.values.get("source_id") or "") or None,
+            company,
+        ) or _bank_reference_currency(
+            str(row.values.get("target_type") or ""),
+            str(row.values.get("target_id") or "") or None,
+            company,
+        )
     rows.extend(orphan_rows)
     _attach_reconciliation_references(rows)
+    bank_rows = [row for row in rows if row.values.get("recon_type") == "bank"]
+    pending_rows = [row for row in rows if row.values.get("recon_type") == "purchase_reconciliation"]
+    bank_totals = _currency_totals(bank_rows, ("amount",))
+    pending_totals = _currency_totals(pending_rows, ("amount",))
+    totals: dict[str, Any] = {
+        "bank_reconciled_amount_by_currency": bank_totals["by_currency"],
+        "purchase_pending_amount_by_currency": pending_totals["by_currency"],
+        "bank_orphan_count": Decimal(len(orphan_rows)),
+    }
+    if "amount" in bank_totals:
+        totals["bank_reconciled_amount"] = bank_totals["amount"]
+    if "amount" in pending_totals:
+        totals["purchase_pending_amount"] = pending_totals["amount"]
+    if "unresolved_currency" in bank_totals:
+        totals["bank_reconciled_amount_unresolved_currency"] = bank_totals["unresolved_currency"]["amount"]
+    if "unresolved_currency" in pending_totals:
+        totals["purchase_pending_amount_unresolved_currency"] = pending_totals["unresolved_currency"]["amount"]
     return PaginatedReport(
         rows=rows,
-        totals={
-            "bank_reconciled_amount": bank_total,
-            "purchase_pending_amount": sum((row.pending_amount for row in purchase_pending), Decimal("0")),
-            "bank_orphan_count": Decimal(len(orphan_rows)),
-        },
+        totals=totals,
         columns=[
             "recon_date",
             "recon_type",
@@ -2429,8 +2763,10 @@ def get_reconciliation_report(
             "target_type",
             "target_reference",
             "amount",
+            "currency",
             "status",
         ],
+        ledger_currency=_single_row_currency(rows),
     )
 
 
@@ -2633,7 +2969,7 @@ def _compute_running_balance(
     if isinstance(opening_balance, dict):
         balances = {currency: _decimal_value(value) for currency, value in opening_balance.items()}
         for row in rows:
-            currency = str(row.values.get("currency") or "")
+            currency = str(row.values.get("currency") or "unresolved_currency")
             balances[currency] = (
                 balances.get(currency, Decimal("0"))
                 + _decimal_value(row.values["incoming_amount"])
@@ -2669,16 +3005,14 @@ def _bank_movement_rows(
 
 def _multicurrency_bank_totals(rows: list[ReportRow], fields: tuple[str, ...]) -> dict[str, dict[str, Decimal]] | None:
     """Acumula totales por moneda cuando el reporte mezcla varias; si no, None."""
-    currencies: set[str] = {str(row.values.get("currency")) for row in rows if row.values.get("currency") is not None}
-    if len(currencies) <= 1:
+    currencies = {str(row.values.get("currency")) if row.values.get("currency") else "unresolved_currency" for row in rows}
+    if not currencies or (len(currencies) == 1 and "unresolved_currency" not in currencies):
         return None
     totals = {field: {currency: Decimal("0") for currency in currencies} for field in fields}
     for row in rows:
-        currency = row.values.get("currency")
-        if not currency:
-            continue
+        currency = str(row.values.get("currency")) if row.values.get("currency") else "unresolved_currency"
         for field in fields:
-            totals[field][str(currency)] += _decimal_value(row.values.get(field))
+            totals[field][currency] += _decimal_value(row.values.get(field))
     return totals
 
 
@@ -2779,6 +3113,7 @@ def get_bank_movement_detail(filters: BankingFilters) -> PaginatedReport:
             "remarks",
         ],
         total_rows=len(rows),
+        ledger_currency=_single_row_currency(rows),
     )
 
 
@@ -2805,13 +3140,11 @@ def get_unreconciled_bank_transactions(filters: BankingFilters) -> PaginatedRepo
             query.order_by(BankTransaction.posting_date.asc(), BankTransaction.created.asc())
         ).scalars()
     ]
+    totals = _currency_totals(rows, ("incoming_amount", "outgoing_amount"))
+    totals["transaction_count"] = Decimal(len(rows))
     return PaginatedReport(
         rows=rows,
-        totals={
-            "incoming_amount": sum((_decimal_value(row.values["incoming_amount"]) for row in rows), Decimal("0")),
-            "outgoing_amount": sum((_decimal_value(row.values["outgoing_amount"]) for row in rows), Decimal("0")),
-            "transaction_count": Decimal(len(rows)),
-        },
+        totals=totals,
         columns=[
             "posting_date",
             "document_no",
@@ -2822,6 +3155,36 @@ def get_unreconciled_bank_transactions(filters: BankingFilters) -> PaginatedRepo
             "status",
             "remarks",
         ],
+        ledger_currency=_single_row_currency(rows),
+    )
+
+
+def _withholding_lines(lines_json: str | None) -> list[dict[str, Any]]:
+    """Decode valid withholding line objects from one certificate snapshot."""
+    try:
+        lines = json.loads(lines_json or "[]")
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(lines, list):
+        return []
+    return [line for line in lines if isinstance(line, dict)]
+
+
+def _withholding_report_row(certificate: Any, line: dict[str, Any], payment: Any, supplier: Any) -> ReportRow:
+    """Build one withholding line with its certificate currency attached."""
+    return ReportRow(
+        {
+            "posting_date": certificate.posting_date,
+            "certificate_no": certificate.certificate_no,
+            "payment_no": getattr(payment, "document_no", "") or "—",
+            "supplier_name": certificate.supplier_name,
+            "supplier_tax_id": getattr(supplier, "tax_id", "") or "",
+            "concept": line.get("concept", ""),
+            "base_amount": _decimal_value(line.get("base_amount")),
+            "rate": _decimal_value(line.get("rate")),
+            "withheld_amount": _decimal_value(line.get("amount")),
+            "currency": certificate.currency,
+        }
     )
 
 
@@ -2853,48 +3216,32 @@ def get_monthly_withholding_report(company: str, year: int, month: int) -> Pagin
     )
     rows: list[ReportRow] = []
     withheld_by_currency: dict[str, Decimal] = {}
+    withheld_unresolved_currency = Decimal("0")
     line_count = 0
     for certificate in certificates:
-        try:
-            lines = json.loads(certificate.lines_json or "[]")
-        except (TypeError, ValueError):
-            lines = []
-        if not isinstance(lines, list):
-            lines = []
         payment = database.session.get(PaymentEntry, certificate.payment_id)
         supplier = database.session.get(Party, certificate.supplier_id)
-        for line in lines:
-            if not isinstance(line, dict):
-                continue
+        for line in _withholding_lines(certificate.lines_json):
             amount = _decimal_value(line.get("amount"))
-            currency_code = certificate.currency or ""
-            withheld_by_currency[currency_code] = withheld_by_currency.get(currency_code, Decimal("0")) + amount
+            currency_code = certificate.currency
+            if currency_code:
+                withheld_by_currency[currency_code] = withheld_by_currency.get(currency_code, Decimal("0")) + amount
+            else:
+                withheld_unresolved_currency += amount
             line_count += 1
-            rows.append(
-                ReportRow(
-                    {
-                        "posting_date": certificate.posting_date,
-                        "certificate_no": certificate.certificate_no,
-                        "payment_no": getattr(payment, "document_no", "") or "—",
-                        "supplier_name": certificate.supplier_name,
-                        "supplier_tax_id": getattr(supplier, "tax_id", "") or "",
-                        "concept": line.get("concept", ""),
-                        "base_amount": _decimal_value(line.get("base_amount")),
-                        "rate": _decimal_value(line.get("rate")),
-                        "withheld_amount": amount,
-                        "currency": certificate.currency or "",
-                    }
-                )
-            )
+            rows.append(_withholding_report_row(certificate, line, payment, supplier))
+    totals: dict[str, Any] = {
+        # #1636: no se suman monedas distintas; el formateador del reporte
+        # presenta cada codigo con su importe.
+        "withheld_amount": withheld_by_currency,
+        "certificate_count": Decimal(len(certificates)),
+        "line_count": Decimal(line_count),
+    }
+    if withheld_unresolved_currency:
+        totals["withheld_amount_unresolved_currency"] = withheld_unresolved_currency
     return PaginatedReport(
         rows=rows,
-        totals={
-            # #1636: no se suman monedas distintas; el formateador del reporte
-            # presenta cada codigo con su importe.
-            "withheld_amount": withheld_by_currency,
-            "certificate_count": Decimal(len(certificates)),
-            "line_count": Decimal(line_count),
-        },
+        totals=totals,
         columns=[
             "posting_date",
             "certificate_no",
@@ -2910,6 +3257,7 @@ def get_monthly_withholding_report(company: str, year: int, month: int) -> Pagin
         total_rows=len(rows),
         page=1,
         page_size=max(len(rows), 1),
+        ledger_currency=_single_row_currency(rows),
     )
 
 
@@ -4506,6 +4854,7 @@ def get_balance_sheet_report(filters: FinancialReportFilters) -> PaginatedReport
 
 def get_purchases_by_supplier(filters: OperationalReportFilters) -> PaginatedReport:
     """Compras agregadas por proveedor."""
+    primary_currency = company_primary_currency(filters.company)
     query = select(PurchaseInvoice).filter_by(company=filters.company, docstatus=1)
     if filters.party_id:
         query = query.filter_by(supplier_id=filters.party_id)
@@ -4516,22 +4865,24 @@ def get_purchases_by_supplier(filters: OperationalReportFilters) -> PaginatedRep
     totals: dict[str, Decimal] = {}
     for invoice in database.session.execute(query).scalars():
         supplier_id = invoice.supplier_id or ""
-        amount = _invoice_report_amount(invoice)
+        amount = invoice_amount_in_currency(invoice, primary_currency)
         totals[supplier_id] = totals.get(supplier_id, Decimal("0")) + (-amount if invoice.is_return else amount)
     party_labels = _party_labels_by_ids(set(totals))
     rows = [
-        ReportRow({"supplier_id": party_labels.get(supplier_id, ("", "—"))[1], "amount": amount})
+        ReportRow({"supplier_id": party_labels.get(supplier_id, ("", "—"))[1], "amount": amount, "currency": primary_currency})
         for supplier_id, amount in sorted(totals.items(), key=lambda item: party_labels.get(item[0], ("", "—"))[1])
     ]
     return PaginatedReport(
         rows=rows,
         totals={"amount": sum(totals.values(), Decimal("0"))},
-        columns=["supplier_id", "amount"],
+        columns=["supplier_id", "amount", "currency"],
+        ledger_currency=primary_currency,
     )
 
 
 def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     """Compras agregadas por item."""
+    primary_currency = company_primary_currency(filters.company)
     query = (
         select(PurchaseInvoice, PurchaseInvoiceItem)
         .join(PurchaseInvoiceItem, PurchaseInvoiceItem.purchase_invoice_id == PurchaseInvoice.id)
@@ -4553,7 +4904,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
-        row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+        row["amount"] += sign * invoice_item_amount_in_currency(item, invoice, primary_currency)
     base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
@@ -4565,7 +4916,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
                 "amount": values["amount"],
             }
         )
-        for item_code, values in sorted(totals.items())
+        for item_code, values in sorted(totals.items(), key=lambda entry: (-entry[1]["amount"], entry[0]))
     ]
     return PaginatedReport(
         rows=rows,
@@ -4574,6 +4925,7 @@ def get_purchases_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
         columns=["item_code", "item_name", "qty", "uom", "amount"],
+        ledger_currency=primary_currency,
     )
 
 
@@ -4592,6 +4944,7 @@ def _item_base_uoms(totals: dict[str, dict[str, Decimal]]) -> dict[str, str]:
 
 def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
     """Ventas agregadas por cliente."""
+    primary_currency = company_primary_currency(filters.company)
     query = select(SalesInvoice).filter_by(company=filters.company, docstatus=1)
     if filters.party_id:
         query = query.filter_by(customer_id=filters.party_id)
@@ -4602,22 +4955,24 @@ def get_sales_by_customer(filters: OperationalReportFilters) -> PaginatedReport:
     totals: dict[str, Decimal] = {}
     for invoice in database.session.execute(query).scalars():
         customer_id = invoice.customer_id or ""
-        amount = _invoice_report_amount(invoice)
+        amount = invoice_amount_in_currency(invoice, primary_currency)
         totals[customer_id] = totals.get(customer_id, Decimal("0")) + (-amount if invoice.is_return else amount)
     party_labels = _party_labels_by_ids(set(totals))
     rows = [
-        ReportRow({"customer_id": party_labels.get(customer_id, ("", "—"))[1], "amount": amount})
+        ReportRow({"customer_id": party_labels.get(customer_id, ("", "—"))[1], "amount": amount, "currency": primary_currency})
         for customer_id, amount in sorted(totals.items(), key=lambda item: party_labels.get(item[0], ("", "—"))[1])
     ]
     return PaginatedReport(
         rows=rows,
         totals={"amount": sum(totals.values(), Decimal("0"))},
-        columns=["customer_id", "amount"],
+        columns=["customer_id", "amount", "currency"],
+        ledger_currency=primary_currency,
     )
 
 
 def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
     """Ventas agregadas por item."""
+    primary_currency = company_primary_currency(filters.company)
     query = (
         select(SalesInvoice, SalesInvoiceItem)
         .join(SalesInvoiceItem, SalesInvoiceItem.sales_invoice_id == SalesInvoice.id)
@@ -4635,7 +4990,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
         row = totals.setdefault(item.item_code, {"qty": Decimal("0"), "amount": Decimal("0")})
         qty_base = getattr(item, "qty_in_base_uom", None)
         row["qty"] += sign * _decimal_value(qty_base if qty_base is not None else item.qty)
-        row["amount"] += sign * _decimal_value(item.base_amount if item.base_amount is not None else item.amount)
+        row["amount"] += sign * invoice_item_amount_in_currency(item, invoice, primary_currency)
     base_uoms, item_names = _item_display_info(totals)
     rows = [
         ReportRow(
@@ -4647,7 +5002,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
                 "amount": values["amount"],
             }
         )
-        for item_code, values in sorted(totals.items())
+        for item_code, values in sorted(totals.items(), key=lambda entry: (-entry[1]["amount"], entry[0]))
     ]
     return PaginatedReport(
         rows=rows,
@@ -4656,6 +5011,7 @@ def get_sales_by_item(filters: OperationalReportFilters) -> PaginatedReport:
             "amount": sum((values["amount"] for values in totals.values()), Decimal("0")),
         },
         columns=["item_code", "item_name", "qty", "uom", "amount"],
+        ledger_currency=primary_currency,
     )
 
 
@@ -4692,6 +5048,7 @@ def get_gross_margin(filters: OperationalReportFilters) -> PaginatedReport:
         elif classification in {"ingreso", "income"}:
             income += _decimal_value(entry.credit) - _decimal_value(entry.debit)
     margin = income - cogs
+    currency = company_primary_ledger_currency(filters.company)
     return PaginatedReport(
         rows=[
             ReportRow(
@@ -4699,6 +5056,7 @@ def get_gross_margin(filters: OperationalReportFilters) -> PaginatedReport:
                     "income": income,
                     "cogs": cogs,
                     "gross_margin": margin,
+                    "currency": currency,
                 }
             )
         ],
@@ -4707,6 +5065,7 @@ def get_gross_margin(filters: OperationalReportFilters) -> PaginatedReport:
             "cogs": cogs,
             "gross_margin": margin,
         },
+        ledger_currency=currency,
     )
 
 
@@ -4730,7 +5089,9 @@ def get_stock_balance(filters: OperationalReportFilters) -> PaginatedReport:
         for bin_row in database.session.execute(query).scalars()
     ]
     return PaginatedReport(
-        rows=rows, totals={"stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0"))}
+        rows=rows,
+        totals={"stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0"))},
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -4777,6 +5138,7 @@ def get_inventory_valuation(filters: OperationalReportFilters) -> PaginatedRepor
         totals={
             "remaining_stock_value": sum((_decimal_value(row.values["remaining_stock_value"]) for row in rows), Decimal("0"))
         },
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 
@@ -4858,6 +5220,7 @@ def get_batch_report(filters: OperationalReportFilters) -> PaginatedReport:
         rows=rows,
         totals={"count": Decimal(len(rows)), "stock_value": total_stock_value},
         columns=["item_code", "batch_no", "warehouse", "expiry_date", "is_active", "balance_qty", "stock_value"],
+        ledger_currency=company_primary_currency(filters.company),
     )
 
 

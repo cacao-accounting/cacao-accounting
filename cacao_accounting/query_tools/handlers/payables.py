@@ -22,6 +22,7 @@ from cacao_accounting.query_tools.pagination import (
     paginate,
 )
 from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.report_currency import currency_completeness
 from cacao_accounting.i18n import _l
 
 _PERM_PAYABLES_REPORTS_READ = "payables.reports.read"
@@ -142,4 +143,14 @@ def get_payables_open_documents(
         total_items=total,
         items=items,
     )
-    return result.to_dict()
+    response = result.to_dict()
+    response["provenance"] = {
+        "company_id": company_id,
+        "filters": {"party_id": party_id},
+        "completeness": currency_completeness(
+            items,
+            (("total", "transaction_currency"), ("outstanding", "transaction_currency")),
+            truncated=response["has_next_page"],
+        ),
+    }
+    return response

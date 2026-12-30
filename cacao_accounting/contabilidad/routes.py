@@ -3279,6 +3279,106 @@ def _recurring_currency_label(currency: str) -> str:
     return f"{moneda.code} - {moneda.name}" if moneda else currency
 
 
+@contabilidad.route("/journal/recurring/validate", methods=["POST"])
+@login_required
+@modulo_activo("accounting")
+@verifica_permiso("accounting", "crear")
+@verifica_acceso("accounting")
+def validar_comprobante_recurrente():
+    """Valida una plantilla recurrente sin persistirla."""
+    from cacao_accounting.contabilidad.recurring_journal_service import (
+        RecurringJournalError,
+        validate_recurring_template_preview,
+    )
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("company"), str):
+        abort(400)
+    company, books, items = data["company"], data.get("books"), data.get("items")
+    if (
+        not company
+        or not isinstance(books, list)
+        or not isinstance(items, list)
+        or not all(isinstance(x, dict) for x in items)
+    ):
+        abort(400)
+    exige_acceso_compania("accounting", company, "crear")
+    try:
+        validate_recurring_template_preview(company, books, items, str(current_user.id))
+    except RecurringJournalError as exc:
+        return jsonify({"valid": False, "error": str(exc)})
+    return jsonify({"valid": True})
+
+
+def _is_xhr_request() -> bool:
+    """Return True for the fetch-based form submission flow."""
+    return request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+
+def _recurring_template_created_response():
+    """Return the success response for the recurring template form."""
+    flash(_("Plantilla de comprobante recurrente creada."), "success")
+    if _is_xhr_request():
+        return jsonify({"redirect": url_for("contabilidad.comprobantes_recurrentes")})
+    return redirect(url_for("contabilidad.comprobantes_recurrentes"))
+
+
+def _recurring_template_error_response(exc: Exception):
+    """Show a rejected recurring template without discarding its form state."""
+    if _is_xhr_request():
+        return jsonify({"error": str(exc)}), 422
+    flash_error(exc)
+    return None
+
+
+def _recurring_template_form_error_response():
+    """Report an invalid recurring template form on both request flows."""
+    message = _("Revise los datos del formulario de la plantilla recurrente.")
+    if _is_xhr_request():
+        return jsonify({"error": message}), 422
+    flash(message, "danger")
+    return None
+
+
+def _post_recurring_template(formulario):
+    """Create a recurring template from its POSTed form or return an error response."""
+    from cacao_accounting.contabilidad.recurring_journal_service import (
+        RecurringJournalError,
+        create_recurring_template,
+    )
+    import json
+
+    if not formulario.validate_on_submit():
+        return _recurring_template_form_error_response()
+    try:
+        items_json = request.form.get("items_json")
+        if not items_json:
+            raise RecurringJournalError(_("Debe incluir al menos dos líneas contables."))
+        items = json.loads(items_json)
+        selected_books = request.form.getlist("books")
+        ledger_id = selected_books[0] if selected_books else formulario.ledger_id.data
+        create_recurring_template(
+            data={
+                "code": formulario.code.data,
+                "name": formulario.name.data,
+                "company": formulario.company.data,
+                "ledger_id": ledger_id or None,
+                "books": selected_books,
+                "naming_series_id": request.form.get("naming_series_id") or None,
+                "description": formulario.description.data,
+                "start_date": formulario.start_date.data,
+                "end_date": formulario.end_date.data,
+                "frequency": formulario.frequency.data,
+                "currency": formulario.currency.data or None,
+            },
+            items=items,
+            user_id=str(current_user.id),
+        )
+    except (RecurringJournalError, json.JSONDecodeError) as exc:
+        return _recurring_template_error_response(exc)
+    return _recurring_template_created_response()
+
+
 @contabilidad.route("/journal/recurring/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -3287,11 +3387,6 @@ def _recurring_currency_label(currency: str) -> str:
 def nuevo_comprobante_recurrente():
     """Nueva plantilla de comprobante recurrente."""
     from cacao_accounting.contabilidad.forms import FormularioRecurringJournalTemplate
-    from cacao_accounting.contabilidad.recurring_journal_service import (
-        RecurringJournalError,
-        create_recurring_template,
-    )
-    import json
 
     formulario = FormularioRecurringJournalTemplate()
     formulario.company.choices = obtener_lista_entidades_por_id_razonsocial()
@@ -3300,38 +3395,9 @@ def nuevo_comprobante_recurrente():
     initial_journal: dict[str, object] | None = None
 
     if request.method == "POST":
-        if formulario.validate_on_submit():
-            try:
-                items_json = request.form.get("items_json")
-                if not items_json:
-                    raise RecurringJournalError(_("Debe incluir al menos dos líneas contables."))
-
-                items = json.loads(items_json)
-                selected_books = request.form.getlist("books")
-                ledger_id = selected_books[0] if selected_books else formulario.ledger_id.data
-                create_recurring_template(
-                    data={
-                        "code": formulario.code.data,
-                        "name": formulario.name.data,
-                        "company": formulario.company.data,
-                        "ledger_id": ledger_id or None,
-                        "books": selected_books,
-                        "naming_series_id": request.form.get("naming_series_id") or None,
-                        "description": formulario.description.data,
-                        "start_date": formulario.start_date.data,
-                        "end_date": formulario.end_date.data,
-                        "frequency": formulario.frequency.data,
-                        "currency": formulario.currency.data or None,
-                    },
-                    items=items,
-                    user_id=str(current_user.id),
-                )
-                flash(_("Plantilla de comprobante recurrente creada."), "success")
-                return redirect(url_for("contabilidad.comprobantes_recurrentes"))
-            except (RecurringJournalError, json.JSONDecodeError) as exc:
-                flash_error(exc)
-        else:
-            flash(_("Revise los datos del formulario de la plantilla recurrente."), "danger")
+        response = _post_recurring_template(formulario)
+        if response is not None:
+            return response
         # #2639: un rechazo no puede perder lo capturado ni dejar el formulario
         # mudo: el estado enviado se reinyecta en el componente Alpine.
         initial_journal = _recurring_template_form_state(formulario, request.form)
@@ -3939,6 +4005,44 @@ def anular_revalorizacion_cambiaria(identifier: str):
     return redirect(url_for(CONTABILIDAD_REVALORIZACION_VER, identifier=run.id))
 
 
+@contabilidad.route("/journal/validate", methods=["POST"])
+@login_required
+@modulo_activo("accounting")
+@verifica_acceso("accounting")
+def validar_comprobante():
+    """Valida un comprobante sin crear documentos ni movimientos."""
+    from cacao_accounting.approval_engine import ApprovalEngine
+    from cacao_accounting.contabilidad.journal_service import JournalValidationError, validate_journal_preview
+
+    request_data = request.get_json(silent=True)
+    if not isinstance(request_data, dict) or not isinstance(request_data.get("payload"), dict):
+        abort(400)
+    payload = request_data["payload"]
+    company = payload.get("company")
+    if not isinstance(company, str) or not company:
+        abort(400)
+    identifier = request_data.get("journal_id")
+    action = "editar" if identifier else "crear"
+    exige_acceso_compania("accounting", company, action)
+    journal = None
+    if identifier:
+        journal = database.session.get(ComprobanteContable, str(identifier))
+        if journal is None:
+            abort(404)
+        exige_acceso_compania("accounting", journal.entity, "editar")
+        try:
+            ApprovalEngine.ensure_document_editable(journal)
+        except ValueError:
+            abort(409)
+    try:
+        validate_journal_preview(
+            payload, str(current_user.id), journal=journal, allow_closing=current_user.classification == "admin"
+        )
+    except JournalValidationError as exc:
+        return jsonify({"valid": False, "error": str(exc)})
+    return jsonify({"valid": True})
+
+
 @contabilidad.route("/journal/new", methods=["GET", "POST"])
 @login_required
 @modulo_activo("accounting")
@@ -3963,12 +4067,16 @@ def nuevo_comprobante():
                 allow_closing=current_user.classification == "admin",
             )
         except JournalValidationError as exc:
+            if _is_xhr_request():
+                return jsonify({"error": str(exc)}), 422
             flash_error(exc)
             if payload:
                 # Conserva lo digitado para corregir el error sin recapturar.
                 initial_journal.update(payload)
         else:
             flash(_("Comprobante contable guardado como borrador."), "success")
+            if _is_xhr_request():
+                return jsonify({"redirect": url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id)})
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id))
 
     from cacao_accounting.company_context import get_active_company
@@ -4309,20 +4417,30 @@ def editar_comprobante(identifier: str):
     except ValueError:
         abort(409)
 
+    initial_journal = serialize_journal_for_form(journal)
     if request.method == "POST":
+        payload = None
         try:
-            journal = update_journal_draft(identifier, parse_journal_form(request.form), user_id=str(current_user.id))
+            payload = parse_journal_form(request.form)
+            journal = update_journal_draft(identifier, payload, user_id=str(current_user.id))
         except JournalValidationError as exc:
+            if _is_xhr_request():
+                return jsonify({"error": str(exc)}), 422
             flash_error(exc)
+            if payload is not None:
+                initial_journal = {**payload, "company": journal.entity, "company_label": _company_label(journal.entity)}
         else:
             flash(_("Comprobante contable actualizado."), "success")
+            if _is_xhr_request():
+                return jsonify({"redirect": url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id)})
             return redirect(url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=journal.id))
 
     TITULO = _("Editar Comprobante Contable") + " - " + APPNAME
     return render_template(
         "contabilidad/journal_nuevo.html",
         titulo=TITULO,
-        initial_journal=serialize_journal_for_form(journal),
+        initial_journal=initial_journal,
+        journal_id=identifier,
         submit_url=url_for(CONTABILIDAD_EDITAR_COMPROBANTE, identifier=identifier),
         cancel_url=url_for(CONTABILIDAD_VER_COMPROBANTE, identifier=identifier),
         currencies=obtener_lista_monedas(),

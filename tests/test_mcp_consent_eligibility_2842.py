@@ -152,9 +152,7 @@ def test_dos_admins_preferencias_distintas_y_consentimiento_no_basta(entorno_con
         assert approval_policy.mcp_autoapproval_eligibility(reader, company) is False
 
 
-def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(
-    app, authenticated_client, reference_users, monkeypatch
-):
+def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(app, authenticated_client, reference_users, monkeypatch):
     """El titular admin se otorga/revoca; un id ajeno se rechaza con 403 y audita el cambio."""
     from cacao_accounting.database import AuditTrail, User, database
 
@@ -198,11 +196,18 @@ def test_perfil_consentimiento_http_propio_revoca_y_rechaza_ajeno(
         assert evento.actor_user_id == admin_id
         assert "mcp_autoapproval_consent" in (evento.changes_json or "")
 
+        from cacao_accounting.setup.repository import get_setup_value
+
+        initial_epoch = get_setup_value(f"mcp_consent_epoch_{admin_id}")
+
     # Revocación propia (checkbox ausente).
     response = client.post("/auth/profile/mcp-consent", data={})
     assert response.status_code in (302, 303)
     with app.app_context():
         assert database.session.get(User, admin_id).mcp_autoapproval_consent is False
+
+        epoch = get_setup_value(f"mcp_consent_epoch_{admin_id}")
+        assert epoch and epoch != initial_epoch
 
     # Intento de cambiar el consentimiento de otro usuario: el endpoint solo actúa
     # sobre el titular autenticado; un id ajeno manipulado se rechaza con 403.

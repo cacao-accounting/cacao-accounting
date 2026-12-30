@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 
+from cacao_accounting.inventario import submission
 from cacao_accounting.exceptions import flash_error
 from cacao_accounting.cache import invalidate_cache
 
@@ -34,11 +35,10 @@ from cacao_accounting.database import (
 )
 
 
-from cacao_accounting.contabilidad.posting import PostingError, cancel_document, submit_document
+from cacao_accounting.contabilidad.posting import PostingError, cancel_document
 
 from cacao_accounting.document_flow import (
     revert_relations_for_target,
-    validate_submit_prerequisites,
 )
 
 
@@ -1233,29 +1233,13 @@ def inventario_entrada_submit(entry_id: str):
     if registro.docstatus != 0:
         abort(400)
     try:
-        items = database.session.execute(database.select(StockEntryItem).filter_by(stock_entry_id=registro.id)).scalars().all()
-        validate_submit_prerequisites(
-            registro,
-            items=items,
-            require_party=False,
-            require_warehouse=True,
-            require_qty_positive=registro.purpose
-            not in {"stock_reconciliation", "adjustment_positive", "adjustment_negative"},
-            require_rate_positive=registro.purpose not in {"adjustment_positive", "adjustment_negative"},
-        )
-        if registro.purpose in {"adjustment_positive", "adjustment_negative"}:
-            if any(Decimal(str(item.qty or 0)) == 0 and Decimal(str(item.amount or 0)) <= 0 for item in items):
-                raise ValueError(_("Un ajuste de solo valor requiere un monto mayor a cero."))
-        from cacao_accounting.inventario.service import validate_batch_serial_draft
-
-        validate_batch_serial_draft(items)
+        submission.validate_stock_entry_submission(registro)
         from cacao_accounting.approval_engine import ApprovalEngine
 
         if ApprovalEngine.handle_submission(registro, current_user, "Movimiento de inventario"):
             return redirect(url_for(INVENTARIO_INVENTARIO_ENTRADA, entry_id=entry_id))
 
-        submit_document(registro)
-        log_submit(registro)
+        submission.apply_stock_entry_submission(registro, log_submit)
         database.session.commit()
     except ValueError as exc:
         database.session.rollback()

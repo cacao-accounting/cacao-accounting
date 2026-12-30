@@ -5,14 +5,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import or_, select
 
-from cacao_accounting.database import Entity, PurchaseInvoice, SalesInvoice, database
+from cacao_accounting.database import PurchaseInvoice, SalesInvoice, database
 from cacao_accounting.document_flow.payment import _document_active_at_cutoff, compute_outstanding_amount
 from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
+from cacao_accounting.query_tools.report_currency import has_unresolved_currency
 from cacao_accounting.reportes.services import AgingFilters, _document_sign, get_aging_report
 
 
@@ -34,11 +36,37 @@ def get_aging_result(query: AgingQuery) -> dict[str, Any]:
     report = _load_aging_report(query)
     documents = _load_documents(query)
     result = _paginated_result(report, documents, query, page, page_size)
-    result["summary"] = {bucket: str(amount) for bucket, amount in report.totals.items()}
-    result["summary_currency"] = database.session.execute(
-        select(Entity.currency).where(Entity.code == query.company_id)
-    ).scalar_one_or_none()
+    result["summary"] = _serialize(report.totals)
+    result["currency"] = report.ledger_currency
+    result["summary_currency"] = report.ledger_currency
+    truncated = bool(result.get("has_next_page"))
+    currency_resolved = not has_unresolved_currency(report.totals)
+    result["provenance"] = {
+        "company_id": query.company_id,
+        "as_of_date": query.as_of_date.isoformat(),
+        "party_type": query.party_type,
+        "currency": report.ledger_currency,
+        "complete": not truncated and currency_resolved,
+        "completeness": {
+            "truncated": truncated,
+            "currency_resolved": currency_resolved,
+            "complete": not truncated and currency_resolved,
+        },
+    }
     return result
+
+
+def _serialize(value: Any) -> Any:
+    """Serialize nested Decimal/date values in a monetary summary."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _serialize(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_serialize(item) for item in value]
+    return value
 
 
 def _load_aging_report(query: AgingQuery) -> Any:

@@ -146,6 +146,36 @@ class JournalDraftInput:
     lines: list[JournalLineInput]
 
 
+def validate_journal_preview(
+    payload: dict[str, Any], user_id: str, *, journal: ComprobanteContable | None = None, allow_closing: bool = False
+) -> None:
+    """Validate a journal without persisting a draft, numbering or ledger entries."""
+    data = _normalize_journal_payload(payload)
+    if journal is None:
+        if data.is_closing and not allow_closing:
+            raise JournalValidationError(_("El comprobante de cierre solo puede crearse desde un flujo autorizado."))
+        if data.is_fiscal_year_closing:
+            raise JournalValidationError(_("El cierre fiscal solo puede crearse desde el servicio de cierre."))
+    else:
+        if journal.status != JOURNAL_STATUS_DRAFT:
+            raise JournalValidationError(_("Solo se puede editar un comprobante en borrador."))
+        if data.is_closing != bool(journal.is_closing) or data.is_fiscal_year_closing != bool(journal.is_fiscal_year_closing):
+            raise JournalValidationError(_("Los flags de cierre no pueden cambiarse al editar un borrador."))
+        if journal.reversal_of:
+            data = _preserve_reversal_line_identities(journal, data)
+            _validate_reversal_line_currencies(journal, data)
+        data = replace(data, exchange_rate=_journal_edit_exchange_rate(journal, data))
+    action = "editar" if journal is not None else "crear"
+    data = replace(data, books=_authorized_journal_books(data.company, data.books, user_id, action))
+    is_reversal = bool(journal and journal.reversal_of)
+    _validate_journal_lines(data, allow_inactive_accounts=is_reversal)
+    books = _resolve_journal_books(data)
+    data = _apply_journal_rounding(data, books, preserve_existing=is_reversal)
+    _validate_balanced_lines(data, books=books, allow_inactive_accounts=is_reversal)
+    _validate_line_books(data.company, data.books, data.lines)
+    _validate_ar_ap_lines(data.company, data.lines, validate_references=not is_reversal)
+
+
 def create_journal_draft(
     payload: dict[str, Any],
     user_id: str,
@@ -809,7 +839,7 @@ def serialize_journal_for_form(
     selected_books = _selected_books_for_journal(journal)
     account_codes = {line.account for line in lines if line.account}
     cost_center_codes = {line.cost_center for line in lines if line.cost_center}
-    account_labels = _account_labels_for_company(journal.entity, account_codes)
+    account_labels, account_types = _account_details_for_company(journal.entity, account_codes)
     cost_center_labels = _cost_center_labels_for_company(journal.entity, cost_center_codes)
     return {
         "company": journal.entity,
@@ -826,7 +856,7 @@ def serialize_journal_for_form(
         "is_closing": bool(getattr(journal, "is_closing", False)),
         "is_fiscal_year_closing": bool(getattr(journal, "is_fiscal_year_closing", False)),
         "fiscal_year_id": getattr(journal, "fiscal_year_id", None),
-        "lines": [_serialize_journal_line(line, account_labels, cost_center_labels) for line in lines],
+        "lines": [_serialize_journal_line(line, account_labels, cost_center_labels, account_types) for line in lines],
     }
 
 
@@ -1055,7 +1085,7 @@ def _validate_journal_line(
     cuenta coincida con la línea GL de origen.
     """
     _validate_journal_line_amounts(line, allow_inactive_currency=allow_inactive_currency)
-    _validate_journal_line_dimensions(company, line)
+    _validate_journal_line_dimensions(company, line, allow_inactive=allow_inactive_account)
     account = _journal_line_account(
         company,
         line,
@@ -1078,19 +1108,25 @@ def _validate_journal_line_currency(currency_code: str, *, allow_inactive: bool 
         raise JournalValidationError(_("La moneda de la l\u00ednea est\u00e1 inactiva."))
 
 
-def _validate_journal_line_dimensions(company: str, line: JournalLineInput) -> None:
+def _validate_journal_line_dimensions(company: str, line: JournalLineInput, *, allow_inactive: bool = False) -> None:
     """Validate the company ownership of dimensions attached to a journal line."""
+    if line.cost_center:
+        center = database.session.execute(
+            select(CostCenter).filter_by(code=line.cost_center, entity=company)
+        ).scalar_one_or_none()
+        if not center or (not allow_inactive and (not center.active or not center.enabled or center.group)):
+            raise JournalValidationError(_("El centro de costo no existe."))
     if line.bank_account_id:
         bank_account = database.session.get(BankAccount, line.bank_account_id)
         if not bank_account or bank_account.company != company:
             raise JournalValidationError(_("La cuenta bancaria no existe o no pertenece a la compañía del comprobante."))
     if line.unit:
-        unit = database.session.query(Unit).filter_by(code=line.unit).first()
-        if not unit or unit.entity != company:
+        unit = database.session.query(Unit).filter_by(code=line.unit, entity=company).first()
+        if not unit:
             raise JournalValidationError(_("La unidad no existe o no pertenece a la compañía del comprobante."))
     if line.project:
-        project = database.session.query(Project).filter_by(code=line.project).first()
-        if not project or project.entity != company:
+        project = database.session.query(Project).filter_by(code=line.project, entity=company).first()
+        if not project:
             raise JournalValidationError(_("El proyecto no existe o no pertenece a la compañía del comprobante."))
 
 
@@ -1742,6 +1778,7 @@ def _serialize_journal_line(
     line: ComprobanteContableDetalle,
     account_labels: dict[str, str],
     cost_center_labels: dict[str, str],
+    account_types: dict[str, str],
 ) -> dict[str, Any]:
     values = _journal_line_values(line)
     return {
@@ -1749,6 +1786,7 @@ def _serialize_journal_line(
         "book": line.book or "",
         "account": values["account"],
         "account_label": account_labels.get(values["account"], values["account"]),
+        "account_type": account_types.get(values["account"], ""),
         "cost_center": values["cost_center"],
         "cost_center_label": cost_center_labels.get(values["cost_center"], values["cost_center"]),
         "party_type": line.third_type or "",
@@ -1783,21 +1821,24 @@ def _journal_line_values(line: ComprobanteContableDetalle) -> dict[str, Any]:
     }
 
 
-def _account_labels_for_company(company: str, account_codes: set[str]) -> dict[str, str]:
+def _account_details_for_company(company: str, account_codes: set[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Return display labels and account types scoped to the journal company."""
     if not account_codes:
-        return {}
+        return {}, {}
     rows = (
         database.session.execute(select(Accounts).filter(Accounts.entity == company).where(Accounts.code.in_(account_codes)))
         .scalars()
         .all()
     )
     labels: dict[str, str] = {}
+    types: dict[str, str] = {}
     for row in rows:
         if not row.code:
             continue
         label = f"{row.code} - {row.name}" if row.name else row.code
         labels[row.code] = label
-    return labels
+        types[row.code] = row.account_type or ""
+    return labels, types
 
 
 def _cost_center_labels_for_company(company: str, cost_center_codes: set[str]) -> dict[str, str]:

@@ -5,14 +5,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any
 
 from sqlalchemy import func
 
 from cacao_accounting.database import (
     AuditTrail,
+    BankAccount,
     DocumentRelation,
     ExchangeRevaluation,
     PaymentEntry,
@@ -24,8 +26,10 @@ from cacao_accounting.query_tools.context import QueryContext
 from cacao_accounting.query_tools.decorators import query_tool
 from cacao_accounting.query_tools.handlers.dates import parse_iso_date
 from cacao_accounting.query_tools.pagination import PaginatedResult, paginate
+from cacao_accounting.query_tools.relation_currency import relation_amount_currencies, relation_currency_map
 from cacao_accounting.query_tools.document_acl import allowed_doctypes, can_read_relation_amount
 from cacao_accounting.query_tools.permissions import validate_permission
+from cacao_accounting.query_tools.report_currency import currency_completeness
 
 
 from cacao_accounting.i18n import _, _l
@@ -41,18 +45,24 @@ def _decimal(value: Any) -> str:
     return str(Decimal(str(value or 0)))
 
 
-def _with_provenance(result: dict[str, Any], company_id: str, **filters: Any) -> dict[str, Any]:
+def _with_provenance(
+    result: dict[str, Any], company_id: str, *, currency_resolved: bool | None = None, **filters: Any
+) -> dict[str, Any]:
     items = result.get("items", [])
+    completeness = {
+        "page": result["page"],
+        "page_size": result["page_size"],
+        "truncated": bool(result["has_next_page"]),
+        "returned_items": len(items),
+        "total_items": result["total_items"],
+    }
+    if currency_resolved is not None:
+        completeness["currency_resolved"] = currency_resolved
+        completeness["complete"] = not result["has_next_page"] and currency_resolved
     result["provenance"] = {
         "company_id": company_id,
         "filters": {key: value for key, value in filters.items() if value is not None},
-        "completeness": {
-            "page": result["page"],
-            "page_size": result["page_size"],
-            "truncated": bool(result["has_next_page"]),
-            "returned_items": len(items),
-            "total_items": result["total_items"],
-        },
+        "completeness": completeness,
     }
     return result
 
@@ -73,28 +83,74 @@ _PAYMENT_SCHEMA = {
 
 
 def _payment_items(rows: list[PaymentEntry] | Sequence[PaymentEntry]) -> list[dict[str, Any]]:
-    return [
+    """Project payment amounts with the currency of each monetary leg."""
+    rows = list(rows)
+    account_ids = {
+        account_id for row in rows for account_id in (row.bank_account_id, row.target_bank_account_id) if account_id
+    }
+    bank_accounts = (
         {
-            "id": row.id,
-            "document_no": row.document_no,
-            "posting_date": row.posting_date.isoformat() if row.posting_date else None,
-            "company_id": row.company,
-            "payment_type": row.payment_type,
-            "party_type": row.party_type,
-            "party_id": row.party_id,
-            "party_name": row.party_name,
-            "bank_account_id": row.bank_account_id,
-            "currency": row.currency,
-            "paid_amount": _decimal(row.paid_amount),
-            "received_amount": _decimal(row.received_amount),
-            "base_paid_amount": _decimal(row.base_paid_amount),
-            "base_received_amount": _decimal(row.base_received_amount),
-            "status": row.status,
-            "docstatus": row.docstatus,
-            "created_by": row.created_by,
+            str(account_id): (str(company), str(currency) if currency else None)
+            for account_id, company, currency in database.session.execute(
+                database.select(BankAccount.id, BankAccount.company, BankAccount.currency).where(
+                    BankAccount.id.in_(account_ids)
+                )
+            ).all()
         }
-        for row in rows
-    ]
+        if account_ids
+        else {}
+    )
+
+    def account_currency(row: PaymentEntry, account_id: str | None) -> str | None:
+        account = bank_accounts.get(str(account_id)) if account_id else None
+        if account and account[0] == row.company:
+            return account[1]
+        return None
+
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        is_internal_transfer = row.payment_type == "internal_transfer"
+        source_currency = account_currency(row, row.bank_account_id) if is_internal_transfer else row.currency
+        target_currency = account_currency(row, row.target_bank_account_id) if is_internal_transfer else row.currency
+        items.append(
+            {
+                "id": row.id,
+                "document_no": row.document_no,
+                "posting_date": row.posting_date.isoformat() if row.posting_date else None,
+                "company_id": row.company,
+                "payment_type": row.payment_type,
+                "party_type": row.party_type,
+                "party_id": row.party_id,
+                "party_name": row.party_name,
+                "bank_account_id": row.bank_account_id,
+                "currency": source_currency or row.currency,
+                "paid_amount_currency": source_currency or row.currency,
+                "received_amount_currency": target_currency,
+                "base_currency": row.base_currency,
+                "paid_amount": _decimal(row.paid_amount),
+                "received_amount": _decimal(row.received_amount),
+                "base_paid_amount": _decimal(row.base_paid_amount),
+                "base_received_amount": _decimal(row.base_received_amount),
+                "status": row.status,
+                "docstatus": row.docstatus,
+                "created_by": row.created_by,
+            }
+        )
+    return items
+
+
+def _payment_currency_resolved(items: list[dict[str, Any]]) -> bool:
+    """Check currencies for transaction, functional, and unapplied payment amounts."""
+    return currency_completeness(
+        items,
+        (
+            ("paid_amount", "paid_amount_currency"),
+            ("received_amount", "received_amount_currency"),
+            ("base_paid_amount", "base_currency"),
+            ("base_received_amount", "base_currency"),
+            ("unallocated_amount", "currency"),
+        ),
+    )["currency_resolved"]
 
 
 @query_tool(
@@ -137,9 +193,11 @@ def search_payments(
         .scalars()
         .all()
     )
+    items = _payment_items(rows)
     return _with_provenance(
-        PaginatedResult(page=current_page, page_size=size, total_items=total, items=_payment_items(rows)).to_dict(),
+        PaginatedResult(page=current_page, page_size=size, total_items=total, items=items).to_dict(),
         company_id,
+        currency_resolved=_payment_currency_resolved(items),
         date_from=date_from,
         date_to=date_to,
         party_id=party_id,
@@ -181,12 +239,13 @@ def get_unapplied_payments(
     if payment_type:
         query = query.where(PaymentEntry.payment_type == payment_type)
     rows = database.session.execute(query.order_by(PaymentEntry.posting_date.desc())).scalars().all()
+    items_by_id = {str(item["id"]): item for item in _payment_items(rows)}
     items = []
     for row in rows:
         unallocated = compute_payment_unallocated_amount(row)
         if unallocated <= 0:
             continue
-        item = _payment_items([row])[0]
+        item = dict(items_by_id[str(row.id)])
         item["unallocated_amount"] = _decimal(unallocated)
         items.append(item)
     total = len(items)
@@ -199,6 +258,7 @@ def get_unapplied_payments(
             items=items[start_index : start_index + size],
         ).to_dict(),
         company_id,
+        currency_resolved=_payment_currency_resolved(items[start_index : start_index + size]),
         date_from=date_from,
         date_to=date_to,
         party_id=party_id,
@@ -249,6 +309,19 @@ def get_payment_applications(
         .scalars()
         .all()
     )
+    payment_currencies = (
+        {
+            str(payment_id): base_currency
+            for payment_id, base_currency in database.session.execute(
+                database.select(PaymentEntry.id, PaymentEntry.base_currency).where(
+                    PaymentEntry.id.in_([row.payment_id for row in rows]),
+                    PaymentEntry.company == company_id,
+                )
+            ).all()
+        }
+        if rows
+        else {}
+    )
     items = [
         {
             "id": row.id,
@@ -260,16 +333,29 @@ def get_payment_applications(
             "party_id": row.party_id,
             "company_id": row.company,
             "currency": row.currency,
+            "payment_currency": row.payment_currency,
+            "base_currency": payment_currencies.get(str(row.payment_id)),
             "allocated_amount": _decimal(row.allocated_amount),
+            "base_allocated_amount": _decimal(row.base_allocated_amount),
             "difference_amount": _decimal(row.difference_amount),
             "gain_loss_amount": _decimal(row.gain_loss_amount),
             "allocation_date": row.allocation_date.isoformat() if row.allocation_date else None,
         }
         for row in rows
     ]
+    currency_resolved = currency_completeness(
+        items,
+        (
+            ("allocated_amount", "currency"),
+            ("base_allocated_amount", "base_currency"),
+            ("difference_amount", "currency"),
+            ("gain_loss_amount", "currency"),
+        ),
+    )["currency_resolved"]
     return _with_provenance(
         PaginatedResult(page=current_page, page_size=size, total_items=total, items=items).to_dict(),
         company_id,
+        currency_resolved=currency_resolved,
         payment_id=payment_id,
         document_id=document_id,
     )
@@ -322,6 +408,7 @@ def search_document_relations(
         doctype: can_read_relation_amount(context, company_id, doctype)
         for doctype in {doc for row in rows for doc in (row.source_type, row.target_type)}
     }
+    relation_currencies = relation_currency_map(rows, company_id)
     items = [
         {
             "id": row.id,
@@ -338,6 +425,11 @@ def search_document_relations(
                 _decimal(row.amount)
                 if row.amount is not None and amount_access[row.source_type] and amount_access[row.target_type]
                 else None
+            ),
+            **relation_amount_currencies(
+                row,
+                relation_currencies,
+                can_read_amount=amount_access[row.source_type] and amount_access[row.target_type],
             ),
         }
         for row in rows
@@ -481,9 +573,14 @@ def get_revaluations(
         }
         for row in rows
     ]
+    currency_resolved = currency_completeness(
+        items,
+        (("total_gain", "currency"), ("total_loss", "currency")),
+    )["currency_resolved"]
     return _with_provenance(
         PaginatedResult(page=current_page, page_size=size, total_items=total, items=items).to_dict(),
         company_id,
+        currency_resolved=currency_resolved,
         year=year,
         currency=currency,
     )

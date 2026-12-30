@@ -15,6 +15,7 @@ from sqlalchemy import select
 from cacao_accounting.bancos.services import (
     PettyCashExpenseDetails,
     PettyCashExpenseLine,
+    PettyCashExpensePostingData,
     create_petty_cash_expense,
     get_petty_cash_rendition_draft,
     petty_cash_open_vouchers_total,
@@ -116,19 +117,23 @@ def test_rendicion_con_dos_lineas_genera_un_solo_asiento(entorno_contable_aislad
     fund = database.session.get(PettyCashAccount, ids["fund"])
 
     journal = post_petty_cash_expense_journal(
+        PettyCashExpensePostingData(
+            fund=fund,
+            voucher=None,
+            rendition_lines=(
+                PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"], "Comprobante A"),
+                PettyCashExpenseLine(ids["second_expense"], Decimal("100"), ids["cost_center"], "Comprobante B"),
+            ),
+            expense_account_code="5201",
+            cost_center_code=ids["cost_center"],
+            posted_date=FECHA,
+            overdraft_authorized_by=None,
+        ),
         company="cacao",
-        petty_cash=fund,
-        expense_account_code="5201",
         concept="Rendición CC-045",
         amount=Decimal("170"),
-        cost_center_code=ids["cost_center"],
-        posted_date=FECHA,
         actor_id=ids["admin"],
         commit=False,
-        expense_lines=[
-            PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"], "Comprobante A"),
-            PettyCashExpenseLine(ids["second_expense"], Decimal("100"), ids["cost_center"], "Comprobante B"),
-        ],
     )
 
     details = (
@@ -156,16 +161,20 @@ def test_rendicion_rechaza_total_distinto(entorno_contable_aislado):
 
     with pytest.raises(ValueError, match="total de la rendición"):
         post_petty_cash_expense_journal(
+            PettyCashExpensePostingData(
+                fund=fund,
+                voucher=None,
+                rendition_lines=(PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"]),),
+                expense_account_code="5201",
+                cost_center_code=ids["cost_center"],
+                posted_date=FECHA,
+                overdraft_authorized_by=None,
+            ),
             company="cacao",
-            petty_cash=fund,
-            expense_account_code="5201",
             concept="Rendición inválida",
             amount=Decimal("170"),
-            cost_center_code=ids["cost_center"],
-            posted_date=FECHA,
             actor_id=ids["admin"],
             commit=False,
-            expense_lines=[PettyCashExpenseLine("5201", Decimal("70"), ids["cost_center"])],
         )
 
 
