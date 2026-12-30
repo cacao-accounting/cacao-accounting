@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Optional
 
@@ -20,6 +20,14 @@ from cacao_accounting.accounting_engine.common.context import (
 from cacao_accounting.currency_precision import CurrencyPrecisionError, currency_decimals
 from cacao_accounting.i18n import _
 from cacao_accounting.numbers import money_quantum, quantize_money
+
+
+@dataclass(frozen=True)
+class _LineFx:
+    """Tasa de cambio aplicada a una línea y origen de su determinación."""
+
+    rate: Decimal
+    source: str = "document"
 
 
 class AccountingMapper:
@@ -137,7 +145,7 @@ class AccountingMapper:
                     amount,
                     side="debit",
                     description=f"{allocation.item_line_id} - Costo Importacion",
-                    exchange_rate=self._document_exchange_rate(context),
+                    fx=_LineFx(self._document_exchange_rate(context)),
                     # La capitalización desde una factura es un ajuste de
                     # valoración del inventario, no un movimiento de stock;
                     # el marcador permite a la guarda de cuentas distinguirla.
@@ -179,7 +187,7 @@ class AccountingMapper:
                         total_goods,
                         side=side,
                         description=f"Base Goods - {context.document_type}",
-                        exchange_rate=self._document_exchange_rate(context),
+                        fx=_LineFx(self._document_exchange_rate(context)),
                     )
                 )
         if self._requires_party_balance(context):
@@ -229,7 +237,7 @@ class AccountingMapper:
             settlement.gross_settlement_amount,
             side=self._settlement_balance_side(line_context),
             description=f"Settlement - {context.document_type}",
-            exchange_rate=self._document_exchange_rate(line_context),
+            fx=_LineFx(self._document_exchange_rate(line_context)),
             # El tercero se conserva siempre, también en un anticipo sin
             # referencias: la cuenta de anticipo es una cuenta de control AR/AP
             # y su saldo debe reconciliar contra el subledger y abrir partida
@@ -253,8 +261,7 @@ class AccountingMapper:
                 settlement.cash_amount,
                 side=self._settlement_cash_side(context),
                 description=f"Cash/Bank - {context.document_type}",
-                exchange_rate=self._settlement_exchange_rate(context),
-                exchange_rate_source="settlement",
+                fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
             )
         ]
 
@@ -278,8 +285,7 @@ class AccountingMapper:
                     withholding_line.amount,
                     side=self._settlement_tax_side(context),
                     description=f"{withholding_line.concept} - {context.document_type}",
-                    exchange_rate=self._settlement_exchange_rate(context),
-                    exchange_rate_source="settlement",
+                    fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
                     party_id=context.party_id,
                 )
             )
@@ -370,7 +376,7 @@ class AccountingMapper:
                     fiscal_line.amount,
                     side=side,
                     description=f"{fiscal_line.concept} - {context.document_type}",
-                    exchange_rate=self._document_exchange_rate(context),
+                    fx=_LineFx(self._document_exchange_rate(context)),
                 )
             )
         return lines
@@ -393,7 +399,7 @@ class AccountingMapper:
                 Decimal("0"),
                 side=side,
                 description=description,
-                exchange_rate=exchange_rate,
+                fx=_LineFx(exchange_rate),
                 party_id=context.party_id,
             )
         return self._build_line(
@@ -402,7 +408,7 @@ class AccountingMapper:
             amount,
             side=side,
             description=description,
-            exchange_rate=exchange_rate,
+            fx=_LineFx(exchange_rate),
             party_id=context.party_id,
         )
 
@@ -426,8 +432,7 @@ class AccountingMapper:
             abs(exchange_difference),
             side=side,
             description=f"Exchange Difference - {context.document_type}",
-            exchange_rate=self._settlement_exchange_rate(context),
-            exchange_rate_source="settlement",
+            fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
             transaction_amount=Decimal("0"),
             amount_is_company_currency=True,
             is_internal_fx_difference=True,
@@ -453,8 +458,7 @@ class AccountingMapper:
             abs(exchange_difference),
             side=side,
             description=f"Unrealized Exchange Difference - {context.document_type}",
-            exchange_rate=self._settlement_exchange_rate(context),
-            exchange_rate_source="settlement",
+            fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
             transaction_amount=Decimal("0"),
             amount_is_company_currency=True,
             is_internal_fx_difference=True,
@@ -475,8 +479,7 @@ class AccountingMapper:
             abs(exchange_difference),
             side=side,
             description=f"Unrealized Exchange Offset - {context.document_type}",
-            exchange_rate=self._settlement_exchange_rate(context),
-            exchange_rate_source="settlement",
+            fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
             party_id=context.party_id,
             transaction_amount=Decimal("0"),
             amount_is_company_currency=True,
@@ -504,8 +507,7 @@ class AccountingMapper:
             payment_discount_amount,
             side=side,
             description=f"Payment Discount - {context.document_type}",
-            exchange_rate=self._settlement_exchange_rate(context),
-            exchange_rate_source="settlement",
+            fx=_LineFx(self._settlement_exchange_rate(context), "settlement"),
         )
 
     def _build_line(
@@ -516,8 +518,7 @@ class AccountingMapper:
         *,
         side: str,
         description: str,
-        exchange_rate: Decimal,
-        exchange_rate_source: str = "document",
+        fx: _LineFx,
         party_id: str | None = None,
         transaction_amount: Decimal | None = None,
         amount_is_company_currency: bool = False,
@@ -527,6 +528,8 @@ class AccountingMapper:
         reference_type: str | None = None,
     ) -> JournalEntryLineProforma:
         """Create a multi-currency pro-forma line."""
+        exchange_rate = fx.rate
+        exchange_rate_source = fx.source
         transaction_value = amount if transaction_amount is None else transaction_amount
         company_amount = amount if amount_is_company_currency else transaction_value * exchange_rate
         if company_amount_override is not None:
@@ -576,7 +579,7 @@ class AccountingMapper:
                         abs(diff),
                         side="credit" if diff > 0 else "debit",
                         description=f"Open Payment Balance - {context.document_type}",
-                        exchange_rate=advance_rate,
+                        fx=_LineFx(advance_rate),
                         transaction_amount=self._company_to_transaction(abs(diff), advance_rate),
                         amount_is_company_currency=True,
                         party_id=context.party_id,
@@ -600,7 +603,7 @@ class AccountingMapper:
                     abs(diff),
                     side="credit" if diff > 0 else "debit",
                     description=f"Rounding Difference - {context.document_type}",
-                    exchange_rate=rounding_rate,
+                    fx=_LineFx(rounding_rate),
                     transaction_amount=self._company_to_transaction(abs(diff), rounding_rate),
                     amount_is_company_currency=is_treasury_event,
                     is_rounding_difference=True,
@@ -661,7 +664,7 @@ class AccountingMapper:
                     amount,
                     side=str(raw_line.get("side", "debit")),
                     description=str(raw_line.get("description", context.document_type)),
-                    exchange_rate=self._document_exchange_rate(context),
+                    fx=_LineFx(self._document_exchange_rate(context)),
                     party_id=raw_line.get("party_id"),
                 )
             )
