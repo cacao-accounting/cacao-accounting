@@ -865,3 +865,45 @@ def test_collection_rejects_invalid_bridge_account_without_posting(entorno_conta
             ).scalar_one()
             == 0
         )
+
+
+@pytest.mark.parametrize("kind", ["receive", "internal_transfer", "credit_note", "debit_note", "pay"])
+def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, kind):
+    """Verifica contabilización real, delegación y referencias duplicadas."""
+    from cacao_accounting.bancos import mcp
+
+    with entorno_contable_aislado_o_postgresql.app.app_context():
+        admin = _admin()
+        bank = _bank_account()
+        extra = {}
+        if kind == "receive":
+            invoice = _posted_invoice()
+            extra = dict(party_id=invoice.customer_id, invoice_id=invoice.id)
+        elif kind == "pay":
+            extra = dict(party_id=database.session.execute(select(Party.id).filter_by(is_supplier=True)).scalars().first())
+        elif kind == "internal_transfer":
+            target = _cash_account()
+            target.account_kind = "bank"
+            extra = dict(target_bank_account_id=target.id)
+        else:
+            extra = dict(offset_account_id=_bridge_account().id)
+        args = dict(
+            actor_id=admin.id,
+            company_id="cacao",
+            kind=kind,
+            bank_account_id=bank.id,
+            posting_date=FECHA.isoformat(),
+            amount="10",
+            currency="NIO",
+            reference_no="BETTY-1",
+            **extra,
+        )
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: False)
+        with pytest.raises(PermissionError):
+            mcp.post_bank_operation(**args)
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        payment = mcp.post_bank_operation(**args)
+        assert payment.docstatus == 1 and payment.payment_type == kind
+        with pytest.raises(ValueError, match="Referencia"):
+            mcp.post_bank_operation(**args)
+        database.session.rollback()
