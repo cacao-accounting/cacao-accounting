@@ -5,19 +5,17 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 from datetime import date, datetime
 from decimal import Decimal
 from decimal import DecimalException
-from io import BytesIO, StringIO
-from typing import Any
+from io import BytesIO
+from typing import Any, Iterator
 from urllib.parse import urlencode
 
 from flask import Blueprint, abort, g, render_template, request, send_file, url_for
 from flask_login import current_user
-from openpyxl import Workbook
-from openpyxl.styles import Alignment
-from openpyxl.utils import get_column_letter
 from werkzeug.routing import BuildError
 
 from cacao_accounting.auth.permisos import Permisos
@@ -100,12 +98,9 @@ def _pdf_support_available() -> bool:
 
     if is_desktop_mode():
         return False
-    try:  # practica de defensa: no fallar si WeasyPrint no está instalado.
-        import flask_weasyprint  # noqa: F401
+    from cacao_accounting.printing.pdf import pdf_available
 
-        return True
-    except ImportError:
-        return False
+    return pdf_available()
 
 
 def _write_report_pdf(
@@ -121,7 +116,8 @@ def _write_report_pdf(
 ) -> bytes:
     """Renderiza la matriz de un reporte como PDF mediante Jinja2 + WeasyPrint."""
     del report_code
-    from flask_weasyprint import HTML
+    from cacao_accounting.printing.pdf import render_pdf
+    from cacao_accounting.printing.exceptions import TemplateValidationError
 
     try:
         from flask_babel import get_locale as _babel_get_locale
@@ -143,7 +139,10 @@ def _write_report_pdf(
         generated_on=date.today().isoformat(),
         lang=lang,
     )
-    return bytes(HTML(string=html_string).write_pdf())
+    try:
+        return render_pdf(html_string)
+    except TemplateValidationError as error:
+        abort(503, description=str(error))
 
 
 _COLUMN_LABELS = {
@@ -1273,10 +1272,11 @@ def _empty_financial_report() -> PaginatedReport:
     return PaginatedReport(rows=[], totals={}, columns=[], total_rows=0, page=1, page_size=100, ledger_currency=None)
 
 
-def _report_to_matrix(report) -> tuple[list[str], list[list[object]]]:
+def _report_to_matrix(report) -> tuple[list[str], Iterator[list[object]]]:
+    """Proyecta una fila a la vez para evitar una segunda matriz en memoria."""
     rows = getattr(report, "rows", [])
     columns = getattr(report, "columns", None) or (list(rows[0].values.keys()) if rows else [])
-    data_rows = [[_spreadsheet_value(row.values.get(column)) for column in columns] for row in rows]
+    data_rows = ([_spreadsheet_value(row.values.get(column)) for column in columns] for row in rows)
     return columns, data_rows
 
 
@@ -1303,6 +1303,10 @@ def _pdf_total_rows(report) -> list[list[object]]:
 def _write_operational_report_xlsx(report, report_code: str, title: str, filter_payload: dict[str, object]) -> bytes:
     columns, rows = _report_to_matrix(report)
     ledger_currency = getattr(report, "ledger_currency", None)
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment
+    from openpyxl.utils import get_column_letter
+
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = report_code[:31]
@@ -1356,17 +1360,16 @@ def _export_operational_report(report, report_code: str, title: str, filter_payl
     # ya tolera la ausencia con getattr, y la exportación debe ser consistente.
     ledger_currency = getattr(report, "ledger_currency", None)
     if export_format == "csv":
-        buffer = StringIO()
-        writer = csv.writer(buffer)
+        buffer = BytesIO()
+        writer = csv.writer(codecs.getwriter("utf-8")(buffer))
         writer.writerow([_column_label(column, ledger_currency) for column in columns])
         writer.writerows(
-            [
-                [_spreadsheet_value(_format_cell(column, row[index], ledger_currency)) for index, column in enumerate(columns)]
-                for row in rows
-            ]
+            [_spreadsheet_value(_format_cell(column, row[index], ledger_currency)) for index, column in enumerate(columns)]
+            for row in rows
         )
+        buffer.seek(0)
         return send_file(
-            BytesIO(buffer.getvalue().encode("utf-8")),
+            buffer,
             mimetype="text/csv",
             as_attachment=True,
             download_name=f"{report_code}.csv",
@@ -1406,6 +1409,10 @@ def _export_operational_report(report, report_code: str, title: str, filter_payl
 
 def _write_financial_report_xlsx(report, report_code: str, title: str, report_filters: FinancialReportFilters) -> bytes:
     columns, rows = _report_to_matrix(report)
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment
+    from openpyxl.utils import get_column_letter
+
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = report_code[:31]
@@ -1461,12 +1468,13 @@ def _export_financial_report(report, report_code: str, title: str, report_filter
 
     columns, rows = _report_to_matrix(report)
     if export_format == "csv":
-        buffer = StringIO()
-        writer = csv.writer(buffer)
+        buffer = BytesIO()
+        writer = csv.writer(codecs.getwriter("utf-8")(buffer))
         writer.writerow(columns)
         writer.writerows(rows)
+        buffer.seek(0)
         return send_file(
-            BytesIO(buffer.getvalue().encode("utf-8")),
+            buffer,
             mimetype="text/csv",
             as_attachment=True,
             download_name=f"{report_code}.csv",

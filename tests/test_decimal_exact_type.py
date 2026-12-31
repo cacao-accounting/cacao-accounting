@@ -488,3 +488,23 @@ def test_el_esquema_de_pruebas_incluye_los_check_canonicos(app):
             .where(database.text("name = 'gl_entry'"))
         ).scalar_one()
     assert "decimal_is_canonical" in ddl
+
+
+def test_cache_compilada_distingue_agregados_y_reenlaza_importes(motor):
+    """El SQL de HAVING se reutiliza sin congelar el umbral ni confundir importe y comisión."""
+    _insertar(motor, [{"amount": Decimal("10.00000001"), "fee": Decimal("0.25")}])
+    cache = {}
+    with motor.connect().execution_options(compiled_cache=cache) as connection:
+
+        def matches(column, threshold):
+            """Consulta el mismo grupo variando la expresión y el umbral."""
+            statement = select(ledger.c.id).group_by(ledger.c.id).having(func.sum(column) > Decimal(threshold))
+            return connection.scalars(statement).all()
+
+        assert matches(ledger.c.amount, "10") == [1]
+        assert len(cache) == 1
+        assert matches(ledger.c.amount, "10.00000001") == []
+        assert len(cache) == 1
+        assert matches(ledger.c.fee, "10") == []
+        assert matches(ledger.c.fee, "0.24") == [1]
+        assert len(cache) == 2

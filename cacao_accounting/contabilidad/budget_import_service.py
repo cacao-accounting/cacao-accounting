@@ -94,9 +94,14 @@ class BudgetImportService:
         """Parsea un archivo XLSX usando openpyxl."""
         from openpyxl import load_workbook
 
-        wb = load_workbook(io.BytesIO(file_content), data_only=True)
-        ws = wb.active
-        return self._matrix_to_dicts(ws.values)
+        wb = load_workbook(io.BytesIO(file_content), data_only=True, read_only=True, keep_links=False)
+        try:
+            sheet = wb.active
+            # Las dimensiones declaradas pueden omitir filas con datos.
+            sheet.reset_dimensions()
+            return self._matrix_to_dicts(sheet.values)
+        finally:
+            wb.close()
 
     def _parse_xls(self, file_content: bytes) -> List[Dict[str, str]]:
         """Parsea un archivo XLS usando xlrd."""
@@ -124,12 +129,13 @@ class BudgetImportService:
 
     def _matrix_to_dicts(self, values_iter) -> List[Dict[str, str]]:
         """Convierte una matriz de valores (primera fila encabezados) a lista de diccionarios."""
-        rows = list(values_iter)
-        if not rows:
+        rows = iter(values_iter)
+        first = next(rows, None)
+        if first is None:
             return []
-        headers = self._normalize_headers(rows[0])
+        headers = self._normalize_headers(first)
         self._validate_duplicate_headers(headers)
-        return [self._row_to_dict(headers, row) for row in rows[1:] if self._row_has_content(row)]
+        return [self._row_to_dict(headers, row) for row in rows if self._row_has_content(row)]
 
     def _validate_row_periods(
         self,

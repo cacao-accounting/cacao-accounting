@@ -62,6 +62,10 @@ def query_tool(
     from cacao_accounting.query_tools.registry import registry
 
     def wrapper(handler: Callable[..., Any]) -> QueryTool:
+        from cacao_accounting.query_tools.report_cache import REPORTS, cached_report
+
+        if name in REPORTS and required_permission and required_module:
+            handler = cached_report(handler, name, required_permission, required_module)
         tool = QueryTool(
             name=name,
             description=description,

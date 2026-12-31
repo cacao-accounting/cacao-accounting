@@ -246,9 +246,14 @@ class ExchangeRateImportService:
         """Parsea un archivo XLSX."""
         from openpyxl import load_workbook
 
-        wb = load_workbook(io.BytesIO(file_content), data_only=True)
-        ws = wb.active
-        return self._matrix_to_dicts(ws.values)
+        wb = load_workbook(io.BytesIO(file_content), data_only=True, read_only=True, keep_links=False)
+        try:
+            sheet = wb.active
+            # Las dimensiones declaradas pueden omitir filas con datos.
+            sheet.reset_dimensions()
+            return self._matrix_to_dicts(sheet.values)
+        finally:
+            wb.close()
 
     def _parse_xls(self, file_content: bytes) -> List[Dict[str, str]]:
         """Parsea un archivo XLS."""
@@ -278,12 +283,13 @@ class ExchangeRateImportService:
         Preserva objetos date/datetime para que el parser de fechas los maneje
         directamente en lugar de convertirlos a string.
         """
-        rows = list(values_iter)
-        if not rows:
+        rows = iter(values_iter)
+        first = next(rows, None)
+        if first is None:
             return []
-        headers = [str(h).strip() if h is not None else "" for h in rows[0]]
+        headers = [str(h).strip() if h is not None else "" for h in first]
         result = []
-        for row in rows[1:]:
+        for row in rows:
             if not self._row_has_content_raw(row):
                 continue
             row_dict: Dict[str, Any] = {}

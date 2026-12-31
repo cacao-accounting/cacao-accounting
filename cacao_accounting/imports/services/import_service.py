@@ -17,8 +17,6 @@ from cacao_accounting.imports.csv_dialect import ImportCSVFormatError
 from cacao_accounting.imports.models import ImportBatch, ImportBatchDocumentCheckpoint, ImportBatchError
 from cacao_accounting.imports.readers.csv_reader import CSVReader
 from cacao_accounting.imports.readers.limits import ImportReadLimitError
-from cacao_accounting.imports.readers.xls_reader import XLSReader
-from cacao_accounting.imports.readers.xlsx_reader import XLSXReader
 from cacao_accounting.imports.readers.ods_reader import ODSReader
 from cacao_accounting.imports.adapters.journal_entry import JournalEntryAdapter
 from cacao_accounting.imports.adapters.customer import CustomerAdapter
@@ -122,8 +120,6 @@ class _IndexedImportRow(dict[str, Any]):
 class ImportService:
     """Servicio principal para gestionar importaciones."""
 
-    READERS = {"csv": CSVReader, "xls": XLSReader, "xlsx": XLSXReader, "ods": ODSReader}
-
     ADAPTERS: Dict[str, Type] = {
         "journal_entry": JournalEntryAdapter,
         "customer": CustomerAdapter,
@@ -158,10 +154,22 @@ class ImportService:
     ]
 
     def _get_reader(self, format: str):
-        reader_class = self.READERS.get(format.lower())
-        if not reader_class:
-            raise ValueError(_("Formato no soportado: %(format)s") % {"format": format})
-        return reader_class()
+        """Carga los lectores de Excel solo para el formato solicitado."""
+        match format.lower():
+            case "csv":
+                return CSVReader()
+            case "ods":
+                return ODSReader()
+            case "xls":
+                from cacao_accounting.imports.readers.xls_reader import XLSReader
+
+                return XLSReader()
+            case "xlsx":
+                from cacao_accounting.imports.readers.xlsx_reader import XLSXReader
+
+                return XLSXReader()
+            case _:
+                raise ValueError(_("Formato no soportado: %(format)s") % {"format": format})
 
     def _get_adapter(self, record_type: str):
         adapter_class = self.ADAPTERS.get(record_type)

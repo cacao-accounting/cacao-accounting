@@ -480,7 +480,7 @@ def _inventory_query(
         page=page,
         page_size=page_size,
     )
-    return _report_result(service(filters), company_id, filters)
+    return _report_result(service(filters, paged=True), company_id, filters)
 
 
 @query_tool(

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import hashlib
 import io
@@ -16,7 +17,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
-from openpyxl import Workbook
 from sqlalchemy.exc import IntegrityError
 
 from cacao_accounting.database import Item, ItemPrice, PriceList, UOM, database
@@ -141,27 +141,30 @@ def export_price_rows(price_lists: Sequence[PriceList], search: str | None = Non
 def build_price_export(rows: Sequence[Mapping[str, str]], export_format: str = "xlsx") -> tuple[bytes, str, str]:
     """Genera el archivo de plantilla de precios en XLSX o CSV."""
     if export_format == "csv":
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=list(PRICE_IMPORT_HEADERS))
+        buffer = io.BytesIO()
+        writer = csv.DictWriter(codecs.getwriter("utf-8")(buffer), fieldnames=list(PRICE_IMPORT_HEADERS))
         writer.writeheader()
         for row in rows:
             writer.writerow({header: _protect_csv_value(row.get(header, "")) for header in PRICE_IMPORT_HEADERS})
-        return buffer.getvalue().encode("utf-8"), "text/csv", "precios.csv"
+        return buffer.getvalue(), "text/csv", "precios.csv"
     if export_format != "xlsx":
         raise PriceImportError(_("Formato de archivo no soportado. Use CSV o XLSX."))
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Precios"
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet("Precios")
+    sheet.freeze_panes = "A2"
     sheet.append(list(PRICE_IMPORT_HEADERS))
     for row in rows:
-        sheet.append([row.get(header, "") for header in PRICE_IMPORT_HEADERS])
-        for cell in sheet[sheet.max_row]:
+        cells = [WriteOnlyCell(sheet, value=row.get(header, "")) for header in PRICE_IMPORT_HEADERS]
+        for cell in cells:
             if not isinstance(cell.value, str):
                 continue
             leading_text = cell.value.lstrip(_FORMULA_LEADING_SPACE)
             if leading_text.startswith(_FORMULA_PREFIXES):
                 cell.data_type = "s"
-    sheet.freeze_panes = "A2"
+        sheet.append(cells)
     instructions = workbook.create_sheet("Instrucciones")
     instructions.append([_("Conserve Compañía, Lista, Artículo, UOM, Mínimo y vigencia para actualizar un precio existente.")])
     instructions.append([_("Cambie solo Precio para actualizar; una fila con criterios nuevos crea otra tarifa.")])

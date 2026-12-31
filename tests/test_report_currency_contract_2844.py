@@ -524,3 +524,49 @@ def test_offsetting_unresolved_aging_rows_remain_unresolved():
     assert currency is None
     assert totals["unresolved_currency"]["total"] == Decimal("0")
     assert has_unresolved_currency(totals)
+
+
+def test_banking_pages_rebind_filters_and_currency(entorno_contable_aislado):
+    """Paginar y cambiar de cuenta conserva la moneda y nunca reutiliza resultados anteriores."""
+    with entorno_contable_aislado.app.app_context():
+        _ensure_currency("EUR")
+        bank = Bank(name=f"Banco {uuid4().hex[:8]}")
+        database.session.add(bank)
+        database.session.flush()
+        accounts = []
+        for currency in ("EUR", "NIO"):
+            account = BankAccount(company="cacao", bank_id=bank.id, account_name=currency, currency=currency)
+            database.session.add(account)
+            database.session.flush()
+            accounts.append(account.id)
+            for day in (1, 2):
+                database.session.add(
+                    BankTransaction(
+                        identity_key=uuid4().hex,
+                        bank_account_id=account.id,
+                        posting_date=date(2026, 11, day),
+                        deposit=Decimal(day),
+                        withdrawal=Decimal("0"),
+                        is_reconciled=False,
+                    )
+                )
+        database.session.flush()
+        args = dict(
+            context=QueryContext(
+                user_id="test", company_ids=["cacao"], permissions={"banking.reports.read"}, is_service_principal=True
+            ),
+            company_id="cacao",
+            page_size=1,
+            date_from="2026-11-01",
+            date_to="2026-11-02",
+        )
+        query = get_banking_transactions.handler
+        page = query(bank_account_id=accounts[0], **args)
+        assert page["total_items"] == 2
+        assert page["items"][0]["currency"] == "EUR"
+        assert Decimal(page["items"][0]["debit"]) == 2
+        other = query(bank_account_id=accounts[1], page=2, **args)
+        assert other["items"][0]["currency"] == "NIO"
+        assert Decimal(other["items"][0]["debit"]) == 1
+        args["date_to"] = "2026-11-01"
+        assert query(bank_account_id=accounts[1], **args)["total_items"] == 1

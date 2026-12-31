@@ -39,6 +39,7 @@ from sqlalchemy.sql.expression import ColumnElement
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.functions import FunctionElement, GenericFunction, coalesce
 from sqlalchemy.sql.functions import sum as _sqlalchemy_sum
+from sqlalchemy.sql.visitors import InternalTraversal
 from sqlalchemy.types import TypeDecorator
 
 DECIMAL_COLLATION = "cacao_decimal"
@@ -547,6 +548,9 @@ class _NumericCollate(ColumnElement):
     """Aplica la collation numérica de SQLite a una expresión decimal."""
 
     __visit_name__ = "numeric_collate"
+    # La columna o el agregado envuelto distingue las claves de compilación.
+    inherit_cache = True
+    _traverse_internals = [("wrapped_expression", InternalTraversal.dp_clauseelement)]
 
     def __init__(self, expression: Any) -> None:
         """Conserva la expresión cuya comparación debe ser numérica."""

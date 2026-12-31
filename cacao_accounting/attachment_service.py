@@ -339,33 +339,24 @@ def _classify_ole(path: str) -> str | None:
     return None
 
 
-def _decode_text(path: str) -> str | None:
-    """Decodifica texto real, rechazando contenido binario con NUL."""
-    with open(path, "rb") as handle:
-        data = handle.read()
-    if b"\x00" in data:
-        return None
+def _classify_text(path: str) -> str | None:
+    """Valida el archivo completo conservando solo el prefijo sin espacios."""
+    limit = max(map(len, _HTML_PREFIXES))
     for encoding in ("utf-8-sig", "cp1252"):
+        prefix = ""
         try:
-            return data.decode(encoding)
+            with open(path, encoding=encoding, newline="") as handle:
+                while chunk := handle.read(65536):
+                    if "\x00" in chunk:
+                        return None
+                    if len(prefix) < limit:
+                        if not prefix:
+                            chunk = chunk.lstrip()
+                        prefix += chunk[: limit - len(prefix)]
         except UnicodeDecodeError:
             continue
+        return "markup" if prefix.lower().startswith(_HTML_PREFIXES) else "text"
     return None
-
-
-def _looks_like_markup(text: str) -> bool:
-    """Rechaza HTML/SVG/XML aunque se presenten como texto plano."""
-    return text.lstrip().lower().startswith(_HTML_PREFIXES)
-
-
-def _classify_text(path: str) -> str | None:
-    """Clasifica texto plano o CSV y bloquea markup ejecutable."""
-    text = _decode_text(path)
-    if text is None:
-        return None
-    if _looks_like_markup(text):
-        return "markup"
-    return "text"
 
 
 def _detect_kind(path: str, header: bytes) -> str | None:

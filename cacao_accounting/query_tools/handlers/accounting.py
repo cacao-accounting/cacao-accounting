@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_
+from sqlalchemy import and_, bindparam, case, func, or_
 
 from cacao_accounting.database import (
     AccountingPeriod,
@@ -69,22 +71,26 @@ def list_accounting_periods(
 
     _page, _page_size = paginate(page, page_size)
 
-    query = database.select(AccountingPeriod).where(AccountingPeriod.entity == company_id)
+    query = database.select(
+        AccountingPeriod.id,
+        AccountingPeriod.name,
+        AccountingPeriod.status,
+        AccountingPeriod.is_closed,
+        AccountingPeriod.start,
+        AccountingPeriod.end,
+        AccountingPeriod.fiscal_year_id,
+    ).where(AccountingPeriod.entity == company_id)
 
     if status == "open":
         query = query.where(AccountingPeriod.is_closed == False)  # noqa: E712
     elif status == "closed":
         query = query.where(AccountingPeriod.is_closed == True)  # noqa: E712
 
-    total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
+    total = database.session.execute(query.with_only_columns(func.count(), maintain_column_froms=True)).scalar() or 0
 
-    rows = (
-        database.session.execute(
-            query.order_by(AccountingPeriod.start.desc()).offset((_page - 1) * _page_size).limit(_page_size)
-        )
-        .scalars()
-        .all()
-    )
+    rows = database.session.execute(
+        query.order_by(AccountingPeriod.start.desc()).offset((_page - 1) * _page_size).limit(_page_size)
+    ).all()
 
     items = [
         {
@@ -146,7 +152,18 @@ def search_accounts(
 
     _page, _page_size = paginate(page, page_size)
 
-    q = database.select(Accounts).where(Accounts.entity == company_id)
+    q = database.select(
+        Accounts.id,
+        Accounts.code,
+        Accounts.name,
+        Accounts.classification,
+        Accounts.type_,
+        Accounts.account_type,
+        Accounts.group,
+        Accounts.parent,
+        Accounts.currency,
+        Accounts.active,
+    ).where(Accounts.entity == company_id)
 
     if query:
         like = f"%{query}%"
@@ -155,11 +172,9 @@ def search_accounts(
         values = account_classification_filter_values(classification)
         q = q.where(func.lower(func.trim(Accounts.classification)).in_(values))
 
-    total = database.session.execute(database.select(func.count()).select_from(q.subquery())).scalar() or 0
+    total = database.session.execute(q.with_only_columns(func.count(), maintain_column_froms=True)).scalar() or 0
 
-    rows = (
-        database.session.execute(q.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).scalars().all()
-    )
+    rows = database.session.execute(q.order_by(Accounts.code).offset((_page - 1) * _page_size).limit(_page_size)).all()
 
     items = [
         {
@@ -320,6 +335,46 @@ def get_trial_balance(
     return response
 
 
+@lru_cache(maxsize=2)
+def _ledger_statements(filter_account: bool) -> tuple[Any, Any]:
+    """Reutiliza el SQL del mayor con y sin cuenta, sin retener datos de la solicitud."""
+    from cacao_accounting.cancellation_scope import effective_gl_scope
+
+    cutoff: Any = bindparam("end_date")
+    query = database.select(
+        GLEntry.id,
+        GLEntry.posting_date,
+        GLEntry.account_id,
+        GLEntry.debit,
+        GLEntry.credit,
+        GLEntry.debit_in_account_currency,
+        GLEntry.credit_in_account_currency,
+        GLEntry.exchange_rate,
+        GLEntry.account_currency,
+        GLEntry.company_currency,
+        GLEntry.voucher_type,
+        GLEntry.voucher_id,
+        GLEntry.document_no,
+        GLEntry.remarks,
+        GLEntry.cost_center_code,
+        GLEntry.unit_code,
+        GLEntry.project_code,
+        GLEntry.party_type,
+        GLEntry.party_id,
+    ).where(
+        GLEntry.company == bindparam("company_id"),
+        GLEntry.ledger_id == bindparam("book_id"),
+        GLEntry.posting_date >= bindparam("start_date"),
+        GLEntry.posting_date <= cutoff,
+        *effective_gl_scope(cutoff),
+    )
+    if filter_account:
+        query = query.where(GLEntry.account_id == bindparam("selected_account"))
+    count = query.with_only_columns(func.count(), maintain_column_froms=True)
+    page = query.order_by(GLEntry.posting_date, GLEntry.created, GLEntry.id).offset(bindparam("skip")).limit(bindparam("size"))
+    return count, page
+
+
 @query_tool(
     name="accounting.get_general_ledger",
     description=_l("Consulta los movimientos del libro mayor por cuenta."),
@@ -370,29 +425,17 @@ def get_general_ledger(
         raise ValueError(_("El libro contable requiere una moneda funcional configurada."))
 
     _page, _page_size = paginate(page, page_size)
-    from cacao_accounting.cancellation_scope import effective_gl_scope
-
-    query = (
-        database.select(GLEntry)
-        .where(GLEntry.company == company_id)
-        .where(GLEntry.ledger_id == ledger_id)
-        .where(GLEntry.posting_date >= date_from)
-        .where(GLEntry.posting_date <= date_to)
-        .where(*effective_gl_scope(date_to))
-    )
-
+    count, statement = _ledger_statements(bool(account_id))
+    params = {
+        "company_id": company_id,
+        "book_id": ledger_id,
+        "start_date": date.fromisoformat(date_from),
+        "end_date": date.fromisoformat(date_to),
+    }
     if account_id:
-        query = query.where(GLEntry.account_id == account_id)
-
-    total = database.session.execute(database.select(func.count()).select_from(query.subquery())).scalar() or 0
-
-    rows = (
-        database.session.execute(
-            query.order_by(GLEntry.posting_date, GLEntry.created).offset((_page - 1) * _page_size).limit(_page_size)
-        )
-        .scalars()
-        .all()
-    )
+        params["selected_account"] = account_id
+    total = database.session.scalar(count, params) or 0
+    rows = database.session.execute(statement, {**params, "skip": (_page - 1) * _page_size, "size": _page_size})
 
     items = [
         {
