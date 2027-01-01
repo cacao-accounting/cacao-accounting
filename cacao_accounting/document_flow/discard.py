@@ -6,7 +6,7 @@ from typing import Any
 from flask_login import current_user
 from werkzeug.exceptions import Forbidden
 
-from cacao_accounting.audit_trail_service import log_cancel
+from cacao_accounting.audit_trail_service import log_discard
 from cacao_accounting.database import ApprovalRequest, DocumentRelation, database
 from cacao_accounting.database.utc import utcnow
 from cacao_accounting.decorators import exige_acceso_compania
@@ -73,6 +73,6 @@ def discard_draft(kind: str, company: str, identifier: str, version: int, reason
     document.cancelled_by = actor
     document.cancel_reason = reason.strip()
     with audit_actor(actor, str(current_user.name or actor)):
-        log_cancel(document)
+        log_discard(document)
         database.session.flush()
     return dict(company_id=company, document_id=identifier, document_no=document.document_no, kind=kind, docstatus=2)

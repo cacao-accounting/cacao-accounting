@@ -67,3 +67,22 @@ def test_discard_http(entorno_contable_aislado):
     assert client.post(url, data=dict(data, confirm="otro")).status_code == 400
     assert client.post(url, data=data).status_code == 303
     assert client.post(url, data=data).status_code == 409
+
+
+@pytest.mark.parametrize("kind,side", [("sales_invoice", "customer"), ("purchase_invoice", "supplier")])
+def test_no_discarded_invoice_at_prior_cutoff(entorno_contable_aislado, kind, side):
+    """A discarded draft never existed in a ledger, unlike a later cancellation."""
+    from datetime import datetime, timezone
+    from cacao_accounting.reportes.services import SubledgerFilters, get_ar_ap_subledger
+
+    with entorno_contable_aislado.app.test_request_context("/"):
+        login_user(database.session.query(User).filter_by(user="admin").one())
+        model = get_document_type(kind).header_model
+        common = dict(company="cacao", posting_date=date(2026, 5, 1), transaction_currency="NIO", grand_total=100)
+        draft = model(**common, docstatus=0)
+        cancelled = model(**common, docstatus=2, cancelled_at=datetime(2026, 6, 1, tzinfo=timezone.utc))
+        database.session.add_all([draft, cancelled])
+        database.session.flush()
+        discard_draft(kind, "cacao", draft.id, draft.version, "QA")
+        report = get_ar_ap_subledger(SubledgerFilters(company="cacao", party_type=side, as_of_date=date(2026, 5, 31)))
+        assert {row.source_id for row in report.rows} == {cancelled.id}
