@@ -955,3 +955,36 @@ def test_betty_transfer_conversion(entorno_contable_aislado, monkeypatch, revers
         assert payment.paid_amount == Decimal(amount)
         assert payment.received_amount == Decimal(received)
         database.session.rollback()
+
+
+def test_betty_one_deposit_two_invoices(entorno_contable_aislado, monkeypatch):
+    """Aplica un depósito sin multiplicar referencias ni movimientos bancarios."""
+    from cacao_accounting.bancos import mcp
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        bank = _bank_account()
+        first = _posted_invoice(total="700")
+        second = _posted_invoice(total="980")
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="receive",
+            bank_account_id=bank.id,
+            party_id=first.customer_id,
+            posting_date=FECHA.isoformat(),
+            amount="1680",
+            currency="NIO",
+            reference_no="DEPOSITO-UNICO",
+        )
+        lines = [{"invoice_id": first.id, "amount": "700"}, {"invoice_id": second.id, "amount": "980"}]
+        for invalid in ([lines[0], lines[0]], [lines[0], dict(lines[1], amount="979")]):
+            with pytest.raises(ValueError):
+                mcp.post_bank_operation(**args, allocations=invalid)
+        payment = mcp.post_bank_operation(**args, allocations=lines)
+        assert payment.received_amount == Decimal("1680")
+        assert compute_outstanding_amount(first) == compute_outstanding_amount(second) == 0
+        with pytest.raises(ValueError, match="Referencia"):
+            mcp.post_bank_operation(**args, allocations=lines)
+        database.session.rollback()

@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from cacao_accounting.approval_policy import mcp_autoapproval_eligibility
 from cacao_accounting.audit_trail_service import mcp_autoapproval_scope
-from cacao_accounting.bancos.collection_service import _load_collection_account, create_payment
+from cacao_accounting.bancos.collection_service import _load_collection_account, _load_collection_invoice, create_payment
 from cacao_accounting.bancos.services import currency_decimals
 from cacao_accounting.database import BankAccount, PaymentEntry, User, database
 from cacao_accounting.i18n import _
@@ -67,6 +67,36 @@ def _validate_method(kind: str, mode_of_payment: str, target_currency: str, rece
         raise ValueError(_("El destino solo corresponde a transferencias internas."))
 
 
+def _deposit_lines(
+    company: str, party_id: str, currency: str, total: Decimal, allocations: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Valida el reparto antes de entregar un único cobro a Tesorería."""
+    if not 2 <= len(allocations) <= 100:
+        raise ValueError(_("Indique entre dos y cien facturas."))
+    amounts: dict[str, Decimal] = {}
+    for part in allocations:
+        identifier = part["invoice_id"].strip()
+        if not identifier or identifier in amounts:
+            raise ValueError(_("Factura ausente o repetida."))
+        amounts[identifier] = _amount(part["amount"], currency)
+    if sum(amounts.values(), Decimal("0")) != total:
+        raise ValueError(_("Las asignaciones no suman el depósito."))
+    lines = []
+    for identifier, allocated in sorted(amounts.items()):
+        invoice = _load_collection_invoice(company, identifier)
+        if invoice.customer_id != party_id or invoice.transaction_currency != currency:
+            raise ValueError(_("La factura no pertenece al cliente o moneda del cobro."))
+        lines.append(
+            dict(
+                reference_type="sales_invoice",
+                flow_source_type="sales_invoice",
+                reference_id=identifier,
+                allocated_amount=str(allocated),
+            )
+        )
+    return lines
+
+
 def post_bank_operation(
     *,
     actor_id: str,
@@ -84,6 +114,7 @@ def post_bank_operation(
     mode_of_payment: str = "transfer",
     target_currency: str = "",
     received_amount: str = "",
+    allocations: list[dict[str, str]] | None = None,
 ) -> PaymentEntry:
     """Valida la delegación y registra en la transacción MCP del llamador."""
     actor = database.session.get(User, actor_id, populate_existing=True)
@@ -112,6 +143,11 @@ def post_bank_operation(
     ).first()
     if existing:
         raise ValueError(_("Referencia bancaria ya registrada."))
+    if allocations is not None:
+        if kind != "receive" or invoice_id:
+            raise ValueError(_("Las asignaciones requieren un cobro sin factura individual."))
+        details["lines"] = _deposit_lines(company_id, party_id, currency, value, allocations)
+        details["advance_mode"] = False
     payload = dict(
         company=company_id,
         payment_type=kind,
