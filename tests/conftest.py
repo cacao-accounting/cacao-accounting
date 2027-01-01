@@ -972,3 +972,16 @@ def reloj_pronostico(monkeypatch: pytest.MonkeyPatch) -> date:
 
     monkeypatch.setattr(cash_forecast_service, "date", _FechaCongelada)
     return PRONOSTICO_HOY
+
+
+@pytest.fixture
+def reloj_fondeo_caja_chica(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fija el desembolso de la ruta dentro del período abierto de mayo de FY2026."""
+    from cacao_accounting.bancos import routes
+
+    class _FechaFondeo(date):
+        @classmethod
+        def today(cls) -> Self:
+            return cls(2026, 5, 31)
+
+    monkeypatch.setattr(routes, "date", _FechaFondeo)

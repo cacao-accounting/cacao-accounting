@@ -29,6 +29,7 @@
   </button>
 </form>
 {% endif %}
+{{ macros.discard_button('sales_request', registro) }}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('ventas.ventas_pedido_venta_submit', request_id=registro.id),

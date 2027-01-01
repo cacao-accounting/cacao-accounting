@@ -251,43 +251,39 @@ def get_trial_balance(
     _page, _page_size = paginate(page, page_size)
     from cacao_accounting.cancellation_scope import effective_gl_scope
 
+    start = date.fromisoformat(date_from)
+    end = date.fromisoformat(date_to)
+    if start > end:
+        raise ValueError(_("El rango de fechas no es válido."))
     query = (
         database.select(
             GLEntry.account_id,
             Accounts.code,
             Accounts.name,
+            func.coalesce(func.sum(case((GLEntry.posting_date < start, GLEntry.debit - GLEntry.credit), else_=0)), 0).label(
+                "opening_balance"
+            ),
             func.coalesce(
-                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)), 0
-            ).label("opening_balance"),
-            func.coalesce(
-                func.sum(
-                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
-                ),
+                func.sum(case((and_(GLEntry.posting_date >= start, GLEntry.posting_date <= end), GLEntry.debit), else_=0)),
                 0,
             ).label("total_debit"),
             func.coalesce(
-                func.sum(
-                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
-                ),
+                func.sum(case((and_(GLEntry.posting_date >= start, GLEntry.posting_date <= end), GLEntry.credit), else_=0)),
                 0,
             ).label("total_credit"),
         )
         .join(Accounts, GLEntry.account_id == Accounts.id)
         .where(GLEntry.company == company_id)
         .where(GLEntry.ledger_id == ledger_id)
-        .where(GLEntry.posting_date <= date_to)
-        .where(*effective_gl_scope(date_to))
+        .where(GLEntry.posting_date <= end)
+        .where(*effective_gl_scope(end))
         .group_by(GLEntry.account_id, Accounts.code, Accounts.name)
         .having(
             or_(
-                func.sum(case((GLEntry.posting_date < date_from, GLEntry.debit - GLEntry.credit), else_=0)) != 0,
-                func.sum(
-                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.debit), else_=0)
-                )
+                func.sum(case((GLEntry.posting_date < start, GLEntry.debit - GLEntry.credit), else_=0)) != 0,
+                func.sum(case((and_(GLEntry.posting_date >= start, GLEntry.posting_date <= end), GLEntry.debit), else_=0))
                 != 0,
-                func.sum(
-                    case((and_(GLEntry.posting_date >= date_from, GLEntry.posting_date <= date_to), GLEntry.credit), else_=0)
-                )
+                func.sum(case((and_(GLEntry.posting_date >= start, GLEntry.posting_date <= end), GLEntry.credit), else_=0))
                 != 0,
             )
         )

@@ -778,7 +778,8 @@ def _subledger_row(
     return (
         ReportRow(
             values={
-                "document_type": document_type,
+                "document_type": getattr(document, "document_type", None) or document_type,
+                "document_family": document_type,
                 "document_id": document_label,
                 "document_no": document_label,
                 "posting_date": document.posting_date,
@@ -786,6 +787,8 @@ def _subledger_row(
                 "party_reference_id": party_display,
                 "original_amount": original,
                 "paid_amount": paid,
+                "applied_amount": original - outstanding,
+                "adjustment_amount": original - outstanding - paid,
                 "outstanding_amount": outstanding,
                 "transaction_currency": document.transaction_currency,
                 "currency": document.base_currency or document.transaction_currency,
@@ -876,6 +879,7 @@ def _payment_subledger_row(
     row = ReportRow(
         values={
             "document_type": "payment_entry",
+            "document_family": "payment_entry",
             "document_id": document_label,
             "document_no": document_label,
             "posting_date": payment.posting_date,
@@ -883,6 +887,8 @@ def _payment_subledger_row(
             "party_reference_id": party_display or None,
             "original_amount": original,
             "paid_amount": paid,
+            "applied_amount": original - outstanding,
+            "adjustment_amount": original - outstanding - paid,
             "outstanding_amount": outstanding,
             "transaction_currency": payment.currency,
             "currency": payment.base_currency or payment.currency,
@@ -897,10 +903,19 @@ def _subledger_totals(rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]]) -
     """Aggregate signed subledger values without adding unlike currencies."""
     report_rows = [row for row, _original, _paid, _outstanding in rows]
     grouped: dict[str, dict[str, Decimal]] = {}
-    unresolved = {field: Decimal("0") for field in ("original_amount", "paid_amount", "outstanding_amount")}
+    unresolved = {
+        field: Decimal("0")
+        for field in ("original_amount", "paid_amount", "applied_amount", "adjustment_amount", "outstanding_amount")
+    }
     for row, original, paid, outstanding in rows:
         currency = row.values.get("currency")
-        amounts = {"original_amount": original, "paid_amount": paid, "outstanding_amount": outstanding}
+        amounts = {
+            "original_amount": original,
+            "paid_amount": paid,
+            "applied_amount": original - outstanding,
+            "adjustment_amount": original - outstanding - paid,
+            "outstanding_amount": outstanding,
+        }
         if not currency:
             for field, amount in amounts.items():
                 unresolved[field] += amount
@@ -947,6 +962,8 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
             "party_reference_id",
             "original_amount",
             "paid_amount",
+            "applied_amount",
+            "adjustment_amount",
             "outstanding_amount",
             "transaction_currency",
             "currency",
@@ -2147,13 +2164,14 @@ def _append_slow_moving_row(
     warehouse: str,
     actual_qty: Decimal,
     stock_value: Decimal,
-    latest: dict[tuple[str, str], date],
+    last_out: date | None,
+    stocked_since: date,
     cutoff: date,
     threshold: date,
 ) -> None:
     """Append a slow-moving item row if it meets the inactivity threshold."""
-    last_out = latest.get((item_code, warehouse))
-    if last_out is not None and last_out >= threshold:
+    inactive_since = max(stocked_since, last_out or date.min)
+    if inactive_since >= threshold:
         return
     rows.append(
         ReportRow(
@@ -2163,7 +2181,8 @@ def _append_slow_moving_row(
                 "actual_qty": actual_qty,
                 "stock_value": stock_value,
                 "last_outgoing_date": last_out,
-                "inactive_days": (cutoff - last_out).days if last_out else None,
+                "stocked_since": stocked_since,
+                "inactive_days": (cutoff - inactive_since).days,
             }
         )
     )
@@ -2221,26 +2240,30 @@ def get_slow_moving_items(
     reversed_ids = _stock_reversal_ids_as_of(filters.company, cutoff, filters.item_code, filters.warehouse)
     balances: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
     latest: dict[tuple[str, str], date] = {}
-    for entry in database.session.execute(query).scalars():
+    stocked_since: dict[tuple[str, str], date] = {}
+    ordered = query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.posting_time, StockLedgerEntry.id)
+    for entry in database.session.execute(ordered).scalars():
+        if entry.is_reversal or str(entry.id) in reversed_ids:
+            continue
         key = (entry.item_code, entry.warehouse)
         qty, value = balances.get(key, (Decimal("0"), Decimal("0")))
         balances[key] = (
             qty + _decimal_value(entry.qty_change),
             value + _decimal_value(entry.stock_value_difference),
         )
-        if (
-            entry.qty_change is not None
-            and _decimal_value(entry.qty_change) < 0
-            and not entry.is_reversal
-            and str(entry.id) not in reversed_ids
-        ):
+        if qty <= 0 < balances[key][0]:
+            stocked_since[key] = entry.posting_date
+        if _decimal_value(entry.qty_change) < 0:
             latest[key] = max(latest.get(key, date.min), entry.posting_date)
     rows: list[ReportRow] = []
     threshold = cutoff - timedelta(days=inactivity_days)
     for (item_code, warehouse), (actual_qty, stock_value) in sorted(balances.items()):
         if actual_qty <= 0:
             continue
-        _append_slow_moving_row(rows, item_code, warehouse, actual_qty, stock_value, latest, cutoff, threshold)
+        key = (item_code, warehouse)
+        _append_slow_moving_row(
+            rows, item_code, warehouse, actual_qty, stock_value, latest.get(key), stocked_since[key], cutoff, threshold
+        )
     return PaginatedReport(
         rows=rows,
         totals={"stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0"))},

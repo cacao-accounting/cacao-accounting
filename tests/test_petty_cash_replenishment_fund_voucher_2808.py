@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import calendar
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -90,12 +89,6 @@ def _crear_fondo(
     """Crea fondo con saldo GL inicial, gastos contabilizados y vale opcional."""
     suffix = uuid4().hex[:6].upper()
     with env.app.app_context():
-        today = date.today()
-        _ensure_period(
-            f"P-{today.year}-{today.month:02d}",
-            date(today.year, today.month, 1),
-            date(today.year, today.month, calendar.monthrange(today.year, today.month)[1]),
-        )
         bank_gl_id = str(database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one().id)
         admin_id = str(database.session.execute(select(User).filter_by(user="admin")).scalar_one().id)
         fund_gl = Accounts(
@@ -257,7 +250,7 @@ def _aprobar_por_ui(env, client, replenishment_id: str) -> None:
     )
 
 
-def test_reposicion_con_vale_abierto_no_reponer_el_vale(entorno_contable_aislado):
+def test_reposicion_con_vale_abierto_no_reponer_el_vale(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Fondo 500, gasto 100 y vale abierto 50: la reposición es 100, no 150."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -324,7 +317,7 @@ def test_reposicion_con_vale_abierto_no_reponer_el_vale(entorno_contable_aislado
         assert petty_cash_ledger_balance(fund) - petty_cash_open_vouchers_total(fund) == Decimal("450")
 
 
-def test_reposicion_sin_vale_abierto_restituye_el_fondo_autorizado(entorno_contable_aislado):
+def test_reposicion_sin_vale_abierto_restituye_el_fondo_autorizado(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Fondo 500 y gasto 100 sin vale: la reposición de 100 deja 500 disponibles."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -360,7 +353,7 @@ def test_reposicion_sin_vale_abierto_restituye_el_fondo_autorizado(entorno_conta
         assert petty_cash_open_vouchers_total(fund) == Decimal("0")
 
 
-def test_incremento_real_del_fondo_no_confunde_vale_abierto_con_deficit(entorno_contable_aislado):
+def test_incremento_real_del_fondo_no_confunde_vale_abierto_con_deficit(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Fondo 500→800 con vale abierto de 50 solicita 300, no 350."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -383,7 +376,7 @@ def test_incremento_real_del_fondo_no_confunde_vale_abierto_con_deficit(entorno_
             assert petty_cash_pending_replenishment_total(fund) == Decimal("0")
 
 
-def test_liquidar_vale_en_periodo_siguiente_conserva_arqueo_anterior(entorno_contable_aislado):
+def test_liquidar_vale_en_periodo_siguiente_conserva_arqueo_anterior(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """El arqueo al corte 2026-05-31 permanece idéntico tras liquidar el vale en junio."""
     env = entorno_contable_aislado
     with env.app.app_context():

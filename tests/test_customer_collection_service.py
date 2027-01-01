@@ -154,10 +154,11 @@ def _posted_invoice(
     exchange_rate: str = "1",
     rate: str | None = None,
     is_pos: bool = False,
+    customer_code: str = "CLI001",
 ) -> SalesInvoice:
     """Crea y contabiliza una factura de venta para el cobro de prueba."""
     admin = _admin()
-    customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+    customer = database.session.execute(select(Party).filter_by(code=customer_code)).scalar_one()
     item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
     income = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
     amount = Decimal(total)
@@ -867,14 +868,18 @@ def test_collection_rejects_invalid_bridge_account_without_posting(entorno_conta
         )
 
 
-@pytest.mark.parametrize("kind", ["receive", "internal_transfer", "credit_note", "debit_note", "pay"])
+@pytest.mark.parametrize(
+    "kind", ["receive", "internal_transfer", "credit_note", "debit_note", "pay", "cash_receive", "cash_pay"]
+)
 def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, kind):
     """Verifica contabilización real, delegación y referencias duplicadas."""
     from cacao_accounting.bancos import mcp
 
     with entorno_contable_aislado_o_postgresql.app.app_context():
         admin = _admin()
-        bank = _bank_account()
+        cash = kind.startswith("cash_")
+        kind = kind.removeprefix("cash_")
+        bank = _cash_account() if cash else _bank_account()
         extra = {}
         if kind == "receive":
             invoice = _posted_invoice()
@@ -884,6 +889,7 @@ def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, 
         elif kind == "internal_transfer":
             target = _cash_account()
             target.account_kind = "bank"
+            database.session.get(Accounts, target.gl_account_id).account_type = "bank"
             extra = dict(target_bank_account_id=target.id)
         else:
             extra = dict(offset_account_id=_bridge_account().id)
@@ -896,14 +902,144 @@ def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, 
             amount="10",
             currency="NIO",
             reference_no="BETTY-1",
+            mode_of_payment="cash" if cash else "transfer",
             **extra,
         )
         monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: False)
         with pytest.raises(PermissionError):
             mcp.post_bank_operation(**args)
         monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        if cash:
+            with pytest.raises(ValueError):
+                mcp.post_bank_operation(**dict(args, mode_of_payment="transfer"))
         payment = mcp.post_bank_operation(**args)
+        assert payment.bank_account_id == bank.id
         assert payment.docstatus == 1 and payment.payment_type == kind
+        with pytest.raises(ValueError, match="Referencia"):
+            mcp.post_bank_operation(**args)
+        database.session.rollback()
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_betty_transfer_conversion(entorno_contable_aislado, monkeypatch, reverse):
+    """Exige que ambos importes coincidan con Tesorería antes del posteo."""
+    from cacao_accounting.bancos import mcp
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        nio = _bank_account()
+        usd = _cash_account(currency="USD")
+        usd.account_kind = "bank"
+        database.session.get(Accounts, usd.gl_account_id).account_type = "bank"
+        database.session.add(ExchangeRate(origin="USD", destination="NIO", date=FECHA, rate=Decimal("36.50")))
+        database.session.flush()
+        source, target, amount, received = (usd, nio, "10", "365") if reverse else (nio, usd, "365", "10")
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="internal_transfer",
+            bank_account_id=source.id,
+            target_bank_account_id=target.id,
+            posting_date=FECHA.isoformat(),
+            amount=amount,
+            currency=source.currency,
+            target_currency=target.currency,
+            reference_no="BETTY-FX",
+        )
+        with pytest.raises(ValueError):
+            mcp.post_bank_operation(**args)
+        with pytest.raises(ValueError):
+            mcp.post_bank_operation(**args, received_amount="99")
+        payment = mcp.post_bank_operation(**args, received_amount=received)
+        assert payment.docstatus == 1
+        assert payment.paid_amount == Decimal(amount)
+        assert payment.received_amount == Decimal(received)
+        database.session.rollback()
+
+
+def test_betty_one_deposit_two_invoices(entorno_contable_aislado, monkeypatch):
+    """Aplica un depósito sin multiplicar referencias ni movimientos bancarios."""
+    from cacao_accounting.bancos import mcp
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        bank = _bank_account()
+        first = _posted_invoice(total="700")
+        second = _posted_invoice(total="980")
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="receive",
+            bank_account_id=bank.id,
+            party_id=first.customer_id,
+            posting_date=FECHA.isoformat(),
+            amount="1680",
+            currency="NIO",
+            reference_no="DEPOSITO-UNICO",
+        )
+        lines = [{"invoice_id": first.id, "amount": "700"}, {"invoice_id": second.id, "amount": "980"}]
+        for invalid in ([lines[0], lines[0]], [lines[0], dict(lines[1], amount="979")]):
+            with pytest.raises(ValueError):
+                mcp.post_bank_operation(**args, allocations=invalid)
+        payment = mcp.post_bank_operation(**args, allocations=lines)
+        assert payment.received_amount == Decimal("1680")
+        assert compute_outstanding_amount(first) == compute_outstanding_amount(second) == 0
+        with pytest.raises(ValueError, match="Referencia"):
+            mcp.post_bank_operation(**args, allocations=lines)
+        database.session.rollback()
+
+
+def test_betty_deposit_multiple_customers(entorno_contable_aislado, monkeypatch):
+    """Conserva la referencia bancaria y revierte el grupo si falla la segunda aplicación."""
+    from cacao_accounting.bancos import mcp
+    from cacao_accounting.database import CompanyParty
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        bank = _bank_account()
+        customer = Party(code="CLI-1860", name="Cliente adicional", is_customer=True)
+        database.session.add(customer)
+        database.session.flush()
+        database.session.add(CompanyParty(company="cacao", party_id=customer.id))
+        invoices = [
+            _posted_invoice(total="700"),
+            _posted_invoice(total="980"),
+            _posted_invoice(total="180", customer_code=customer.code),
+        ]
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="receive",
+            bank_account_id=bank.id,
+            party_id="MULTIPLE",
+            posting_date=FECHA.isoformat(),
+            amount="1860",
+            currency="NIO",
+            reference_no="REF-1860",
+            allocations=[dict(invoice_id=i.id, party_id=i.customer_id, amount=str(int(i.grand_total))) for i in invoices],
+        )
+        original = mcp.create_payment
+        calls = []
+
+        def fail_second(*params, **options):
+            if calls:
+                raise ValueError("segundo")
+            calls.append(True)
+            return original(*params, **options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mcp, "create_payment", fail_second)
+            with pytest.raises(ValueError, match="segundo"):
+                mcp.post_bank_operation(**args)
+        assert database.session.query(PaymentEntry).filter_by(reference_no="REF-1860").count() == 0
+        payments = mcp.post_bank_operation(**args)
+        assert len(payments) == 2
+        assert all(p.reference_no == "REF-1860" and p.docstatus == 1 for p in payments)
+        assert sorted(p.received_amount for p in payments) == [Decimal("180"), Decimal("1680")]
+        assert all(compute_outstanding_amount(invoice) == 0 for invoice in invoices)
         with pytest.raises(ValueError, match="Referencia"):
             mcp.post_bank_operation(**args)
         database.session.rollback()

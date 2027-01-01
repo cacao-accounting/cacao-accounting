@@ -252,6 +252,12 @@ def _report_rows(
         filters = dict(company="cacao", party_type=party_type, party_id=party_id, as_of_date=cutoff)
         aging = get_aging_report(AgingFilters(**filters))
         subledger = get_ar_ap_subledger(SubledgerFilters(**filters))
+        for amounts in [row.values for row in subledger.rows] + list(subledger.totals["by_currency"].values()):
+            assert amounts["original_amount"] - amounts["applied_amount"] == amounts["outstanding_amount"]
+            assert amounts["paid_amount"] + amounts["adjustment_amount"] == amounts["applied_amount"]
+        for row in subledger.rows:
+            if row.values["original_amount"] < 0 and row.values["document_family"] != "payment_entry":
+                assert row.values["document_type"] in {"sales_credit_note", "purchase_credit_note", "sales_return"}
         return (
             {row.source_id: row.values["outstanding_amount"] for row in aging.rows},
             {row.source_id: row.values["outstanding_amount"] for row in subledger.rows},

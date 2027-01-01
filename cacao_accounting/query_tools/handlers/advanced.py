@@ -712,7 +712,9 @@ def get_inventory_slow_moving_items(
         page=page,
         page_size=page_size,
     )
-    return _report_result(get_slow_moving_items(filters, inactivity_days), company_id, filters)
+    result = _report_result(get_slow_moving_items(filters, inactivity_days), company_id, filters)
+    result["provenance"]["filters"]["inactivity_days"] = inactivity_days
+    return result
 
 
 @query_tool(

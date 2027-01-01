@@ -38,6 +38,7 @@
 </form>
 {% endif %}
 {% endif %}
+{{ macros.discard_button(registro.document_type or 'purchase_invoice', registro) }}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('compras.compras_factura_compra_submit', invoice_id=registro.id),

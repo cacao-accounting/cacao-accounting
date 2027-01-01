@@ -28,6 +28,7 @@
   </button>
 </form>
 {% endif %}
+{{ macros.discard_button('sales_order', registro) }}
 {% if (registro.docstatus == 0 and can_approve) or (registro.docstatus == 1 and can_cancel) %}
 {{ macros.workflow_buttons(
             registro.docstatus,

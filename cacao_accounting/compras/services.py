@@ -1334,6 +1334,13 @@ def _msg_item_no_comprable(item_code: str) -> str:
     return _("El item %(item_code)s no está habilitado para compra.") % {"item_code": item_code}
 
 
+def _discounted_order_amount(gross: Decimal, percentage: Decimal, discount: Decimal) -> Decimal:
+    """Aplica el descuento comercial antes del redondeo de la moneda."""
+    if percentage > 0:
+        return gross * (Decimal("100") - percentage) / Decimal("100")
+    return max(gross - discount, Decimal("0")) if discount > 0 else gross
+
+
 def _save_purchase_order_line(
     order: Any,
     i: int,
@@ -1369,10 +1376,7 @@ def _save_purchase_order_line(
     if not (Decimal("0") <= discount_percentage <= Decimal("100")) or discount_amount < 0:
         raise DocumentFlowError(_("El descuento de la línea no es válido."), 400)
     raw_amount = (qty * rate) if award_items else _line_amount(i)
-    if discount_percentage > 0:
-        raw_amount = raw_amount * (Decimal("100") - discount_percentage) / Decimal("100")
-    elif discount_amount > 0:
-        raw_amount = max(raw_amount - discount_amount, Decimal("0"))
+    raw_amount = _discounted_order_amount(raw_amount, discount_percentage, discount_amount)
     amount = quantize_currency_amount(raw_amount, order.transaction_currency)
     linea = PurchaseOrderItem(
         purchase_order_id=order.id,
@@ -6626,6 +6630,9 @@ def _existing_mcp_purchase_request(reservation: str, fingerprint: str) -> dict[s
     return _mcp_purchase_request_result(document, total_qty)
 
 
+MCP_PURCHASE_ORDER_LINE_DISCOUNTS = True
+
+
 def create_purchase_order_draft_via_mcp(payload: Mapping[str, Any], *, idempotency_key: str) -> dict[str, Any]:
     """Create an idempotent S2P purchase-order draft through Cacao validations."""
     try:
@@ -6761,7 +6768,12 @@ def _add_mcp_purchase_order_line(
     qty = coerce_decimal(line.get("qty"), _("cantidad"), positive=True)
     rate = coerce_decimal(line.get("rate"), _("precio"), non_negative=True, max_fractional_digits=8)
     uom = str(line.get("uom") or item.default_uom or "").strip() or None
-    amount = quantize_currency_amount(qty * rate, str(order.transaction_currency))
+    percentage = coerce_decimal(line.get("discount_percentage", 0), _("descuento"), non_negative=True, max_fractional_digits=4)
+    discount = coerce_decimal(line.get("discount_amount", 0), _("descuento"), non_negative=True, max_fractional_digits=8)
+    if percentage > 100 or (percentage and discount) or discount > qty * rate:
+        raise ValueError(_("El descuento de la línea no es válido."))
+    gross = _discounted_order_amount(qty * rate, percentage, discount)
+    amount = quantize_currency_amount(gross, str(order.transaction_currency))
     base_amount, base_rate = _compute_base_amounts(amount, exchange_rate, base_currency)
     warehouse = str(line.get("warehouse") or "").strip() or None
     if warehouse:
@@ -6780,6 +6792,8 @@ def _add_mcp_purchase_order_line(
             uom=uom,
             qty_in_base_uom=_relation_qty_in_base_uom(item, qty, uom),
             rate=rate,
+            discount_percentage=percentage or None,
+            discount_amount=discount or None,
             amount=amount,
             base_rate=base_rate,
             base_amount=base_amount,
@@ -6787,6 +6801,84 @@ def _add_mcp_purchase_order_line(
         )
     )
     return qty, amount
+
+
+def _editable_order(company: str, identifier: str, version: int) -> PurchaseOrder:
+    """Bloquea una orden independiente sin compromisos ni aprobación en curso."""
+    from cacao_accounting.database import ApprovalRequest
+
+    exige_acceso_compania("purchases", company, "editar")
+    order = database.session.execute(
+        database.select(PurchaseOrder)
+        .filter_by(company=company, id=identifier, docstatus=0, version=version)
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if (
+        order is None
+        or order.purchase_award_id
+        or order.tax_template_id
+        or order.tax_total
+        or order.landed_cost_estimates_json
+    ):
+        raise ValueError(_("La orden no admite esta edición o cambió de versión."))
+    approval = database.select(ApprovalRequest.id).filter_by(company_id=company, document_id=identifier)
+    relations = (
+        database.select(DocumentRelation.id)
+        .filter_by(company=company, status="active")
+        .where((DocumentRelation.source_id == identifier) | (DocumentRelation.target_id == identifier))
+    )
+    if database.session.scalar(approval.limit(1)) or database.session.scalar(relations.limit(1)):
+        raise ValueError(_("No se puede sustituir líneas de una orden vinculada o en aprobación."))
+    _validated_purchase_supplier(order.supplier_id, company)
+    return order
+
+
+def update_purchase_order_draft_via_mcp(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Sustituye líneas sin confirmar la transacción reservada por el conector."""
+    from cacao_accounting.internal_control_service import audit_actor
+
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 500:
+        raise ValueError(_("La orden de compra debe tener entre 1 y 500 líneas."))
+    order = _editable_order(payload["company_id"], payload["order_id"], payload["expected_version"])
+    before = _capture_purchase_state(order)
+    items = database.select(PurchaseOrderItem).filter_by(purchase_order_id=order.id)
+    for item in database.session.scalars(items):
+        database.session.delete(item)
+    rate = _purchase_exchange_rate(order.company, order.posting_date, order.transaction_currency)
+    qty, total = _add_mcp_purchase_order_lines(order, payload, order.base_currency, rate)
+    order.total_qty = qty
+    order.total = order.net_total = order.grand_total = total
+    order.exchange_rate = rate
+    order.base_total = order.base_grand_total = quantize_currency_amount(total * rate, order.base_currency)
+    order.remarks = payload.get("remarks", order.remarks)
+    order.modified_by = str(current_user.id)
+    order.version += 1
+    database.session.flush()
+    with audit_actor(str(current_user.id), str(current_user.name or current_user.id)):
+        log_update(order, before=before, after=_capture_purchase_state(order), comment="source=mcp; operation=edit_draft")
+    fields = (
+        "id",
+        "item_code",
+        "qty",
+        "uom",
+        "rate",
+        "discount_amount",
+        "discount_percentage",
+        "amount",
+        "warehouse",
+        "description",
+    )
+    return {
+        **_mcp_purchase_order_result(order),
+        "version": order.version,
+        "tax_total": str(order.tax_total or 0),
+        "lines": [
+            {key: str(getattr(item, key)) if getattr(item, key) is not None else None for key in fields}
+            for item in database.session.scalars(items.order_by(PurchaseOrderItem.id))
+        ],
+    }
 
 
 def _finalize_mcp_purchase_order(

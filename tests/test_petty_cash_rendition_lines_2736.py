@@ -23,7 +23,6 @@ from cacao_accounting.bancos.services import (
     save_petty_cash_rendition_draft,
 )
 from cacao_accounting.database import (
-    AccountingPeriod,
     Accounts,
     Book,
     ComprobanteContableDetalle,
@@ -337,21 +336,7 @@ def test_ui_de_rendicion_retoma_borrador_y_contabiliza_una_vez(entorno_contable_
     app = entorno_contable_aislado.app
     ids = _escenario()
     voucher_id = _vale(ids["fund"])
-    with app.app_context():
-        if database.session.get(AccountingPeriod, "P2026-12-2736") is None:
-            database.session.add(
-                AccountingPeriod(
-                    id="P2026-12-2736",
-                    entity="cacao",
-                    fiscal_year_id="FY2026",
-                    name="Diciembre 2026",
-                    start=date(2026, 12, 1),
-                    end=date(2026, 12, 31),
-                    enabled=True,
-                    is_closed=False,
-                )
-            )
-            database.session.commit()
+    fecha_rendicion = date(2026, 5, 20)
     client = app.test_client()
     with client.session_transaction() as session:
         session["_user_id"] = ids["admin"]
@@ -362,6 +347,7 @@ def test_ui_de_rendicion_retoma_borrador_y_contabiliza_una_vez(entorno_contable_
         ruta,
         data={
             "action": "save",
+            "posting_date": fecha_rendicion.isoformat(),
             "rendition_account_0": "5201",
             "rendition_amount_0": "70",
             "rendition_cost_center_0": ids["cost_center"],
@@ -377,6 +363,7 @@ def test_ui_de_rendicion_retoma_borrador_y_contabiliza_una_vez(entorno_contable_
         ruta,
         data={
             "action": "post",
+            "posting_date": fecha_rendicion.isoformat(),
             "remainder_confirmed": "1",
             "rendition_account_0": "5201",
             "rendition_amount_0": "70",
@@ -397,11 +384,12 @@ def test_ui_de_rendicion_retoma_borrador_y_contabiliza_una_vez(entorno_contable_
         assert voucher.voucher_status == "liquidado"
         assert expense is not None and expense.docstatus == 1
         assert petty_cash_open_vouchers_total(fund, as_of_date=FECHA) == Decimal("200.00000000")
-        assert petty_cash_open_vouchers_total(fund, as_of_date=date.today()) == Decimal("0")
+        assert petty_cash_open_vouchers_total(fund, as_of_date=fecha_rendicion) == Decimal("0")
         retry = client.post(
             ruta,
             data={
                 "action": "post",
+                "posting_date": fecha_rendicion.isoformat(),
                 "remainder_confirmed": "1",
                 "rendition_account_0": "5201",
                 "rendition_amount_0": "170",

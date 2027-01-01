@@ -30,6 +30,7 @@
   </button>
 </form>
 {% endif %}
+{{ macros.discard_button('stock_entry', registro) }}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('inventario.inventario_entrada_submit', entry_id=registro.id),
