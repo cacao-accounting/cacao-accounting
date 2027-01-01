@@ -71,6 +71,8 @@ def test_balanza_query_tools_incluye_apertura_y_cierre(entorno_contable_aislado)
             date_to="2026-05-31",
         )
 
+    assert result["provenance"]["date_from"] == "2026-05-01"
+    assert result["provenance"]["date_to"] == "2026-05-31"
     rows = {item["account_code"]: item for item in result["items"]}
     first = rows[first_code]
     assert Decimal(first["opening_balance"]) == Decimal("100")
