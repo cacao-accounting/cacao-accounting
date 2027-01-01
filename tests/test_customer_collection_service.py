@@ -867,14 +867,18 @@ def test_collection_rejects_invalid_bridge_account_without_posting(entorno_conta
         )
 
 
-@pytest.mark.parametrize("kind", ["receive", "internal_transfer", "credit_note", "debit_note", "pay"])
+@pytest.mark.parametrize(
+    "kind", ["receive", "internal_transfer", "credit_note", "debit_note", "pay", "cash_receive", "cash_pay"]
+)
 def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, kind):
     """Verifica contabilización real, delegación y referencias duplicadas."""
     from cacao_accounting.bancos import mcp
 
     with entorno_contable_aislado_o_postgresql.app.app_context():
         admin = _admin()
-        bank = _bank_account()
+        cash = kind.startswith("cash_")
+        kind = kind.removeprefix("cash_")
+        bank = _cash_account() if cash else _bank_account()
         extra = {}
         if kind == "receive":
             invoice = _posted_invoice()
@@ -884,6 +888,7 @@ def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, 
         elif kind == "internal_transfer":
             target = _cash_account()
             target.account_kind = "bank"
+            database.session.get(Accounts, target.gl_account_id).account_type = "bank"
             extra = dict(target_bank_account_id=target.id)
         else:
             extra = dict(offset_account_id=_bridge_account().id)
@@ -896,14 +901,57 @@ def test_betty_bank_posting(entorno_contable_aislado_o_postgresql, monkeypatch, 
             amount="10",
             currency="NIO",
             reference_no="BETTY-1",
+            mode_of_payment="cash" if cash else "transfer",
             **extra,
         )
         monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: False)
         with pytest.raises(PermissionError):
             mcp.post_bank_operation(**args)
         monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        if cash:
+            with pytest.raises(ValueError):
+                mcp.post_bank_operation(**dict(args, mode_of_payment="transfer"))
         payment = mcp.post_bank_operation(**args)
+        assert payment.bank_account_id == bank.id
         assert payment.docstatus == 1 and payment.payment_type == kind
         with pytest.raises(ValueError, match="Referencia"):
             mcp.post_bank_operation(**args)
+        database.session.rollback()
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_betty_transfer_conversion(entorno_contable_aislado, monkeypatch, reverse):
+    """Exige que ambos importes coincidan con Tesorería antes del posteo."""
+    from cacao_accounting.bancos import mcp
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        nio = _bank_account()
+        usd = _cash_account(currency="USD")
+        usd.account_kind = "bank"
+        database.session.get(Accounts, usd.gl_account_id).account_type = "bank"
+        database.session.add(ExchangeRate(origin="USD", destination="NIO", date=FECHA, rate=Decimal("36.50")))
+        database.session.flush()
+        source, target, amount, received = (usd, nio, "10", "365") if reverse else (nio, usd, "365", "10")
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="internal_transfer",
+            bank_account_id=source.id,
+            target_bank_account_id=target.id,
+            posting_date=FECHA.isoformat(),
+            amount=amount,
+            currency=source.currency,
+            target_currency=target.currency,
+            reference_no="BETTY-FX",
+        )
+        with pytest.raises(ValueError):
+            mcp.post_bank_operation(**args)
+        with pytest.raises(ValueError):
+            mcp.post_bank_operation(**args, received_amount="99")
+        payment = mcp.post_bank_operation(**args, received_amount=received)
+        assert payment.docstatus == 1
+        assert payment.paid_amount == Decimal(amount)
+        assert payment.received_amount == Decimal(received)
         database.session.rollback()
