@@ -778,7 +778,8 @@ def _subledger_row(
     return (
         ReportRow(
             values={
-                "document_type": document_type,
+                "document_type": getattr(document, "document_type", None) or document_type,
+                "document_family": document_type,
                 "document_id": document_label,
                 "document_no": document_label,
                 "posting_date": document.posting_date,
@@ -786,6 +787,8 @@ def _subledger_row(
                 "party_reference_id": party_display,
                 "original_amount": original,
                 "paid_amount": paid,
+                "applied_amount": original - outstanding,
+                "adjustment_amount": original - outstanding - paid,
                 "outstanding_amount": outstanding,
                 "transaction_currency": document.transaction_currency,
                 "currency": document.base_currency or document.transaction_currency,
@@ -876,6 +879,7 @@ def _payment_subledger_row(
     row = ReportRow(
         values={
             "document_type": "payment_entry",
+            "document_family": "payment_entry",
             "document_id": document_label,
             "document_no": document_label,
             "posting_date": payment.posting_date,
@@ -883,6 +887,8 @@ def _payment_subledger_row(
             "party_reference_id": party_display or None,
             "original_amount": original,
             "paid_amount": paid,
+            "applied_amount": original - outstanding,
+            "adjustment_amount": original - outstanding - paid,
             "outstanding_amount": outstanding,
             "transaction_currency": payment.currency,
             "currency": payment.base_currency or payment.currency,
@@ -897,10 +903,19 @@ def _subledger_totals(rows: list[tuple[ReportRow, Decimal, Decimal, Decimal]]) -
     """Aggregate signed subledger values without adding unlike currencies."""
     report_rows = [row for row, _original, _paid, _outstanding in rows]
     grouped: dict[str, dict[str, Decimal]] = {}
-    unresolved = {field: Decimal("0") for field in ("original_amount", "paid_amount", "outstanding_amount")}
+    unresolved = {
+        field: Decimal("0")
+        for field in ("original_amount", "paid_amount", "applied_amount", "adjustment_amount", "outstanding_amount")
+    }
     for row, original, paid, outstanding in rows:
         currency = row.values.get("currency")
-        amounts = {"original_amount": original, "paid_amount": paid, "outstanding_amount": outstanding}
+        amounts = {
+            "original_amount": original,
+            "paid_amount": paid,
+            "applied_amount": original - outstanding,
+            "adjustment_amount": original - outstanding - paid,
+            "outstanding_amount": outstanding,
+        }
         if not currency:
             for field, amount in amounts.items():
                 unresolved[field] += amount
@@ -947,6 +962,8 @@ def get_ar_ap_subledger(filters: SubledgerFilters) -> PaginatedReport:
             "party_reference_id",
             "original_amount",
             "paid_amount",
+            "applied_amount",
+            "adjustment_amount",
             "outstanding_amount",
             "transaction_currency",
             "currency",
