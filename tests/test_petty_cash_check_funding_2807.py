@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import calendar
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -21,7 +20,6 @@ from cacao_accounting.bancos.reconciliation_service import (
 )
 from cacao_accounting.bancos.services import petty_cash_ledger_balance
 from cacao_accounting.database import (
-    AccountingPeriod,
     Accounts,
     Bank,
     BankAccount,
@@ -67,32 +65,6 @@ def _client(env, user_id: str | None = None):
     return client
 
 
-def _ensure_today_period() -> None:
-    """Garantiza un período abierto para la fecha operativa de la ruta HTTP."""
-    today = date.today()
-    existing = database.session.execute(
-        select(database.func.count(AccountingPeriod.id)).where(
-            AccountingPeriod.entity == "cacao",
-            AccountingPeriod.start <= today,
-            AccountingPeriod.end >= today,
-        )
-    ).scalar()
-    if existing:
-        return
-    database.session.add(
-        AccountingPeriod(
-            id=f"P-{uuid4().hex[:8]}",
-            entity="cacao",
-            fiscal_year_id="FY2026",
-            name="Período operativo de prueba",
-            start=date(today.year, today.month, 1),
-            end=date(today.year, today.month, calendar.monthrange(today.year, today.month)[1]),
-            enabled=True,
-            is_closed=False,
-        )
-    )
-
-
 def _escenario(
     env,
     *,
@@ -106,7 +78,6 @@ def _escenario(
     suffix = uuid4().hex[:6].upper()
     with env.app.app_context():
         bank_gl_id = str(database.session.execute(select(Accounts).filter_by(entity="cacao", code="1102")).scalar_one().id)
-        _ensure_today_period()
         fund_gl = Accounts(
             entity="cacao",
             code=f"PC-2807-{suffix}",
@@ -240,7 +211,7 @@ def _gl_balance(account_id: str) -> Decimal:
     return sum((entry.debit - entry.credit for entry in entries), Decimal("0"))
 
 
-def test_apertura_con_cheque_usa_chequera_y_queda_pendiente_de_conciliar(entorno_contable_aislado):
+def test_apertura_con_cheque_usa_chequera_y_queda_pendiente_de_conciliar(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Un cheque de 1.000 constituye el fondo una vez y se concilia con el extracto."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -384,7 +355,7 @@ def test_apertura_con_cheque_usa_chequera_y_queda_pendiente_de_conciliar(entorno
         assert item.status == "reconciled"
 
 
-def test_apertura_con_transferencia_conserva_flujo_existente(entorno_contable_aislado):
+def test_apertura_con_transferencia_conserva_flujo_existente(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Sin medio de pago explícito se conserva la transferencia y no consume chequera."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -414,7 +385,7 @@ def test_apertura_con_transferencia_conserva_flujo_existente(entorno_contable_ai
         assert _gl_balance(ids["bank_gl"]) == Decimal("-1000")
 
 
-def test_reposicion_con_cheque_usa_configuracion_y_credita_fondo(entorno_contable_aislado):
+def test_reposicion_con_cheque_usa_configuracion_y_credita_fondo(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Una reposición por cheque usa la chequera configurada y restituye el fondo."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -475,7 +446,7 @@ def test_reposicion_con_cheque_usa_configuracion_y_credita_fondo(entorno_contabl
         assert _gl_balance(ids["bank_gl"]) == Decimal("-100")
 
 
-def test_errores_de_chequera_y_numero_de_cheque_no_dejan_operacion_parcial(entorno_contable_aislado):
+def test_errores_de_chequera_y_numero_de_cheque_no_dejan_operacion_parcial(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """Chequera inexistente, prefijo incorrecto o número duplicado no crean pago ni GL."""
     env = entorno_contable_aislado
     client = _client(env)
@@ -531,7 +502,7 @@ def test_errores_de_chequera_y_numero_de_cheque_no_dejan_operacion_parcial(entor
             assert counter is not None and counter.last_used == 0
 
 
-def test_usuario_sin_permiso_de_edicion_no_puede_fondear_caja_chica(entorno_contable_aislado):
+def test_usuario_sin_permiso_de_edicion_no_puede_fondear_caja_chica(entorno_contable_aislado, reloj_fondeo_caja_chica):
     """La ruta de desembolso aplica la autorización existente antes de crear el pago."""
     env = entorno_contable_aislado
     with env.app.app_context():
