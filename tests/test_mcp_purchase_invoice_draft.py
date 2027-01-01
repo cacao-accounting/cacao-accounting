@@ -1267,6 +1267,25 @@ def test_mcp_purchase_order_draft_is_idempotent_audited_and_does_not_post(entorn
     with app.test_request_context("/"):
         admin = database.session.execute(database.select(User).filter_by(user="admin")).scalar_one()
         login_user(admin)
+        line = dict(payload["lines"][0], qty=1, rate=350)
+        discounted = dict(payload, lines=[line] * 11 + [dict(line, rate=600, discount_amount=300)])
+        saved = purchase_services.create_purchase_order_draft_via_mcp(discounted, idempotency_key="discount-order")
+        assert Decimal(saved["grand_total"]) == Decimal("4150")
+        order = database.session.get(PurchaseOrder, saved["id"])
+        edit = dict(company_id=company_id, order_id=order.id, expected_version=order.version, lines=[dict(line, qty=2)])
+        updated = purchase_services.update_purchase_order_draft_via_mcp(edit)
+        database.session.commit()
+        assert updated["id"] == saved["id"] and updated["document_no"] == saved["document_no"]
+        assert Decimal(updated["grand_total"]) == Decimal("700") and len(updated["lines"]) == 1
+        assert updated["version"] > edit["expected_version"]
+        with pytest.raises(ValueError):
+            purchase_services.update_purchase_order_draft_via_mcp(edit)
+        database.session.rollback()
+        with pytest.raises(ValueError):
+            purchase_services.create_purchase_order_draft_via_mcp(
+                dict(payload, lines=[dict(line, discount_percentage=10, discount_amount=20)]),
+                idempotency_key="invalid-discount",
+            )
         result = purchase_services.create_purchase_order_draft_via_mcp(payload, idempotency_key="purchase-order-happy-path")
         repeated = purchase_services.create_purchase_order_draft_via_mcp(payload, idempotency_key="purchase-order-happy-path")
         with pytest.raises(ValueError, match="datos distintos"):
