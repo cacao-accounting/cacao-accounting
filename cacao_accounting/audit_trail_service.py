@@ -23,6 +23,8 @@ from cacao_accounting.database import AuditTrail, database
 
 from cacao_accounting.i18n import _
 
+DRAFT_DISCARD = "draft_discard"
+
 ALLOWED_ACTIONS = {
     "created",
     "updated",
@@ -285,6 +287,11 @@ def log_approval_requested(
 def log_approve(document: Any) -> AuditTrail:
     """Log that a document was approved."""
     return _log("approved", document, after=document)
+
+
+def log_discard(document: Any) -> AuditTrail:
+    """Identify an unposted draft while preserving the cancellation audit action."""
+    return _log("cancelled", document, before={"docstatus": 0}, after=document, comment=DRAFT_DISCARD)
 
 
 def log_cancel(document: Any) -> AuditTrail:

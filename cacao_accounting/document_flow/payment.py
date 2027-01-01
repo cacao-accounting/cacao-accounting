@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 
+from cacao_accounting.audit_trail_service import DRAFT_DISCARD
 from cacao_accounting.database import (
     Accounts,
     ARAPOpenItem,
@@ -344,6 +345,18 @@ def _document_active_at_cutoff(model: Any, as_of_date: date | None) -> Any:
         .correlate(model)
         .scalar_subquery()
     )
+    discarded = (
+        select(AuditTrail.id)
+        .where(
+            AuditTrail.company == model.company,
+            AuditTrail.document_id == model.id,
+            AuditTrail.document_type.in_(document_type_values),
+            AuditTrail.action == "cancelled",
+            AuditTrail.comment == DRAFT_DISCARD,
+        )
+        .correlate(model)
+        .exists()
+    )
     cancelled_at = cast(Any, func.coalesce(model.cancelled_at, audit_cancellation))
     cancellation_after_cutoff = or_(
         transition_date > as_of_date,
@@ -351,7 +364,7 @@ def _document_active_at_cutoff(model: Any, as_of_date: date | None) -> Any:
     )
     return or_(
         model.docstatus == 1,
-        (model.docstatus == 2) & cancellation_after_cutoff,
+        (model.docstatus == 2) & cancellation_after_cutoff & ~discarded,
     )
 
 
