@@ -16,6 +16,7 @@
   </ol>
 </nav>
 {% set buttons %}
+{{ macros.discard_button('purchase_quotation', registro) }}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('compras.compras_solicitud_cotizacion_submit', quotation_id=registro.id),

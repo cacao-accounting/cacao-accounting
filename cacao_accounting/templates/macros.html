@@ -1454,3 +1454,18 @@
     </div>
 </div>
 {% endmacro %}
+
+{% macro discard_button(kind, document) %}
+  {% if document.docstatus == 0 and can_discard_draft(kind, document.company) %}
+    <form method="post" action="{{ url_for('cacao_app.discard_document', kind=kind, identifier=document.id) }}"
+          class="d-inline" onsubmit='const reason = prompt({{ _("Indique el motivo para descartar este borrador")|tojson }}); if (!reason || !reason.trim() || reason.trim().length > 250) return false; this.elements.reason.value = reason.trim(); return confirm({{ _("¿Descartar el borrador %(folio)s?", folio=document.document_no or document.id)|tojson }});'>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="company" value="{{ document.company }}">
+      <input type="hidden" name="version" value="{{ document.version }}">
+      <input type="hidden" name="reason" value="">
+      <button type="submit" name="confirm" value="{{ document.id }}" class="btn btn-sm btn-outline-danger">
+        {{ _("Descartar borrador") }}
+      </button>
+    </form>
+  {% endif %}
+{% endmacro %}

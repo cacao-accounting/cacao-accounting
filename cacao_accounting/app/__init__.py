@@ -170,3 +170,43 @@ def service_worker():
     response.headers["Content-Type"] = "application/javascript"
     response.headers["Service-Worker-Allowed"] = "/"
     return response
+
+
+@cacao_app.app_template_global()
+def can_discard_draft(kind: str, company: str) -> bool:
+    """Controla la visibilidad del descarte independientemente de la aprobación."""
+    from cacao_accounting.document_flow.discard import can_discard
+
+    return can_discard(kind, company)
+
+
+@cacao_app.post("/drafts/<kind>/<identifier>/discard")
+@login_required
+def discard_document(kind: str, identifier: str):
+    """Confirma el descarte de una versión específica desde la ficha del documento."""
+    from flask import abort, redirect, request, url_for
+    from sqlalchemy.orm.exc import StaleDataError
+
+    from cacao_accounting.document_flow.discard import discard_draft
+    from cacao_accounting.document_flow.registry import get_document_type
+
+    if request.form.get("confirm") != identifier:
+        abort(400)
+    try:
+        discard_draft(
+            kind,
+            request.form.get("company", ""),
+            identifier,
+            int(request.form.get("version", "")),
+            request.form.get("reason", ""),
+        )
+        spec = get_document_type(kind)
+        destination = url_for(spec.detail_endpoint, **{spec.detail_arg: identifier})
+        database.session.commit()
+    except PermissionError:
+        database.session.rollback()
+        abort(403)
+    except (ValueError, StaleDataError):
+        database.session.rollback()
+        abort(409)
+    return redirect(destination, code=303)

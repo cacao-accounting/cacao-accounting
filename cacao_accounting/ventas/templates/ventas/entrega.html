@@ -27,6 +27,7 @@
   </button>
 </form>
 {% endif %}
+{{ macros.discard_button('delivery_note', registro) }}
 {{ macros.workflow_buttons(
             registro.docstatus,
             url_for('ventas.ventas_entrega_submit', note_id=registro.id),
