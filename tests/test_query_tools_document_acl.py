@@ -209,6 +209,7 @@ def test_logistica_ve_flujo_sin_importes_comerciales(document_acl_scenario):
     with app.app_context():
         orden = PurchaseOrder(company="alpha", posting_date=date(2026, 5, 10), docstatus=1)
         recepcion = PurchaseReceipt(company="alpha", posting_date=date(2026, 5, 10), docstatus=1)
+        orden.transaction_currency = recepcion.transaction_currency = "NIO"
         database.session.add_all([orden, recepcion])
         database.session.flush()
         database.session.add(
@@ -233,6 +234,10 @@ def test_logistica_ve_flujo_sin_importes_comerciales(document_acl_scenario):
             )
             busqueda = search_document_relations.handler(context=contexto, company_id="alpha", document_id=orden.id)
             assert len(flujo["items"]) == len(busqueda["items"]) == 1
+            for result in (flujo, busqueda):
+                item = result["items"][0]
+                assert item["amount_currency"] == (None if esperado is None else "NIO")
+                assert item["amount_currency_status"] == ("redacted" if esperado is None else "resolved")
             if esperado is None:
                 assert flujo["items"][0]["amount"] is None
                 assert busqueda["items"][0]["amount"] is None

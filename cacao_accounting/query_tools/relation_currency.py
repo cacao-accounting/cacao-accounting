@@ -7,12 +7,39 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from cacao_accounting.database import DocumentRelation, PaymentEntry, PurchaseInvoice, SalesInvoice, database
+from cacao_accounting.database import (
+    DeliveryNote,
+    DocumentRelation,
+    PaymentEntry,
+    PurchaseInvoice,
+    PurchaseOrder,
+    PurchaseQuotation,
+    PurchaseReceipt,
+    PurchaseRequest,
+    SalesInvoice,
+    SalesOrder,
+    SalesQuotation,
+    SalesRequest,
+    SupplierQuotation,
+    database,
+)
 
 
 def relation_currency_map(rows: Sequence[DocumentRelation], company_id: str) -> dict[tuple[str, str], str | None]:
     """Resolve currencies for relation documents in bounded queries per type."""
     models = {
+        "purchase_order": (PurchaseOrder, PurchaseOrder.transaction_currency),
+        "purchase_receipt": (PurchaseReceipt, PurchaseReceipt.transaction_currency),
+        "sales_order": (SalesOrder, SalesOrder.transaction_currency),
+        "delivery_note": (DeliveryNote, DeliveryNote.transaction_currency),
+        "purchase_request": (PurchaseRequest, PurchaseRequest.transaction_currency),
+        "sales_request": (SalesRequest, SalesRequest.transaction_currency),
+        "sales_quotation": (SalesQuotation, SalesQuotation.transaction_currency),
+        "supplier_quotation": (SupplierQuotation, SupplierQuotation.transaction_currency),
+        "purchase_quotation": (PurchaseQuotation, PurchaseQuotation.transaction_currency),
+        "sales_debit_note": (SalesInvoice, SalesInvoice.transaction_currency),
+        "sales_return": (SalesInvoice, SalesInvoice.transaction_currency),
+        "purchase_debit_note": (PurchaseInvoice, PurchaseInvoice.transaction_currency),
         "sales_invoice": (SalesInvoice, SalesInvoice.transaction_currency),
         "sales_credit_note": (SalesInvoice, SalesInvoice.transaction_currency),
         "purchase_invoice": (PurchaseInvoice, PurchaseInvoice.transaction_currency),
