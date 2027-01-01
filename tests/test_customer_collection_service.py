@@ -154,10 +154,11 @@ def _posted_invoice(
     exchange_rate: str = "1",
     rate: str | None = None,
     is_pos: bool = False,
+    customer_code: str = "CLI001",
 ) -> SalesInvoice:
     """Crea y contabiliza una factura de venta para el cobro de prueba."""
     admin = _admin()
-    customer = database.session.execute(select(Party).filter_by(code="CLI001")).scalar_one()
+    customer = database.session.execute(select(Party).filter_by(code=customer_code)).scalar_one()
     item = database.session.execute(select(Item).filter_by(code="ART01")).scalar_one()
     income = database.session.execute(select(Accounts).filter_by(entity="cacao", code="4101")).scalar_one()
     amount = Decimal(total)
@@ -987,4 +988,58 @@ def test_betty_one_deposit_two_invoices(entorno_contable_aislado, monkeypatch):
         assert compute_outstanding_amount(first) == compute_outstanding_amount(second) == 0
         with pytest.raises(ValueError, match="Referencia"):
             mcp.post_bank_operation(**args, allocations=lines)
+        database.session.rollback()
+
+
+def test_betty_deposit_multiple_customers(entorno_contable_aislado, monkeypatch):
+    """Conserva la referencia bancaria y revierte el grupo si falla la segunda aplicación."""
+    from cacao_accounting.bancos import mcp
+    from cacao_accounting.database import CompanyParty
+
+    with entorno_contable_aislado.app.app_context():
+        actor = _admin()
+        bank = _bank_account()
+        customer = Party(code="CLI-1860", name="Cliente adicional", is_customer=True)
+        database.session.add(customer)
+        database.session.flush()
+        database.session.add(CompanyParty(company="cacao", party_id=customer.id))
+        invoices = [
+            _posted_invoice(total="700"),
+            _posted_invoice(total="980"),
+            _posted_invoice(total="180", customer_code=customer.code),
+        ]
+        monkeypatch.setattr(mcp, "mcp_autoapproval_eligibility", lambda *_: True)
+        args = dict(
+            actor_id=actor.id,
+            company_id="cacao",
+            kind="receive",
+            bank_account_id=bank.id,
+            party_id="MULTIPLE",
+            posting_date=FECHA.isoformat(),
+            amount="1860",
+            currency="NIO",
+            reference_no="REF-1860",
+            allocations=[dict(invoice_id=i.id, party_id=i.customer_id, amount=str(int(i.grand_total))) for i in invoices],
+        )
+        original = mcp.create_payment
+        calls = []
+
+        def fail_second(*params, **options):
+            if calls:
+                raise ValueError("segundo")
+            calls.append(True)
+            return original(*params, **options)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mcp, "create_payment", fail_second)
+            with pytest.raises(ValueError, match="segundo"):
+                mcp.post_bank_operation(**args)
+        assert database.session.query(PaymentEntry).filter_by(reference_no="REF-1860").count() == 0
+        payments = mcp.post_bank_operation(**args)
+        assert len(payments) == 2
+        assert all(p.reference_no == "REF-1860" and p.docstatus == 1 for p in payments)
+        assert sorted(p.received_amount for p in payments) == [Decimal("180"), Decimal("1680")]
+        assert all(compute_outstanding_amount(invoice) == 0 for invoice in invoices)
+        with pytest.raises(ValueError, match="Referencia"):
+            mcp.post_bank_operation(**args)
         database.session.rollback()

@@ -67,26 +67,31 @@ def _validate_method(kind: str, mode_of_payment: str, target_currency: str, rece
         raise ValueError(_("El destino solo corresponde a transferencias internas."))
 
 
-def _deposit_lines(
+def _deposit_groups(
     company: str, party_id: str, currency: str, total: Decimal, allocations: list[dict[str, str]]
-) -> list[dict[str, str]]:
-    """Valida el reparto antes de entregar un único cobro a Tesorería."""
+) -> dict[str, list[dict[str, str]]]:
+    """Bloquea cada factura una sola vez y agrupa el depósito por cliente."""
     if not 2 <= len(allocations) <= 100:
         raise ValueError(_("Indique entre dos y cien facturas."))
     amounts: dict[str, Decimal] = {}
+    parties: dict[str, str] = {}
     for part in allocations:
         identifier = part["invoice_id"].strip()
         if not identifier or identifier in amounts:
             raise ValueError(_("Factura ausente o repetida."))
+        owner = part.get("party_id", party_id)
+        if not owner or owner == "MULTIPLE" or (party_id != "MULTIPLE" and owner != party_id):
+            raise ValueError(_("Indique el cliente correcto en cada asignación."))
+        parties[identifier] = owner
         amounts[identifier] = _amount(part["amount"], currency)
     if sum(amounts.values(), Decimal("0")) != total:
         raise ValueError(_("Las asignaciones no suman el depósito."))
-    lines = []
+    groups: dict[str, list[dict[str, str]]] = {}
     for identifier, allocated in sorted(amounts.items()):
         invoice = _load_collection_invoice(company, identifier)
-        if invoice.customer_id != party_id or invoice.transaction_currency != currency:
+        if invoice.customer_id != parties[identifier] or invoice.transaction_currency != currency:
             raise ValueError(_("La factura no pertenece al cliente o moneda del cobro."))
-        lines.append(
+        groups.setdefault(parties[identifier], []).append(
             dict(
                 reference_type="sales_invoice",
                 flow_source_type="sales_invoice",
@@ -94,7 +99,21 @@ def _deposit_lines(
                 allocated_amount=str(allocated),
             )
         )
-    return lines
+    return groups
+
+
+def _post_deposit(
+    payload: dict, allocations: list[dict[str, str]], value: Decimal, actor_id: str
+) -> PaymentEntry | list[PaymentEntry]:
+    """Genera comprobantes por cliente bajo la misma referencia y transacción."""
+    groups = _deposit_groups(payload["company"], payload["party_id"], payload["currency"], value, allocations)
+    payments = []
+    with database.session.begin_nested():
+        for party, lines in sorted(groups.items()):
+            subtotal = sum((Decimal(line["allocated_amount"]) for line in lines), Decimal("0"))
+            data = dict(payload, party_id=party, lines=lines, advance_mode=False, paid_amount=str(subtotal))
+            payments.append(create_payment(data, actor_id=actor_id, authorization="cash", post=True))
+    return payments[0] if len(payments) == 1 else payments
 
 
 def post_bank_operation(
@@ -115,7 +134,7 @@ def post_bank_operation(
     target_currency: str = "",
     received_amount: str = "",
     allocations: list[dict[str, str]] | None = None,
-) -> PaymentEntry:
+) -> PaymentEntry | list[PaymentEntry]:
     """Valida la delegación y registra en la transacción MCP del llamador."""
     actor = database.session.get(User, actor_id, populate_existing=True)
     if not actor or not mcp_autoapproval_eligibility(actor, company_id):
@@ -143,11 +162,6 @@ def post_bank_operation(
     ).first()
     if existing:
         raise ValueError(_("Referencia bancaria ya registrada."))
-    if allocations is not None:
-        if kind != "receive" or invoice_id:
-            raise ValueError(_("Las asignaciones requieren un cobro sin factura individual."))
-        details["lines"] = _deposit_lines(company_id, party_id, currency, value, allocations)
-        details["advance_mode"] = False
     payload = dict(
         company=company_id,
         payment_type=kind,
@@ -160,4 +174,8 @@ def post_bank_operation(
         **details,
     )
     with mcp_autoapproval_scope():
+        if allocations is not None:
+            if kind != "receive" or invoice_id:
+                raise ValueError(_("Las asignaciones requieren un cobro sin factura individual."))
+            return _post_deposit(payload, allocations, value, actor_id)
         return create_payment(payload, actor_id=actor_id, authorization="cash", post=True)
