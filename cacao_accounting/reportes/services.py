@@ -2164,13 +2164,14 @@ def _append_slow_moving_row(
     warehouse: str,
     actual_qty: Decimal,
     stock_value: Decimal,
-    latest: dict[tuple[str, str], date],
+    last_out: date | None,
+    stocked_since: date,
     cutoff: date,
     threshold: date,
 ) -> None:
     """Append a slow-moving item row if it meets the inactivity threshold."""
-    last_out = latest.get((item_code, warehouse))
-    if last_out is not None and last_out >= threshold:
+    inactive_since = max(stocked_since, last_out or date.min)
+    if inactive_since >= threshold:
         return
     rows.append(
         ReportRow(
@@ -2180,7 +2181,8 @@ def _append_slow_moving_row(
                 "actual_qty": actual_qty,
                 "stock_value": stock_value,
                 "last_outgoing_date": last_out,
-                "inactive_days": (cutoff - last_out).days if last_out else None,
+                "stocked_since": stocked_since,
+                "inactive_days": (cutoff - inactive_since).days,
             }
         )
     )
@@ -2238,26 +2240,30 @@ def get_slow_moving_items(
     reversed_ids = _stock_reversal_ids_as_of(filters.company, cutoff, filters.item_code, filters.warehouse)
     balances: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
     latest: dict[tuple[str, str], date] = {}
-    for entry in database.session.execute(query).scalars():
+    stocked_since: dict[tuple[str, str], date] = {}
+    ordered = query.order_by(StockLedgerEntry.posting_date, StockLedgerEntry.posting_time, StockLedgerEntry.id)
+    for entry in database.session.execute(ordered).scalars():
+        if entry.is_reversal or str(entry.id) in reversed_ids:
+            continue
         key = (entry.item_code, entry.warehouse)
         qty, value = balances.get(key, (Decimal("0"), Decimal("0")))
         balances[key] = (
             qty + _decimal_value(entry.qty_change),
             value + _decimal_value(entry.stock_value_difference),
         )
-        if (
-            entry.qty_change is not None
-            and _decimal_value(entry.qty_change) < 0
-            and not entry.is_reversal
-            and str(entry.id) not in reversed_ids
-        ):
+        if qty <= 0 < balances[key][0]:
+            stocked_since[key] = entry.posting_date
+        if _decimal_value(entry.qty_change) < 0:
             latest[key] = max(latest.get(key, date.min), entry.posting_date)
     rows: list[ReportRow] = []
     threshold = cutoff - timedelta(days=inactivity_days)
     for (item_code, warehouse), (actual_qty, stock_value) in sorted(balances.items()):
         if actual_qty <= 0:
             continue
-        _append_slow_moving_row(rows, item_code, warehouse, actual_qty, stock_value, latest, cutoff, threshold)
+        key = (item_code, warehouse)
+        _append_slow_moving_row(
+            rows, item_code, warehouse, actual_qty, stock_value, latest.get(key), stocked_since[key], cutoff, threshold
+        )
     return PaginatedReport(
         rows=rows,
         totals={"stock_value": sum((_decimal_value(row.values["stock_value"]) for row in rows), Decimal("0"))},
