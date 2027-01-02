@@ -14,6 +14,8 @@ Every template has access to common nodes:
 - `company`: Information about the emitting entity (`name`, `tax_id`, `address`, etc.).
 - `audit`: Metadata about the print job (`printed_by`, `printed_at`).
 - `validation`: QR validation data (`enabled`, `public_url`, `qr_data_uri`).
+- `current_logo`: public URL for the active site logo. See
+  [Site Logo in Printed Formats](site-logo.md).
 
 ### Document Specifics
 

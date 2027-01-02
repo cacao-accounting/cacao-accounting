@@ -23,3 +23,6 @@ Cacao Accounting **no** almacena snapshots de los PDF o HTML generados. Los docu
 
 ### Validación por QR
 Los documentos pueden incluir un código QR que permite a terceros verificar la autenticidad e integridad del documento escaneándolo.
+
+### Logo del sitio
+Las plantillas de impresión pueden incluir el logo activo del negocio mediante `current_logo`. Ver [Logo del sitio en formatos de impresión](site-logo.es.md).

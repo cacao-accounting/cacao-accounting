@@ -15,6 +15,16 @@ Standard header with logo and entity information.
 </div>
 ```
 
+## Site Logo
+
+Use the active site logo in invoices, certificates, and other print formats.
+
+```html
+{% if current_logo is defined and current_logo %}
+<img src="{{ current_logo }}" alt="Logo" class="company-logo">
+{% endif %}
+```
+
 ## QR Validation Block
 
 Include this block to show the authenticity QR code.

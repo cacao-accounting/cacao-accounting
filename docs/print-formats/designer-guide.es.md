@@ -14,6 +14,8 @@ Cada template tiene acceso a nodos comunes:
 - `company`: Información sobre la entidad emisora (`name`, `tax_id`, `address`, etc.).
 - `audit`: Metadatos sobre el trabajo de impresión (`printed_by`, `printed_at`).
 - `validation`: Datos de validación por QR (`enabled`, `public_url`, `qr_data_uri`).
+- `current_logo`: URL pública del logo activo del sitio. Ver
+  [Logo del sitio en formatos de impresión](site-logo.es.md).
 
 ### Detalles Específicos del Documento
 

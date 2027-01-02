@@ -15,6 +15,17 @@ Encabezado estándar con logo e información de la entidad.
 </div>
 ```
 
+## Logo del sitio
+
+Use el logo activo del sitio en facturas, certificados y otros formatos de
+impresión.
+
+```html
+{% if current_logo is defined and current_logo %}
+<img src="{{ current_logo }}" alt="Logo" class="company-logo">
+{% endif %}
+```
+
 ## Bloque de Validación QR
 
 Incluye este bloque para mostrar el código QR de autenticidad.

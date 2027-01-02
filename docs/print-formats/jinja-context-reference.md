@@ -8,6 +8,8 @@ SQLAlchemy, `request`, `session`, `config`, `g` ni modelos internos.
 - `company`: datos publicos de la compania emisora.
 - `audit`: usuario y fecha de impresion.
 - `validation`: estado de validacion publica y QR opcional.
+- `current_logo`: URL publica del logo activo del sitio. Ver
+  [Logo del sitio en formatos de impresion](site-logo.md).
 
 ## Raices por documento
 
