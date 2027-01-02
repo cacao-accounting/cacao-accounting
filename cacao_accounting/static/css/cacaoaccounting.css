@@ -1638,7 +1638,9 @@ nav[aria-label="breadcrumb"] {
 }
 
 .ca-navbar-brand img {
-  height: 36px;
+  height: auto;
+  max-height: 36px;
+  width: auto;
   max-width: 170px;
   object-fit: contain;
 }
@@ -1789,7 +1791,9 @@ nav[aria-label="breadcrumb"] {
 }
 
 .ca-brand-logo {
-  height: 36px !important;
+  height: auto !important;
+  max-height: 36px;
+  width: auto;
   max-width: 170px;
   object-fit: contain;
 }

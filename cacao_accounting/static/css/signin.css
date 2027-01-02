@@ -66,6 +66,16 @@ html[data-theme="dark"] .login-page {
   box-shadow: 0 16px 40px rgba(90, 59, 46, .10);
 }
 
+.login-brand-logo {
+  display: block;
+  max-height: 64px;
+  max-width: 240px;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
 .login-card .form-control {
   min-height: 2.5rem;
   margin-bottom: .85rem;

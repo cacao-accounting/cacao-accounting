@@ -64,6 +64,7 @@ from cacao_accounting.modulos import (
 from cacao_accounting.reportes import reportes
 from cacao_accounting.runtime_mode import force_single_entity, is_cloud_mode, is_desktop_mode, is_truthy
 from cacao_accounting.setup import setup_ as setup_wizard
+from cacao_accounting.site_branding import site_branding
 from cacao_accounting.ventas import ventas
 from cacao_accounting.portal import portal as portal_blueprint
 from cacao_accounting.contabilidad.balance_confirmation_bp import balance_confirmations_bp
@@ -153,6 +154,7 @@ def registrar_blueprints(app: Flask | None = None) -> None:
             app.register_blueprint(api)
             app.register_blueprint(main_app)
             app.register_blueprint(login)
+            app.register_blueprint(site_branding)
             registrar_modulos_adicionales(app)
             # Main Modules
             app.register_blueprint(bancos, url_prefix="/cash_management")
@@ -206,6 +208,11 @@ def actualiza_variables_globales_jinja(app: Flask | None = None) -> None:
             app.jinja_env.globals.update(MODO_ESCRITORIO=is_desktop_mode())
             app.jinja_env.globals.update(is_desktop_mode=is_desktop_mode)
             app.jinja_env.globals.update(is_cloud_mode=is_cloud_mode)
+            from cacao_accounting.site_branding import site_logo_dark_url, site_logo_is_custom, site_logo_url
+
+            app.jinja_env.globals.update(site_logo_url=site_logo_url)
+            app.jinja_env.globals.update(site_logo_dark_url=site_logo_dark_url)
+            app.jinja_env.globals.update(site_logo_is_custom=site_logo_is_custom)
             app.jinja_env.globals.update(can_send_transaction_emails=can_send_transaction_emails)
             app.jinja_env.globals.update(force_single_entity=force_single_entity)
             app.jinja_env.globals.update(batch_number=batch_number)

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block contenido %}
+<nav aria-label="{{ _('Ruta de navegación') }}">
+  <ol class="breadcrumb lh-sm">
+    <li class="breadcrumb-item"><a href="{{ url_for('admin.admin_') }}" class="link-dark">{{ _("Configuración") }}</a></li>
+    <li class="breadcrumb-item active" aria-current="page">{{ _("Logo del sitio") }}</li>
+  </ol>
+</nav>
+
+<div class="ca-page-header">
+  <h4><i class="bi bi-image me-2" style="color:#BB6A40"></i>{{ _("Logo del sitio") }}</h4>
+  <p class="text-muted mb-0">{{ _("El mismo logo se usa en el inicio de sesión, la barra de navegación y las facturas impresas.") }}</p>
+</div>
+
+<div class="ca-card p-3 col-12 col-md-6 mt-3">
+  <h6 class="mb-3">{{ _("Logo actual") }}</h6>
+  <div class="d-flex align-items-center justify-content-center border rounded p-3 mb-3" style="min-height: 110px; background: #f8f9fa;">
+    <img src="{{ site_logo_url() }}" alt="{{ _('Logo') }}" style="max-height: 90px; max-width: 100%; width: auto; height: auto; object-fit: contain;">
+  </div>
+  {% if not site_logo_is_custom() %}
+  <p class="text-muted small mb-3">{{ _("Se está usando el logo predeterminado de Cacao Accounting.") }}</p>
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data" class="mb-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label for="logo" class="form-label">{{ _("Seleccionar archivo") }}</label>
+      <input type="file" class="form-control form-control-sm" id="logo" name="logo"
+        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" required>
+      <div class="form-text">{{ _("Formatos permitidos: PNG, JPG o WEBP. Tamaño máximo: 2 MB.") }}</div>
+    </div>
+    <div class="d-flex gap-2">
+      <button type="submit" class="btn btn-primary btn-sm">
+        <i class="bi bi-save me-1"></i>{{ _("Guardar") }}
+      </button>
+      <a href="{{ url_for('admin.admin_') }}" class="btn btn-outline-secondary btn-sm">{{ _("Cancelar") }}</a>
+    </div>
+  </form>
+
+  {% if site_logo is not none %}
+  <form method="post" class="pt-2 border-top">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="remove">
+    <button type="submit" class="btn btn-outline-danger btn-sm">
+      <i class="bi bi-trash me-1"></i>{{ _("Quitar logo") }}
+    </button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

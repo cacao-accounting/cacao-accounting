@@ -66,7 +66,10 @@ def build_common_context(company_code: str | None, user_name: str) -> dict[str, 
     entity = None
     if company_code:
         entity = database.session.execute(select(Entity).filter_by(code=company_code)).scalars().first()
+    from cacao_accounting.site_branding import current_logo_absolute_url
+
     return {
+        "current_logo": current_logo_absolute_url(),
         "company": {
             "code": company_code or "",
             "name": _text(entity, "company_name", company_code or ""),
@@ -1094,7 +1097,10 @@ def _line_context(line: Any, index: int) -> dict[str, Any]:
 
 
 def _sample_common_context() -> dict[str, Any]:
+    from cacao_accounting.site_branding import current_logo_absolute_url
+
     return {
+        "current_logo": current_logo_absolute_url(),
         "company": {
             "code": "cacao",
             "name": "Example Company S.A.",
@@ -1160,6 +1166,7 @@ _LABEL_CURRENCY_CODE = "Currency code"
 _ITEMS_KEY = "items[]"
 
 COMMON_SCHEMA = {
+    "current_logo": "Public absolute URL of the current site logo",
     "company": {
         "code": "Company code",
         "name": "Company display name",

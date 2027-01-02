@@ -11,6 +11,7 @@ from flask import current_app, has_request_context, request
 
 from cacao_accounting.i18n import _
 from cacao_accounting.printing.exceptions import TemplateValidationError
+from cacao_accounting.site_branding import pdf_logo_assets
 
 _COMMAND = (sys.executable, "-I", str(Path(__file__).with_name("pdf_worker.py")))
 _SLOT = BoundedSemaphore(1)
@@ -40,7 +41,7 @@ def render_pdf(html: str) -> bytes:
         raise TemplateValidationError(unavailable)
     try:
         base = request.url_root if has_request_context() else current_app.config.get("SERVER_NAME") or "http://localhost/"
-        header = json.dumps([base, current_app.static_folder])
+        header = json.dumps([base, current_app.static_folder, pdf_logo_assets()])
         result = subprocess.run(
             _COMMAND,
             input=(header + "\n" + html).encode(),

@@ -81,10 +81,10 @@
     <a class="ca-navbar-brand" href="{{ url_for('cacao_app.pagina_inicio') }}">
       <img
         id="ca-navbar-brand-logo"
-        height="38"
-        src="{{ url_for('static', filename='media/brand.svg') }}?v=20260828-2"
-        data-light-src="{{ url_for('static', filename='media/brand.svg') }}?v=20260828-2"
-        data-dark-src="{{ url_for('static', filename='media/brand-dark.svg') }}?v=20260828-2"
+        height="36"
+        src="{{ site_logo_url() }}"
+        data-light-src="{{ site_logo_url() }}"
+        data-dark-src="{{ site_logo_dark_url() }}"
         alt="Cacao Accounting"
         class="ca-brand-logo d-inline-block align-middle"
       >

@@ -44,6 +44,7 @@ CONFIGURATION_SECTIONS: tuple[ConfigurationSection, ...] = (
                 "imports.index", _l("Importaciones"), module="imports", required_permission="importar", cloud_only=True
             ),
             ConfigurationLink("admin.configuracion_idioma", _l("Idioma del sistema")),
+            ConfigurationLink("admin.site_branding_settings", _l("Logo del sitio")),
             ConfigurationLink("admin.external_document_validation_settings", _l("Validación externa de documentos")),
             ConfigurationLink("printing_admin.list_templates", _l("Formatos de impresión")),
             ConfigurationLink("admin.lista_grupos_terceros", _l("Tipos de terceros")),

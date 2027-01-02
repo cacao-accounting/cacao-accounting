@@ -12,7 +12,7 @@ from cacao_accounting.printing.models import PrintTemplate
 from cacao_accounting.i18n import LazyText
 from cacao_accounting.printing.registry import PRINTABLE_DOCUMENTS, init_printing_registry
 
-SEED_TEMPLATE_VERSION = 3
+SEED_TEMPLATE_VERSION = 4
 
 BASE_CSS = """
 @page { margin: 15mm; }
@@ -25,6 +25,15 @@ body { font-family: Arial, sans-serif; font-size: 12px; color: #1f2937; line-hei
   margin-bottom: 16px;
 }
 .company-info h1 { margin: 0 0 4px; font-size: 18px; }
+.company-logo {
+  display: block;
+  max-height: 60px;
+  max-width: 180px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: 0 0 6px;
+}
 .document-info { text-align: right; }
 .document-info h2 { margin: 0 0 6px; font-size: 16px; }
 .status-badge {
@@ -91,6 +100,9 @@ JOURNAL_TEMPLATE = (
 {% endif %}
 <div class="print-header">
   <div class="company-info">
+    {% if current_logo is defined and current_logo %}
+    <img src="{{ current_logo }}" alt="{{ _('Logo') }}" class="company-logo">
+    {% endif %}
     <h1>{{ company.name }}</h1>
     <div>{{ company.tax_id }}</div>
     <div>{{ company.address }}</div>
@@ -158,6 +170,9 @@ LINES_TEMPLATE = """
 {% endif %}
 <div class="print-header">
   <div class="company-info">
+    {% if current_logo is defined and current_logo %}
+    <img src="{{ current_logo }}" alt="{{ _('Logo') }}" class="company-logo">
+    {% endif %}
     <h1>{{ company.name }}</h1>
     <div>{{ company.tax_id }}</div>
     <div>{{ company.address }}</div>

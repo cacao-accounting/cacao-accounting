@@ -323,6 +323,38 @@ def configuracion_idioma():
     )
 
 
+@admin.route("/settings/site-branding", methods=["GET", "POST"])
+@login_required
+@modulo_activo("admin")
+def site_branding_settings():
+    """Administra el logo global del sitio y su restauración predeterminada."""
+    from cacao_accounting.site_branding import (
+        SiteBrandingError,
+        clear_site_logo,
+        get_site_logo,
+        save_site_logo,
+    )
+
+    _require_system_admin()
+    if request.method == "POST":
+        if request.form.get("action") == "remove":
+            clear_site_logo()
+            flash(_("Logo del sitio eliminado correctamente."), "success")
+            return redirect(url_for("admin.site_branding_settings"))
+        try:
+            save_site_logo(request.files.get("logo"))
+        except SiteBrandingError as exc:
+            database.session.rollback()
+            flash(str(exc), "danger")
+        else:
+            flash(_("Logo del sitio actualizado correctamente."), "success")
+            return redirect(url_for("admin.site_branding_settings"))
+    return render_template(
+        "admin/site_branding.html",
+        site_logo=get_site_logo(),
+    )
+
+
 @admin.route("/settings/external-document-validation", methods=["GET", "POST"])
 @login_required
 @modulo_activo("admin")

@@ -31819,3 +31819,30 @@ msgstr "The save could not be confirmed. Check the list before trying again; you
 
 msgid "Revise los datos del formulario de la plantilla recurrente."
 msgstr "Review the recurring template form data."
+
+msgid "Logo del sitio"
+msgstr "Site logo"
+
+msgid "Logo"
+msgstr "Logo"
+
+msgid "Logo actual"
+msgstr "Current logo"
+
+msgid "Quitar logo"
+msgstr "Remove logo"
+
+msgid "Logo del sitio actualizado correctamente."
+msgstr "Site logo updated successfully."
+
+msgid "Logo del sitio eliminado correctamente."
+msgstr "Site logo removed successfully."
+
+msgid "Se está usando el logo predeterminado de Cacao Accounting."
+msgstr "The default Cacao Accounting logo is being used."
+
+msgid "Formatos permitidos: PNG, JPG o WEBP. Tamaño máximo: 2 MB."
+msgstr "Allowed formats: PNG, JPG or WEBP. Maximum size: 2 MB."
+
+msgid "El mismo logo se usa en el inicio de sesión, la barra de navegación y las facturas impresas."
+msgstr "The same logo is used on the sign-in page, the navigation bar and printed invoices."
