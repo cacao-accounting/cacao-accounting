@@ -8,6 +8,9 @@ nombre content-addressed se guarda en ``CacaoConfig``. Así el recurso público
 se sirve por una ruta controlada, cambia de URL cuando cambia el contenido y
 puede resolverse localmente durante la generación de PDF sin habilitar acceso
 HTTP genérico ni rutas arbitrarias.
+
+La lectura no crea carpetas ni propaga fallos de E/S, se memoiza una vez por
+petición y el cambio de configuración se escribe por la ruta ORM auditada.
 """
 
 from __future__ import annotations
@@ -19,16 +22,20 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.parse import urlsplit
 
-from flask import Blueprint, abort, current_app, has_app_context, has_request_context, send_file, url_for
+from flask import Blueprint, abort, current_app, has_app_context, has_request_context, request, send_file, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
 from cacao_accounting.database import CacaoConfig, database
 from cacao_accounting.i18n import _
 
 SITE_LOGO_CONFIG_KEY = "site_logo_file"
+_LOGO_REQUEST_CACHE_KEY = "cacao_accounting.site_logo"
+_logo_generation_lock = Lock()
+_logo_generation = 0
 SITE_LOGO_MAX_BYTES = 2 * 1024 * 1024
 SITE_LOGO_ROUTE_PATH = "/site-logo"
 DEFAULT_LOGO_STATIC = "media/brand.svg"
@@ -64,9 +71,14 @@ class SiteLogo:
 
 
 def _branding_folder() -> Path:
-    """Devuelve la carpeta propia donde se almacenan los logos del sitio."""
+    """Devuelve la ruta de la carpeta de branding sin crearla ni modificarla."""
     configured = current_app.config.get("SITE_BRANDING_FOLDER")
-    folder = Path(str(configured)) if configured else Path(current_app.instance_path) / "branding"
+    return Path(str(configured)) if configured else Path(current_app.instance_path) / "branding"
+
+
+def _ensure_branding_folder() -> Path:
+    """Crea la carpeta propia de branding con permisos restrictivos."""
+    folder = _branding_folder()
     folder.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         try:
@@ -76,6 +88,14 @@ def _branding_folder() -> Path:
     return folder
 
 
+def _safe_rollback() -> None:
+    """Revierte la sesión sin propagar el fallo de una conexión ya inutilizable."""
+    try:
+        database.session.rollback()
+    except (SQLAlchemyError, RuntimeError):
+        pass
+
+
 def _configured_logo_value() -> str | None:
     """Lee el nombre de archivo configurado, tolerando esquemas no inicializados."""
     if not has_app_context():
@@ -83,11 +103,8 @@ def _configured_logo_value() -> str | None:
     try:
         query = database.select(CacaoConfig.value).filter_by(key=SITE_LOGO_CONFIG_KEY)
         value = database.session.execute(query).scalar_one_or_none()
-    except SQLAlchemyError:
-        try:
-            database.session.rollback()
-        except SQLAlchemyError:
-            pass
+    except (SQLAlchemyError, RuntimeError):
+        _safe_rollback()
         return None
     if value is None:
         return None
@@ -95,8 +112,8 @@ def _configured_logo_value() -> str | None:
     return candidate or None
 
 
-def get_site_logo() -> SiteLogo | None:
-    """Resuelve el logo configurado si el archivo propio existe y es válido."""
+def _resolve_site_logo() -> SiteLogo | None:
+    """Resuelve el logo configurado sin crear carpetas ni propagar fallos de E/S."""
     if not has_app_context():
         return None
     filename = _configured_logo_value()
@@ -104,14 +121,52 @@ def get_site_logo() -> SiteLogo | None:
         return None
     extension = filename.rsplit(".", 1)[-1]
     folder = _branding_folder()
-    candidate = (folder / filename).resolve()
-    if not candidate.is_relative_to(folder.resolve()) or not candidate.is_file():
+    try:
+        candidate = (folder / filename).resolve()
+        if not candidate.is_relative_to(folder.resolve()) or not candidate.is_file():
+            return None
+    except OSError:
         return None
     return SiteLogo(
         filename=filename,
         path=candidate,
         mime_type=_LOGO_MIME_BY_EXTENSION[extension],
     )
+
+
+def get_site_logo() -> SiteLogo | None:
+    """Resuelve el logo configurado si el archivo propio existe y es válido.
+
+    La resolución se memoiza en el entorno de la petición para que la navbar, el
+    inicio de sesión y la impresión no repitan la consulta de configuración ni
+    el acceso a disco. La memoización se descarta cuando cambia la configuración
+    en el proceso, incluso si el contexto de petición sigue vigente; fuera de una
+    petición se resuelve siempre de nuevo.
+    """
+    if not has_request_context():
+        return _resolve_site_logo()
+    environ = request.environ
+    cached = environ.get(_LOGO_REQUEST_CACHE_KEY)
+    if isinstance(cached, tuple) and cached[0] == _current_generation():
+        memoized: SiteLogo | None = cached[1]
+        return memoized
+    logo = _resolve_site_logo()
+    environ[_LOGO_REQUEST_CACHE_KEY] = (_current_generation(), logo)
+    return logo
+
+
+def _current_generation() -> int:
+    """Devuelve la generación vigente de la configuración del logo."""
+    return _logo_generation
+
+
+def _invalidate_request_cache() -> None:
+    """Descarta el logo memoizado en la petición actual y en cualquier otra."""
+    global _logo_generation
+    with _logo_generation_lock:
+        _logo_generation += 1
+    if has_request_context():
+        request.environ.pop(_LOGO_REQUEST_CACHE_KEY, None)
 
 
 def _validate_logo_upload(file_storage: Any) -> tuple[str, str, Path]:
@@ -143,13 +198,28 @@ def _unlink_logo_file(filename: str | None) -> None:
     if not filename or not _LOGO_FILENAME.match(filename):
         return
     folder = _branding_folder()
-    candidate = (folder / filename).resolve()
-    if not candidate.is_relative_to(folder.resolve()) or not candidate.is_file():
-        return
     try:
+        candidate = (folder / filename).resolve()
+        if not candidate.is_relative_to(folder.resolve()) or not candidate.is_file():
+            return
         candidate.unlink()
     except OSError:
         pass
+
+
+def _persist_logo_value(value: str) -> None:
+    """Escribe el nombre configurado por la ruta ORM auditada y confirma.
+
+    La restricción única de ``CacaoConfig.key`` impide claves duplicadas: una
+    carrera entre dos cargas simultáneas hace fallar a la perdedora con
+    ``IntegrityError`` en lugar de dejar valores divergentes.
+    """
+    row = database.session.execute(database.select(CacaoConfig).filter_by(key=SITE_LOGO_CONFIG_KEY)).scalar_one_or_none()
+    if row is None:
+        database.session.add(CacaoConfig(key=SITE_LOGO_CONFIG_KEY, value=value))
+    else:
+        row.value = value
+    database.session.commit()
 
 
 def save_site_logo(file_storage: Any) -> SiteLogo:
@@ -157,7 +227,7 @@ def save_site_logo(file_storage: Any) -> SiteLogo:
     mime_type, extension, temporary = _validate_logo_upload(file_storage)
     digest = hashlib.sha256(temporary.read_bytes()).hexdigest()[:16]
     filename = f"logo-{digest}.{extension}"
-    folder = _branding_folder()
+    folder = _ensure_branding_folder()
     destination = folder / filename
     pending = folder / f".upload-{uuid.uuid4().hex}.tmp"
     previous_filename = _configured_logo_value()
@@ -169,10 +239,7 @@ def save_site_logo(file_storage: Any) -> SiteLogo:
                 os.chmod(destination, 0o600)
             except OSError:
                 pass
-        from cacao_accounting.config_values import set_config_value
-
-        set_config_value(SITE_LOGO_CONFIG_KEY, filename)
-        database.session.commit()
+        _persist_logo_value(filename)
     except Exception:
         database.session.rollback()
         _discard_temp(pending)
@@ -181,6 +248,7 @@ def save_site_logo(file_storage: Any) -> SiteLogo:
         raise
     finally:
         _discard_temp(temporary)
+        _invalidate_request_cache()
     if previous_filename and previous_filename != filename:
         _unlink_logo_file(previous_filename)
     return SiteLogo(filename=filename, path=destination.resolve(), mime_type=mime_type)
@@ -189,10 +257,8 @@ def save_site_logo(file_storage: Any) -> SiteLogo:
 def clear_site_logo() -> bool:
     """Desactiva el logo propio y restaura el branding predeterminado de Cacao."""
     previous_filename = _configured_logo_value()
-    from cacao_accounting.config_values import set_config_value
-
-    set_config_value(SITE_LOGO_CONFIG_KEY, "")
-    database.session.commit()
+    _persist_logo_value("")
+    _invalidate_request_cache()
     if not previous_filename:
         return False
     _unlink_logo_file(previous_filename)

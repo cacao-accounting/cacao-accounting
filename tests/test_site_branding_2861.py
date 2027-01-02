@@ -33,6 +33,9 @@ from cacao_accounting.site_branding import (
     get_site_logo,
     pdf_logo_assets,
     save_site_logo,
+    site_logo_dark_url,
+    site_logo_is_custom,
+    site_logo_url,
 )
 
 
@@ -359,6 +362,7 @@ def test_save_site_logo_directo_y_contexto_de_error_controlado(app, branding_sto
             self.filename = filename
             self.stream = BytesIO(payload)
 
+    folder = branding_storage / "branding"
     with app.app_context():
         logo = save_site_logo(_Upload("directo.png", _png(2, 1, (16, 185, 129))))
         assert logo.filename.startswith("logo-")
@@ -377,15 +381,19 @@ def test_save_site_logo_directo_y_contexto_de_error_controlado(app, branding_sto
         with pytest.raises(SiteBrandingError):
             save_site_logo(_Upload("grande.png", b"\x89PNG\r\n\x1a\n" + b"0" * (2 * 1024 * 1024)))
 
-        def _failing_set_config(key, value):
-            del key, value
+        def _failing_persist(value):
+            del value
             raise RuntimeError("fallo controlado")
 
-        monkeypatch.setattr("cacao_accounting.config_values.set_config_value", _failing_set_config)
+        import importlib
+
+        branding_module = importlib.import_module("cacao_accounting.site_branding")
+        monkeypatch.setattr(branding_module, "_persist_logo_value", _failing_persist)
         with pytest.raises(RuntimeError):
             save_site_logo(_Upload("fallido.png", BLUE_LOGO))
         assert get_site_logo() is not None
         assert get_site_logo().filename == logo.filename
+        assert {path.name for path in folder.iterdir()} == {logo.filename}
 
 
 def test_logo_degrada_sin_romper_login_si_falla_la_consulta_de_configuracion(app, branding_storage, monkeypatch):
@@ -440,3 +448,129 @@ def test_logo_tamperizado_o_archivo_ausente_cae_al_fallback(app, branding_storag
         assets = pdf_logo_assets()
         assert "/static/media/brand.svg" in assets
         assert Path(assets["/static/media/brand.svg"]).is_file()
+
+
+def test_lectura_de_logo_no_crea_carpeta_ni_propaga_fallos_de_disco(app, branding_storage):
+    """Leer un logo configurado inexistente no crea la carpeta ni rompe la página."""
+    from cacao_accounting.config_values import set_config_value
+
+    folder = branding_storage / "branding"
+    with app.app_context():
+        set_config_value(SITE_LOGO_CONFIG_KEY, "logo-0123456789abcdef.png")
+        database.session.commit()
+        assert get_site_logo() is None
+        assert not folder.exists()
+        assert site_logo_url().startswith("/static/media/brand.svg")
+
+        blocker = branding_storage / "blocker"
+        blocker.write_text("no es una carpeta", encoding="utf-8")
+        app.config["SITE_BRANDING_FOLDER"] = str(blocker / "branding")
+        assert get_site_logo() is None
+        assert site_logo_url().startswith("/static/media/brand.svg")
+        assert "/static/media/brand.svg" in pdf_logo_assets()
+
+
+def test_logo_se_resuelve_una_sola_vez_por_peticion_y_se_invalida_al_cambiar(app, branding_storage):
+    """Cada petición lee la configuración una vez y un cambio se refleja sin caché."""
+    from sqlalchemy import event
+
+    class _Upload:
+        def __init__(self, filename: str, payload: bytes) -> None:
+            self.filename = filename
+            self.stream = BytesIO(payload)
+
+    def _config_reads(statements: list[str]) -> list[str]:
+        return [
+            statement
+            for statement in statements
+            if "cacao_config" in statement.lower() and statement.lstrip().upper().startswith("SELECT")
+        ]
+
+    with app.app_context():
+        first = save_site_logo(_Upload("rojo.png", RED_LOGO))
+        statements: list[str] = []
+
+        def _record(connection, cursor, statement, parameters, context, executemany):
+            del connection, cursor, parameters, context, executemany
+            statements.append(statement)
+
+        engine = database.engine
+        event.listen(engine, "before_cursor_execute", _record)
+        try:
+            with app.test_request_context("/"):
+                assert site_logo_url() == f"/site-logo/{first.filename}"
+                assert site_logo_dark_url() == f"/site-logo/{first.filename}"
+                assert site_logo_is_custom() is True
+                assert current_logo_absolute_url().endswith(f"/site-logo/{first.filename}")
+            assert len(_config_reads(statements)) == 1
+
+            statements.clear()
+            with app.test_request_context("/"):
+                assert site_logo_is_custom() is True
+            assert len(_config_reads(statements)) == 1
+
+            with app.test_request_context("/"):
+                assert site_logo_url() == f"/site-logo/{first.filename}"
+                second = save_site_logo(_Upload("azul.png", BLUE_LOGO))
+                assert site_logo_url() == f"/site-logo/{second.filename}"
+                assert site_logo_is_custom() is True
+        finally:
+            event.remove(engine, "before_cursor_execute", _record)
+
+
+def test_cambio_de_logo_queda_auditado_con_controles_activos(app, authenticated_client, branding_storage):
+    """Guardar y quitar el logo deja rastro auditado con el actor responsable."""
+    from cacao_accounting.database import AuditTrail
+
+    def _config_audit_rows():
+        return database.session.execute(database.select(AuditTrail).filter_by(document_type="cacao_config")).scalars().all()
+
+    app.config["INTERNAL_CONTROLS_ENFORCE"] = True
+    admin = authenticated_client("admin")
+    assert _upload(admin, "logo.png", RED_LOGO).status_code == 302
+    with app.app_context():
+        filename = _logo_filename()
+        rows = _config_audit_rows()
+        assert [row.action for row in rows] == ["created"]
+        assert filename in (rows[0].after_json or "")
+        assert rows[0].actor_name
+
+    g.pop("_login_user", None)
+    assert admin.post("/settings/site-branding", data={"action": "remove"}).status_code == 302
+    with app.app_context():
+        rows = _config_audit_rows()
+        assert sorted(row.action for row in rows) == ["created", "updated"]
+        assert any(filename in (row.before_json or "") for row in rows)
+        assert all(row.actor_name for row in rows)
+
+
+def test_logo_degrada_si_la_sesion_lanza_error_no_sqlalchemy(app, branding_storage, monkeypatch):
+    """Un fallo de sesión fuera de SQLAlchemy mantiene el branding de Cacao."""
+    import importlib
+
+    branding_module = importlib.import_module("cacao_accounting.site_branding")
+
+    class _BrokenSession:
+        def execute(self, *args, **kwargs):
+            del args, kwargs
+            raise RuntimeError("La aplicación actual no está registrada con esta instancia de SQLAlchemy")
+
+        def rollback(self):
+            raise RuntimeError("rollback no disponible")
+
+    class _BrokenDatabase:
+        def __init__(self) -> None:
+            self.session = _BrokenSession()
+
+        def select(self, *args, **kwargs):
+            del args, kwargs
+            return self
+
+        def filter_by(self, *args, **kwargs):
+            del args, kwargs
+            return self
+
+    monkeypatch.setattr(branding_module, "database", _BrokenDatabase())
+    assert get_site_logo() is None
+    assert site_logo_url().startswith("/static/media/brand.svg")
+    assert current_logo_absolute_url().startswith("http://localhost/static/media/brand.svg")

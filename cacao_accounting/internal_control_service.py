@@ -2078,7 +2078,7 @@ def _guard_flow_evidence_statement(clause: Any, multiparams: Any, params: Any) -
         raise ValueError(_("Las transiciones documentales deben realizarse mediante el servicio auditado."))
 
 
-_SENSITIVE_CONFIG_PREFIXES = ("approval_", "four_eyes_", "fiscal_", "accounting_")
+_SENSITIVE_CONFIG_PREFIXES = ("approval_", "four_eyes_", "fiscal_", "accounting_", "site_logo")
 
 
 def _guard_cacao_config_statement(clause: Any, multiparams: Any, params: Any) -> None:
