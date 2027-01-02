@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 import zlib
@@ -55,6 +56,7 @@ def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
 RED_LOGO = _png(1, 1, (220, 38, 38))
 BLUE_LOGO = _png(3, 2, (37, 99, 235))
+DESKTOP = os.environ.get("CACAO_ACCOUNTING_DESKTOP", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @pytest.fixture
@@ -518,6 +520,7 @@ def test_logo_se_resuelve_una_sola_vez_por_peticion_y_se_invalida_al_cambiar(app
             event.remove(engine, "before_cursor_execute", _record)
 
 
+@pytest.mark.skipif(DESKTOP, reason="La auditoría de configuración solo está activa en modo cloud.")
 def test_cambio_de_logo_queda_auditado_con_controles_activos(app, authenticated_client, branding_storage):
     """Guardar y quitar el logo deja rastro auditado con el actor responsable."""
     from cacao_accounting.database import AuditTrail
